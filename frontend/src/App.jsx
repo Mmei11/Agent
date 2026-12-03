@@ -159,6 +159,39 @@ function MemoryMarkdown({ text }) {
 const SESSION_KEY = "consultation_demo_session";
 const SESSION_TTL = 30 * 60 * 1000;
 
+// 四入口：用户显式选择任务；后端按 mode 分派，不再靠关键词猜。
+const ENTRY_MODES = [
+  {
+    id: "deep_search",
+    label: "深度搜索",
+    placeholder: "输入医学问题，检索指南、文献与临床试验…",
+  },
+  {
+    id: "health_qa",
+    label: "健康问答",
+    placeholder: "描述你的不适，我会帮你整理就医方向…",
+  },
+  {
+    id: "report",
+    label: "报告解读",
+    placeholder: "上传报告后，可以补充你想了解的内容…",
+  },
+  {
+    id: "drug",
+    label: "药盒识别",
+    placeholder: "上传药盒照片后，可以补充你想了解的内容…",
+  },
+];
+
+const MODE_LABELS = Object.fromEntries(
+  ENTRY_MODES.map((item) => [item.id, item.label]),
+);
+
+const MODE_DEFAULTS = {
+  report: "请解读这份报告",
+  drug: "请识别这个药盒",
+};
+
 // 页面刷新时尝试找回最近 30 分钟的会话，同时兼容旧版的缓存键名。
 function loadSession() {
   try {
@@ -221,13 +254,17 @@ function parseFrame(frame) {
 }
 
 // 读取 /stream 的 SSE 响应：进度事件交给 onNode，最终结果作为返回值。
-async function streamMessage(sessionId, message, onNode) {
+async function streamMessage(sessionId, message, onNode, options = {}) {
   const response = await fetch(
     "/sessions/" + encodeURIComponent(sessionId) + "/stream",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({
+        message,
+        mode: options.mode || "health_qa",
+        attachment_ids: options.attachmentIds || [],
+      }),
     },
   );
   if (!response.ok) {
@@ -312,11 +349,17 @@ export default function App() {
   const [memoryData, setMemoryData] = useState(null);
   const [memoryLoading, setMemoryLoading] = useState(false);
   const [memoryError, setMemoryError] = useState("");
+  // 四入口：当前模式、已上传附件、上传状态。
+  const [mode, setMode] = useState("health_qa");
+  const [attachments, setAttachments] = useState([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
 
   // ref 修改后不会触发渲染：busy 立即拦住重复点击，chatEnd 用于滚动到底部。
   const busy = useRef(false);
   const chatEnd = useRef(null);
   const composerRef = useRef(null);
+  const fileInputRef = useRef(null);
   // 标记下一次发送要开启独立会话（场景卡预填时置位）。
   const freshNext = useRef(false);
 
@@ -369,6 +412,7 @@ export default function App() {
       .then((data) => {
         if (cancelled) return;
         setState(data);
+        setMode(data.entry_mode || "health_qa");
         // 新接口返回完整 conversation；旧接口才需要用最近一条回复兜底。
         const legacyReply = data.rendered_text || data.asked_questions?.at(-1);
         setMessages(
@@ -450,8 +494,9 @@ export default function App() {
   const facts = Object.entries(state?.collected_facts || {});
   const missing = state?.missing_fields || [];
   const suggestedReplies = state?.suggested_replies || [];
-  // 进度条最多展示 3 次追问；真实次数仍以 state.followup_count 为准。
-  const followupCount = Math.min(state?.followup_count || 0, 3);
+  // 追问上限由当前临床协议决定；默认 3，儿科/头痛/腹痛为 4。
+  const maxFollowups = state?.max_followups || 3;
+  const followupCount = Math.min(state?.followup_count || 0, maxFollowups);
   const phase = isRisk
     ? "风险分流"
     : hasResult
@@ -464,6 +509,9 @@ export default function App() {
   function handlePickCase(item) {
     if (loading || restoring) return;
     freshNext.current = true;
+    setMode("health_qa");
+    setAttachments([]);
+    setUploadError("");
     setActiveCase(item.title);
     setPrefillCase(item.title);
     setPrefillMessage(item.message);
@@ -482,15 +530,115 @@ export default function App() {
     });
   }
 
+  // 上传前先确保有会话：后端用 session_id 做游客文件的归属校验。
+  async function ensureSession() {
+    if (sessionId) return sessionId;
+    const data = await createEmptySession();
+    setSessionId(data.session_id);
+    saveSession(data.session_id);
+    return data.session_id;
+  }
+
+  function handleModeChange(nextMode) {
+    if (nextMode === mode || loading || restoring || uploading) return;
+    if (messages.length && !window.confirm("切换模式会开启新任务，原对话保留在历史里。继续吗？")) {
+      return;
+    }
+    setMode(nextMode);
+    setAttachments([]);
+    setUploadError("");
+    setInput("");
+    setPrefillCase(null);
+    setPrefillMessage("");
+    setActiveCase(null);
+    setState(null);
+    setMessages([]);
+    setCurrentNode("");
+    setAnimatedIndex(-1);
+    setFeedbackStatus("");
+    clearSession();
+    setSessionId(null);
+    requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+  }
+
+  async function handleFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length || (mode !== "report" && mode !== "drug")) return;
+    const maxFiles = 5;
+    const hasPdf = files.some((file) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"));
+    const existingPdf = attachments.some((item) => item.kind === "pdf");
+    if (attachments.length + files.length > maxFiles) {
+      setUploadError(`最多上传 ${maxFiles} 个文件`);
+      return;
+    }
+    if (mode === "report" && (hasPdf || existingPdf) && attachments.length + files.length > 1) {
+      setUploadError("报告解读只接受 1 份 PDF 或多张图片，不能混合");
+      return;
+    }
+    if (mode === "drug" && hasPdf) {
+      setUploadError("药盒识别只接受图片");
+      return;
+    }
+    for (const file of files) {
+      const limit = file.type === "application/pdf" ? 20 : 10;
+      if (file.size > limit * 1024 * 1024) {
+        setUploadError(`${file.name} 超过 ${limit}MB 限制`);
+        return;
+      }
+    }
+
+    setUploading(true);
+    setUploadError("");
+    try {
+      const activeId = await ensureSession();
+      const uploaded = [];
+      for (const file of files) {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("session_id", activeId);
+        form.append("purpose", mode);
+        const response = await fetch("/files", { method: "POST", body: form });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "上传失败，请重试");
+        uploaded.push(data);
+      }
+      setAttachments((items) => [...items, ...uploaded]);
+    } catch (uploadRequestError) {
+      setUploadError(uploadRequestError.message || "上传失败，请重试");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function removeAttachment(fileId) {
+    setAttachments((items) => items.filter((item) => item.file_id !== fileId));
+    try {
+      await fetch(
+        "/files/" + encodeURIComponent(fileId) + "?session_id=" + encodeURIComponent(sessionId || ""),
+        { method: "DELETE" },
+      );
+    } catch {
+      /* 删除失败不影响本地移除 */
+    }
+  }
+
+
   // raw 是待发送文字；场景卡预填后由 freshNext 决定是否开启新会话。
   async function handleSend(raw = input) {
-    // 输入框为空时回退到场景卡占位提示里的案例：回车就能直接发送。
-    const message = raw.trim() || prefillMessage || "";
+    const needsAttachment = mode === "report" || mode === "drug";
+    const defaultMessage = MODE_DEFAULTS[mode] || "";
+    const message = (raw.trim() || prefillMessage || defaultMessage).trim();
+    if (needsAttachment && !attachments.length) {
+      setError("请先上传文件，再发送。");
+      return;
+    }
     // restoring 时还没确定旧会话状态；busy 在 React 重新渲染前就能阻止重复发送。
     if (!message || busy.current || restoring) return;
     busy.current = true;
     setLoading(true);
     setError("");
+    setUploadError("");
     setInput("");
     setPrefillCase(null);
     setPrefillMessage("");
@@ -504,14 +652,25 @@ export default function App() {
     const previousMessages = messages;
     const previousState = state;
     const previousSessionId = sessionId;
+    const previousAttachments = attachments;
+    const optimisticUser = {
+      role: "user",
+      text: message,
+      mode,
+      attachments: needsAttachment ? attachments : [],
+    };
     // 先在界面显示用户消息，减少等待感；失败时会恢复原来的内容。
     if (startNew) {
-      setMessages([{ role: "user", text: message }]);
+      setMessages([optimisticUser]);
       setState(null);
       if (!fromScenario) setActiveCase(null);
     } else {
-      setMessages((items) => [...items, { role: "user", text: message }]);
+      setMessages((items) => [...items, optimisticUser]);
     }
+    const streamOptions = {
+      mode,
+      attachmentIds: attachments.map((item) => item.file_id),
+    };
 
     // 流式进度：节点开始时更新提示文案，结束事件不改变界面。
     const onNode = (event) => {
@@ -526,10 +685,10 @@ export default function App() {
         activeId = (await createEmptySession()).session_id;
         setSessionId(activeId);
         saveSession(activeId);
-        data = await streamMessage(activeId, message, onNode);
+        data = await streamMessage(activeId, message, onNode, streamOptions);
       } else {
         try {
-          data = await streamMessage(activeId, message, onNode);
+          data = await streamMessage(activeId, message, onNode, streamOptions);
         } catch (requestError) {
           // 本地缓存对应的会话已不存在或已结束时，以当前输入创建新会话。
           if (requestError.status !== 404 && requestError.status !== 409)
@@ -539,12 +698,13 @@ export default function App() {
           setSessionId(activeId);
           saveSession(activeId);
           setActiveCase(null);
-          data = await streamMessage(activeId, message, onNode);
+          data = await streamMessage(activeId, message, onNode, streamOptions);
         }
       }
       setSessionId(data.session_id);
       saveSession(data.session_id);
       setState(data);
+      setMode(data.entry_mode || mode);
       // 用后端返回的完整记录替换刚才临时显示的消息，保持前后端一致。
       setMessages(data.conversation || []);
       setAnimatedIndex(Math.max((data.conversation?.length || 1) - 1, 0));
@@ -591,6 +751,8 @@ export default function App() {
     setActiveCase(null);
     setPrefillCase(null);
     setPrefillMessage("");
+    setAttachments([]);
+    setUploadError("");
     freshNext.current = false;
     setError("");
     setFeedbackStatus("");
@@ -606,6 +768,8 @@ export default function App() {
       setSessionId(id);
       saveSession(id);
       setState(data);
+      setMode(data.entry_mode || "health_qa");
+      setAttachments([]);
       setMessages(data.conversation?.length ? data.conversation : []);
       setAnimatedIndex(-1);
       setActiveCase(null);
@@ -725,12 +889,30 @@ export default function App() {
 
   function renderComposer(variant = "docked") {
     const hero = variant === "hero";
+    const needsAttachment = mode === "report" || mode === "drug";
+    const currentMode =
+      ENTRY_MODES.find((item) => item.id === mode) || ENTRY_MODES[1];
     return (
       <div
         className={
           "composer-zone " + (hero ? "composer-zone-hero" : "composer-zone-docked")
         }
       >
+        <div className="entry-tabs" role="tablist" aria-label="选择任务类型">
+          {ENTRY_MODES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={mode === item.id}
+              className={"entry-tab" + (mode === item.id ? " active" : "")}
+              onClick={() => handleModeChange(item.id)}
+              disabled={loading || restoring || uploading}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
         {prefillCase && !input.trim() && !loading && (
           <div className="case-prefill-note" role="status">
             <span aria-hidden="true">✎</span>
@@ -754,7 +936,63 @@ export default function App() {
         )}
         {hasResult && !hero && (
           <div className="new-session-note">
-            本轮已结束，可以继续追问；输入药品名称可查 OTC 说明书。
+            本轮已结束，可以继续追问；也可以切换上方入口开启新任务。
+          </div>
+        )}
+        {needsAttachment && (
+          <div
+            className="upload-panel"
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              handleFiles(event.dataTransfer.files);
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={mode === "report" ? ".pdf,image/jpeg,image/png" : "image/jpeg,image/png"}
+              multiple
+              hidden
+              onChange={(event) => handleFiles(event.target.files)}
+            />
+            <button
+              type="button"
+              className="upload-trigger"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading || loading || restoring}
+            >
+              <span className="upload-plus" aria-hidden="true">＋</span>
+              <span>
+                {uploading
+                  ? "上传中…"
+                  : mode === "report"
+                    ? "点击或拖放报告图片/PDF"
+                    : "点击或拖放药盒图片"}
+              </span>
+              <small>
+                {mode === "report"
+                  ? "JPG/PNG 最多 5 张，或 PDF 1 份；暂不支持混合"
+                  : "JPG/PNG 最多 5 张"}
+              </small>
+            </button>
+            {attachments.length > 0 && (
+              <div className="attachment-list">
+                {attachments.map((file) => (
+                  <span className="attachment-chip" key={file.file_id}>
+                    <span>{file.filename || file.kind}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeAttachment(file.file_id)}
+                      aria-label={`移除 ${file.filename || file.kind}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {uploadError && <div className="upload-error">{uploadError}</div>}
           </div>
         )}
         <div className="composer">
@@ -772,26 +1010,31 @@ export default function App() {
                 handleSend();
               }
             }}
-            placeholder={
-              prefillMessage ||
-              (hero
-                ? "描述一个虚构病例，或从一个场景开始…"
-                : "描述一个虚构病例，或补充上一轮回答…")
-            }
-            aria-label="输入模拟病例描述"
+            placeholder={prefillMessage || currentMode.placeholder}
+            aria-label="输入消息"
             rows={hero ? 3 : 2}
             disabled={loading || restoring}
           />
           <button
             className="send-button"
             onClick={() => handleSend()}
-            disabled={(!input.trim() && !prefillMessage) || loading || restoring}
+            disabled={
+              (!input.trim() && !prefillMessage && !(needsAttachment && attachments.length)) ||
+              (needsAttachment && !attachments.length) ||
+              uploading ||
+              loading ||
+              restoring
+            }
             aria-label="发送消息"
           >
             {loading ? "处理中…" : "发送"} <span aria-hidden="true">↗</span>
           </button>
         </div>
-        <div className="composer-hint">Enter 发送 · Shift + Enter 换行</div>
+        <div className="composer-hint">
+          {needsAttachment
+            ? "上传完成后发送 · Enter 发送 · Shift + Enter 换行"
+            : "Enter 发送 · Shift + Enter 换行"}
+        </div>
       </div>
     );
   }
@@ -1047,8 +1290,21 @@ export default function App() {
                         </div>
                         <div className="message-content">
                           <div className="message-label">
-                            {item.role === "user" ? "模拟用户" : "问诊 Agent"}
+                            {item.role === "user"
+                              ? "模拟用户"
+                              : item.mode && item.mode !== "health_qa"
+                                ? `${MODE_LABELS[item.mode]} Agent`
+                                : "问诊 Agent"}
                           </div>
+                          {item.attachments?.length > 0 && (
+                            <div className="message-files">
+                              {item.attachments.map((file) => (
+                                <span key={file.file_id || file.filename}>
+                                  {file.filename || file.kind}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           <div
                             className={
                               "message-bubble" +
@@ -1116,18 +1372,20 @@ export default function App() {
                     查看记忆
                   </button>
                 </div>
+                {mode === "health_qa" && (
+                  <>
                 <div className="progress-block">
                   <div className="progress-title">
                     <span>追问进度</span>
                     <strong>
                       {followupCount}
-                      <span> / 3</span>
+                      <span> / {maxFollowups}</span>
                     </strong>
                   </div>
                   <div className="progress-track">
-                    <span style={{ width: (followupCount / 3) * 100 + "%" }} />
+                    <span style={{ width: (followupCount / maxFollowups) * 100 + "%" }} />
                   </div>
-                  <p>每次只提出一个问题，最多追问三次。</p>
+                  <p>每次只提出一个问题，最多追问 {maxFollowups} 次。</p>
                 </div>
                 <div className="insight-section">
                   <h3>
@@ -1162,11 +1420,27 @@ export default function App() {
                     <p className="muted">暂无待确认字段。</p>
                   )}
                 </div>
+                  </>
+                )}
+                {mode !== "health_qa" && (
+                  <div className="insight-section">
+                    <h3>当前任务</h3>
+                    <p className="muted">
+                      {mode === "deep_search"
+                        ? "深度搜索 · 文字检索"
+                        : `${MODE_LABELS[mode]} · ${
+                            (state?.attachments?.length || attachments.length)
+                              ? `${state?.attachments?.length || attachments.length} 个附件`
+                              : "等待上传或输入"
+                          }`}
+                    </p>
+                  </div>
+                )}
                 {state?.risk_flags?.length > 0 && (
                   <div className="risk-alert">
-                    <span className="risk-alert-label">预设规则已触发</span>
-                    <strong>{state.risk_flags.join("、")}</strong>
-                    <p>本轮已转入固定风险提示。</p>
+                    <span className="risk-alert-label">已进入安全提示</span>
+                    <strong>本轮按安全规则处理</strong>
+                    <p>请以固定风险提示和专业医生意见为准。</p>
                   </div>
                 )}
                 {hasResult && (
@@ -1183,10 +1457,8 @@ export default function App() {
                       <p className="result-next">{result.next_step}</p>
                     )}
                     {result.risk_message && <p>{result.risk_message}</p>}
-                    {result.tools_used?.length > 0 && (
-                      <div className="result-tools">
-                        已调用工具：{result.tools_used.join("、")}
-                      </div>
+                    {result.source_note && (
+                      <div className="result-tools">参考依据：{result.source_note}</div>
                     )}
                     {feedbackStatus === "done" ? (
                       <p className="feedback-done">已收到反馈，谢谢</p>

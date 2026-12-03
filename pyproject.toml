@@ -33,6 +33,8 @@ dependencies = [
     "mcp==2.3.0",
     "guardrails-ai==0.11.0",
     "sse-starlette==3.6.0",
+    # FastAPI 接收 multipart 上传（报告/药盒文件）。
+    "python-multipart==0.0.33",
 ]
 
 # 开发和测试时使用的依赖组，不属于上面的核心运行依赖。

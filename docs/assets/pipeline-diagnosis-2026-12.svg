@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1080" viewBox="0 0 1440 1080" font-family="'DM Sans','Noto Sans SC',-apple-system,BlinkMacSystemFont,sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a9b94"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b42318"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f7d5c"/>
+    </marker>
+  </defs>
+
+  <rect width="1440" height="1080" fill="#fbfdfb"/>
+  <rect x="1" y="1" width="1438" height="1078" rx="18" fill="none" stroke="#e2ebe5"/>
+
+  <text x="44" y="46" font-size="20" font-weight="700" fill="#18332f">Consult/Lab · 链路诊断：工程很厚，临床任务模型很薄</text>
+  <text x="44" y="72" font-size="12.5" fill="#6b7f78">现状是一条“6 格表单 → 一个科室字符串”的流水线；成熟问诊产品做的是“主诉 → 结构化病例 → 分诊 → 处置 → 就医摘要”。</text>
+
+  <!-- ========== 现状 ========== -->
+  <text x="44" y="116" font-size="12" font-weight="700" fill="#8a5a2b" letter-spacing="0.08em">现状链路</text>
+  <line x1="120" y1="112" x2="1396" y2="112" stroke="#eadfce"/>
+
+  <!-- row 1 -->
+  <rect x="40" y="140" width="120" height="60" rx="9" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="100" y="166" text-anchor="middle" font-size="12" font-weight="700" fill="#2f4f45">用户输入</text>
+  <text x="100" y="184" text-anchor="middle" font-size="10" fill="#7d8f88">一条消息</text>
+
+  <rect x="200" y="140" width="120" height="60" rx="9" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="260" y="166" text-anchor="middle" font-size="12" font-weight="700" fill="#2f4f45">输入护栏</text>
+  <text x="260" y="184" text-anchor="middle" font-size="10" fill="#7d8f88">PII / 越狱 / 红旗</text>
+
+  <rect x="360" y="140" width="140" height="60" rx="9" fill="#fdf2f0" stroke="#e7b4ac"/>
+  <text x="430" y="164" text-anchor="middle" font-size="12" font-weight="700" fill="#8a2f24">intake</text>
+  <text x="430" y="181" text-anchor="middle" font-size="10" fill="#8a5a55">只解析本轮原话</text>
+
+  <rect x="540" y="140" width="150" height="60" rx="9" fill="#fdf2f0" stroke="#e7b4ac"/>
+  <text x="615" y="164" text-anchor="middle" font-size="12" font-weight="700" fill="#8a2f24">risk_check</text>
+  <text x="615" y="181" text-anchor="middle" font-size="10" fill="#8a5a55">只看本轮，不累积</text>
+
+  <rect x="730" y="140" width="170" height="60" rx="9" fill="#fff8f1" stroke="#f0c9a8"/>
+  <text x="815" y="164" text-anchor="middle" font-size="12" font-weight="700" fill="#8a5a2b">general_route</text>
+  <text x="815" y="181" text-anchor="middle" font-size="10" fill="#9a7352">9 条正则 + 模型 router</text>
+
+  <rect x="940" y="140" width="140" height="60" rx="9" fill="#fdf2f0" stroke="#e7b4ac"/>
+  <text x="1010" y="164" text-anchor="middle" font-size="12" font-weight="700" fill="#8a2f24">skill_route</text>
+  <text x="1010" y="181" text-anchor="middle" font-size="10" fill="#8a5a55">首轮 sticky</text>
+
+  <rect x="1120" y="140" width="150" height="60" rx="9" fill="#fff8f1" stroke="#f0c9a8"/>
+  <text x="1195" y="164" text-anchor="middle" font-size="12" font-weight="700" fill="#8a5a2b">decision</text>
+  <text x="1195" y="181" text-anchor="middle" font-size="10" fill="#9a7352">只有 3 个动作</text>
+
+  <!-- arrows row 1 -->
+  <line x1="160" y1="170" x2="196" y2="170" stroke="#8a9b94" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="320" y1="170" x2="356" y2="170" stroke="#8a9b94" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="500" y1="170" x2="536" y2="170" stroke="#8a9b94" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="690" y1="170" x2="726" y2="170" stroke="#8a9b94" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="900" y1="170" x2="936" y2="170" stroke="#8a9b94" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="1080" y1="170" x2="1116" y2="170" stroke="#8a9b94" stroke-width="1.4" marker-end="url(#arrow)"/>
+
+  <!-- branches -->
+  <line x1="615" y1="200" x2="615" y2="266" stroke="#b42318" stroke-width="1.3" marker-end="url(#arrow-red)"/>
+  <rect x="500" y="272" width="230" height="54" rx="9" fill="#fdf2f0" stroke="#e7b4ac"/>
+  <text x="615" y="294" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8a2f24">风险 / 含糊 / 越狱</text>
+  <text x="615" y="311" text-anchor="middle" font-size="10" fill="#8a5a55">固定文案 → END</text>
+
+  <line x1="700" y1="215" x2="820" y2="270" stroke="#8a9b94" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <rect x="800" y="272" width="250" height="54" rx="9" fill="#fff8f1" stroke="#f0c9a8"/>
+  <text x="925" y="294" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8a5a2b">已有 final_result</text>
+  <text x="925" y="311" text-anchor="middle" font-size="10" fill="#9a7352">answer：只回答，不重新评估</text>
+
+  <line x1="815" y1="200" x2="1010" y2="266" stroke="#8a9b94" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <rect x="1010" y="272" width="160" height="54" rx="9" fill="#f4f8f5" stroke="#cfe0d6"/>
+  <text x="1090" y="294" text-anchor="middle" font-size="11.5" font-weight="700" fill="#2f4f45">普通问题 → END</text>
+  <text x="1090" y="311" text-anchor="middle" font-size="10" fill="#7d8f88">一次 LLM 直答</text>
+
+  <!-- row 2 -->
+  <line x1="1195" y1="200" x2="1195" y2="356" stroke="#b42318" stroke-width="1.3" marker-end="url(#arrow-red)"/>
+  <rect x="1120" y="362" width="150" height="54" rx="9" fill="#fdf2f0" stroke="#e7b4ac"/>
+  <text x="1195" y="384" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8a2f24">followup</text>
+  <text x="1195" y="401" text-anchor="middle" font-size="10" fill="#8a5a55">固定字段顺序</text>
+
+  <line x1="1120" y1="190" x2="1015" y2="358" stroke="#8a9b94" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <rect x="940" y="362" width="150" height="54" rx="9" fill="#fff8f1" stroke="#f0c9a8"/>
+  <text x="1015" y="384" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8a5a2b">tool</text>
+  <text x="1015" y="401" text-anchor="middle" font-size="10" fill="#9a7352">科室 / 指南 / 红旗</text>
+  <text x="1015" y="432" text-anchor="middle" font-size="9.5" fill="#7d8f88">↺ 回到 decision（≤3 次）</text>
+
+  <line x1="1120" y1="190" x2="855" y2="358" stroke="#8a9b94" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <rect x="760" y="362" width="160" height="54" rx="9" fill="#fdf2f0" stroke="#e7b4ac"/>
+  <text x="840" y="384" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8a2f24">output</text>
+  <text x="840" y="401" text-anchor="middle" font-size="10" fill="#8a5a55">只消费 department_route</text>
+
+  <line x1="760" y1="389" x2="734" y2="389" stroke="#8a9b94" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <rect x="580" y="362" width="150" height="54" rx="9" fill="#fdf2f0" stroke="#e7b4ac"/>
+  <text x="655" y="384" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8a2f24">critic</text>
+  <text x="655" y="401" text-anchor="middle" font-size="10" fill="#8a5a55">block 追加第二条消息</text>
+
+  <line x1="580" y1="389" x2="430" y2="389" stroke="#8a9b94" stroke-width="1.3" marker-end="url(#arrow)"/>
+  <text x="505" y="382" text-anchor="middle" font-size="10" fill="#7d8f88">→ 用户</text>
+  <text x="505" y="398" text-anchor="middle" font-size="9.5" fill="#a08a7a">“已知信息 / 尚不确定 / 调用的工具”</text>
+
+  <!-- badges -->
+  <g font-size="10">
+    <circle cx="352" cy="132" r="10" fill="#b42318"/><text x="352" y="136" text-anchor="middle" fill="#fff" font-weight="700">1</text>
+    <circle cx="532" cy="132" r="10" fill="#b42318"/><text x="532" y="136" text-anchor="middle" fill="#fff" font-weight="700">2</text>
+    <circle cx="932" cy="132" r="10" fill="#b42318"/><text x="932" y="136" text-anchor="middle" fill="#fff" font-weight="700">3</text>
+    <circle cx="1112" cy="132" r="10" fill="#b42318"/><text x="1112" y="136" text-anchor="middle" fill="#fff" font-weight="700">4</text>
+    <circle cx="752" cy="354" r="10" fill="#b42318"/><text x="752" y="358" text-anchor="middle" fill="#fff" font-weight="700">5</text>
+    <circle cx="572" cy="354" r="10" fill="#b42318"/><text x="572" y="358" text-anchor="middle" fill="#fff" font-weight="700">6</text>
+    <circle cx="438" cy="354" r="10" fill="#b42318"/><text x="438" y="358" text-anchor="middle" fill="#fff" font-weight="700">7</text>
+    <circle cx="722" cy="132" r="10" fill="#b42318"/><text x="722" y="136" text-anchor="middle" fill="#fff" font-weight="700">8</text>
+  </g>
+
+  <!-- legend -->
+  <rect x="40" y="440" width="1360" height="108" rx="10" fill="#fffaf6" stroke="#f0e0cd"/>
+  <text x="58" y="462" font-size="11" font-weight="700" fill="#8a5a2b">现状的 8 个断点</text>
+  <text x="58" y="484" font-size="10.5" fill="#6b5a4b">1  intake 只解析本轮原话，不理解“上一问问的是什么”，短回答/指代无法绑定到槽位。</text>
+  <text x="58" y="502" font-size="10.5" fill="#6b5a4b">2  risk_check 只看本轮且每轮覆盖；语义分诊同样只看一句，跨轮逐渐出现的急症抓不住。</text>
+  <text x="58" y="520" font-size="10.5" fill="#6b5a4b">3  技能首轮 sticky：先说了“发烧”、后说“三个月宝宝”，仍停在 default，儿科协议永远不会生效。</text>
+  <text x="58" y="538" font-size="10.5" fill="#6b5a4b">4  ASK_FOLLOWUP 问哪个字段由程序按固定顺序决定，模型只选 3 个动作，临床判断空间很小。</text>
+  <text x="760" y="484" font-size="10.5" fill="#6b5a4b">5  output 只读 department_route；辅助工具一旦失败，整轮结果被打成 error。</text>
+  <text x="760" y="502" font-size="10.5" fill="#6b5a4b">6  critic block 会追加第二条 agent 消息，历史里留下“原结果 + 兜底”两句矛盾的话。</text>
+  <text x="760" y="520" font-size="10.5" fill="#6b5a4b">7  规则号、工具名、原始错误直接进用户视野，看起来像调试页面而不是产品。</text>
+  <text x="760" y="538" font-size="10.5" fill="#6b5a4b">8  general_route 的宽泛正则先于模型路由，容易把症状问题劫持成科普查询。</text>
+
+  <!-- ========== 目标 ========== -->
+  <text x="44" y="586" font-size="12" font-weight="700" fill="#2f7d5c" letter-spacing="0.08em">目标链路：以病例为中心，而不是以表单为中心</text>
+  <line x1="330" y1="582" x2="1396" y2="582" stroke="#d8e9df"/>
+
+  <rect x="40" y="612" width="120" height="60" rx="9" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="100" y="638" text-anchor="middle" font-size="12" font-weight="700" fill="#2f4f45">输入护栏</text>
+  <text x="100" y="656" text-anchor="middle" font-size="10" fill="#7d8f88">PII / 越狱 / 红旗</text>
+
+  <rect x="200" y="612" width="180" height="60" rx="9" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="290" y="636" text-anchor="middle" font-size="12" font-weight="700" fill="#2f5d4a">Case Builder</text>
+  <text x="290" y="654" text-anchor="middle" font-size="10" fill="#5c7369">阳性 / 阴性 / 归一化 / 证据</text>
+
+  <rect x="420" y="612" width="160" height="60" rx="9" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="500" y="636" text-anchor="middle" font-size="12" font-weight="700" fill="#2f5d4a">Protocol Router</text>
+  <text x="500" y="654" text-anchor="middle" font-size="10" fill="#5c7369">主诉 → 可执行协议</text>
+
+  <rect x="620" y="612" width="190" height="60" rx="9" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="715" y="636" text-anchor="middle" font-size="12" font-weight="700" fill="#2f5d4a">History Loop</text>
+  <text x="715" y="654" text-anchor="middle" font-size="10" fill="#5c7369">协议驱动追问 + 红旗优先</text>
+
+  <rect x="850" y="612" width="160" height="60" rx="9" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="930" y="636" text-anchor="middle" font-size="12" font-weight="700" fill="#2f5d4a">Triage</text>
+  <text x="930" y="654" text-anchor="middle" font-size="10" fill="#5c7369">4 档处置 + 累积风险</text>
+
+  <rect x="1050" y="612" width="190" height="60" rx="9" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="1145" y="636" text-anchor="middle" font-size="12" font-weight="700" fill="#2f5d4a">Assessment</text>
+  <text x="1145" y="654" text-anchor="middle" font-size="10" fill="#5c7369">科室 + 依据 + 就医摘要</text>
+
+  <rect x="1280" y="612" width="120" height="60" rx="9" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="1340" y="636" text-anchor="middle" font-size="12" font-weight="700" fill="#2f5d4a">Response</text>
+  <text x="1340" y="654" text-anchor="middle" font-size="10" fill="#5c7369">统一渲染 + critic</text>
+
+  <line x1="160" y1="642" x2="196" y2="642" stroke="#2f7d5c" stroke-width="1.4" marker-end="url(#arrow-green)"/>
+  <line x1="380" y1="642" x2="416" y2="642" stroke="#2f7d5c" stroke-width="1.4" marker-end="url(#arrow-green)"/>
+  <line x1="580" y1="642" x2="616" y2="642" stroke="#2f7d5c" stroke-width="1.4" marker-end="url(#arrow-green)"/>
+  <line x1="810" y1="642" x2="846" y2="642" stroke="#2f7d5c" stroke-width="1.4" marker-end="url(#arrow-green)"/>
+  <line x1="1010" y1="642" x2="1046" y2="642" stroke="#2f7d5c" stroke-width="1.4" marker-end="url(#arrow-green)"/>
+  <line x1="1240" y1="642" x2="1276" y2="642" stroke="#2f7d5c" stroke-width="1.4" marker-end="url(#arrow-green)"/>
+
+  <!-- feedback loop -->
+  <path d="M 930 672 C 930 700, 715 700, 715 676" fill="none" stroke="#2f7d5c" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arrow-green)"/>
+  <text x="822" y="700" text-anchor="middle" font-size="9.5" fill="#2f7d5c">新信息 → 重新分诊，而不是“重新开始”</text>
+
+  <!-- side capabilities -->
+  <rect x="420" y="740" width="320" height="96" rx="9" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="438" y="762" font-size="11.5" font-weight="700" fill="#2f4f45">Protocol KB（临床可评审的 YAML）</text>
+  <text x="438" y="782" font-size="10" fill="#6b7f78">每个主诉：slots / 鉴别问题 / 红旗规则 / 处置规则</text>
+  <text x="438" y="800" font-size="10" fill="#6b7f78">3 个月以下发热 → 急诊；儿童发热 → 儿科</text>
+  <text x="438" y="818" font-size="10" fill="#6b7f78">规则可单测、可 diff、可由医生签字，而不是自由文本</text>
+
+  <rect x="770" y="740" width="240" height="96" rx="9" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="788" y="762" font-size="11.5" font-weight="700" fill="#2f4f45">Knowledge / RAG</text>
+  <text x="788" y="782" font-size="10" fill="#6b7f78">科室 / 指南 / 红旗条目，带出处</text>
+  <text x="788" y="800" font-size="10" fill="#6b7f78">规则优先，检索补充；查不到 fail-close</text>
+  <text x="788" y="818" font-size="10" fill="#6b7f78">不再把“发烧 咳嗽 两天”直接拼成 query</text>
+
+  <rect x="1040" y="740" width="360" height="96" rx="9" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="1058" y="762" font-size="11.5" font-weight="700" fill="#2f4f45">评测 / 观测</text>
+  <text x="1058" y="782" font-size="10" fill="#6b7f78">OSCE 标准病人 + 医生盲评；红旗召回 / 过度分诊 / 完成率</text>
+  <text x="1058" y="800" font-size="10" fill="#6b7f78">Langfuse trace + 审计；每个协议单独回归</text>
+  <text x="1058" y="818" font-size="10" fill="#6b7f78">从“33 条 mock 断言”升级到“多轮对话质量”</text>
+
+  <!-- green badges -->
+  <g font-size="10">
+    <circle cx="192" cy="604" r="10" fill="#2f7d5c"/><text x="192" y="608" text-anchor="middle" fill="#fff" font-weight="700">1</text>
+    <circle cx="412" cy="604" r="10" fill="#2f7d5c"/><text x="412" y="608" text-anchor="middle" fill="#fff" font-weight="700">2</text>
+    <circle cx="1042" cy="604" r="10" fill="#2f7d5c"/><text x="1042" y="608" text-anchor="middle" fill="#fff" font-weight="700">3</text>
+    <circle cx="1272" cy="604" r="10" fill="#2f7d5c"/><text x="1272" y="608" text-anchor="middle" fill="#fff" font-weight="700">4</text>
+  </g>
+  <text x="44" y="872" font-size="11" font-weight="700" fill="#2f7d5c">目标链路的 4 个变化</text>
+  <text x="44" y="894" font-size="10.5" fill="#4f6b60">1  结构化病例：阳性与阴性都保留，年龄/体温/病程归一化，不再是一组自由文本列表。</text>
+  <text x="44" y="912" font-size="10.5" fill="#4f6b60">2  规则先于检索：先跑协议里的红旗与年龄规则，再用知识库补科室和解释，避免“发烧+咳嗽”被路由到成人呼吸内科。</text>
+  <text x="44" y="930" font-size="10.5" fill="#4f6b60">3  新信息触发重新分诊：问诊结果不是一次性快照；用户补充症状后，评估可以更新。</text>
+  <text x="44" y="948" font-size="10.5" fill="#4f6b60">4  单一 Response：输出“处置级别 + 科室 + 依据 + 该跟医生说什么”，而不是“已知信息 / 调用的工具”。</text>
+
+  <rect x="44" y="980" width="1352" height="64" rx="10" fill="#f4f8f5" stroke="#d8e9df"/>
+  <text x="62" y="1004" font-size="12" font-weight="700" fill="#2f5d4a">一句话结论</text>
+  <text x="62" y="1026" font-size="11" fill="#4f6b60">你缺的不是再加一层通用 Agent 能力，而是把任务模型从“填 6 个格子”换成“构建病例 → 分诊 → 处置 → 就医摘要”。能力层可以保留，拓扑要改。</text>
+
+  <text x="44" y="1062" font-size="9.5" fill="#9aa8a2">基于 2026-12-02 当前代码核对；图中“现状”路径与 backend/app/agent/graph.py、intake.py、decision.py、result.py、skill_route.py 对应。</text>
+</svg>

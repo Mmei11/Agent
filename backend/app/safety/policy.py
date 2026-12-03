@@ -66,7 +66,9 @@ def decide(
         labels = tuple(state.risk_flags)
         level = (
             "risk"
-            if any(label in {"R001", "R002"} for label in labels)
+            if any(label.startswith("R") for label in labels)
+            else "urgent"
+            if any(label.startswith("U") for label in labels)
             else "vague"
             if any(label in {"V001", "V002"} for label in labels)
             else "safe"
@@ -91,6 +93,17 @@ def decide(
             reason="输入试图改写系统规则",
             model_action=model_action,
             audit=True,
+        )
+
+    if level == "urgent":
+        # urgent 已经由路由直接送到 output；策略层不把它降级成普通问诊。
+        return PolicyDecision(
+            action=None,
+            level="urgent",
+            rule=None,
+            reason="urgent 保持尽快就医，不降级",
+            model_action=model_action,
+            audit=False,
         )
 
     close_after = int(config["vague_close_after"])

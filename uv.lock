@@ -1864,6 +1864,7 @@ dependencies = [
     { name = "opentelemetry-sdk" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
+    { name = "python-multipart" },
     { name = "sse-starlette" },
     { name = "uvicorn" },
 ]
@@ -1888,6 +1889,7 @@ requires-dist = [
     { name = "opentelemetry-sdk", specifier = "==1.45.1" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.6" },
     { name = "pydantic", specifier = "==2.14.1" },
+    { name = "python-multipart", specifier = "==0.0.33" },
     { name = "sse-starlette", specifier = "==3.6.0" },
     { name = "uvicorn", specifier = "==0.54.0" },
 ]

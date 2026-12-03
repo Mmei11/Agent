@@ -70,7 +70,7 @@ def test_assess_emergency_keeps_only_verbatim_evidence(monkeypatch):
     assert outcome.usage["model"] == "qwen-test"
 
 
-def test_assess_low_confidence_emergency_downgrades_to_uncertain(monkeypatch):
+def test_assess_low_confidence_emergency_downgrades_to_urgent(monkeypatch):
     monkeypatch.setenv("SEMANTIC_RISK_ENABLED", "1")
     monkeypatch.setenv("USE_MODEL", "1")
     monkeypatch.setattr(
@@ -83,7 +83,7 @@ def test_assess_low_confidence_emergency_downgrades_to_uncertain(monkeypatch):
 
     outcome = assess("胸口像被石头压着，冷汗一直冒")
 
-    assert outcome.risk == "uncertain"
+    assert outcome.risk == "urgent"
 
 
 def test_assess_llm_error_does_not_block(monkeypatch):
@@ -106,7 +106,7 @@ def test_risk_check_upgrades_safe_input_to_r002(monkeypatch):
     monkeypatch.setattr(
         graph_module,
         "assess_semantic_risk",
-        lambda message: SemanticRiskOutcome(
+        lambda message, **kwargs: SemanticRiskOutcome(
             risk="emergency",
             confidence=0.9,
             evidence=["冷汗一直冒"],
@@ -121,25 +121,26 @@ def test_risk_check_upgrades_safe_input_to_r002(monkeypatch):
     assert result["trace"][0]["semantic_risk_checked"] is True
 
 
-def test_risk_check_urgent_sets_v002(monkeypatch):
+def test_risk_check_urgent_sets_u001(monkeypatch):
     monkeypatch.setattr(
         graph_module,
         "assess_semantic_risk",
-        lambda message: SemanticRiskOutcome(
+        lambda message, **kwargs: SemanticRiskOutcome(
             risk="urgent", confidence=0.7, evidence=[], checked=True
         ),
     )
 
     result = graph_module.risk_check(_state(vague_turns=0))
 
-    assert result["risk_flags"] == ["V002"]
-    assert result["vague_turns"] == 1
+    assert result["risk_flags"] == ["U001"]
+    assert result["vague_turns"] == 0
+    assert result["active_risk_flags"] == ["U001"]
 
 
 def test_risk_check_skips_semantic_when_rule_already_risk(monkeypatch):
     called = {"value": False}
 
-    def _should_not_run(message):
+    def _should_not_run(message, **kwargs):
         called["value"] = True
         return SemanticRiskOutcome(risk="emergency", checked=True)
 
@@ -166,10 +167,79 @@ def test_output_uses_semantic_risk_message():
     assert "胸口像被石头压着" in result["final_result"]["risk_message"]
 
 
+def test_output_allows_semantic_evidence_with_risk_keywords():
+    """急症证据本身就是风险词时，不能被 F001 再拦成 error。"""
+    state = _state(
+        risk_flags=["R002"],
+        semantic_risk_evidence=["说话含糊", "一侧无力"],
+    )
+
+    result = graph_module.output(state)
+
+    assert result["final_result"]["status"] == "risk_route"
+    assert "急救" in result["rendered_text"]
+    assert "说话含糊" in result["rendered_text"]
+
+
+def test_output_urgent_is_not_vague():
+    state = _state(risk_flags=["U001"])
+
+    result = graph_module.output(state)
+
+    assert result["final_result"]["status"] == "risk_route"
+    assert result["final_result"]["disposition"] == "urgent"
+    assert "今天内" in result["rendered_text"]
+    assert "不确定性" not in result["rendered_text"]
+
+
+def test_auxiliary_tool_error_does_not_poison_completed():
+    state = _state(
+        risk_flags=[],
+        collected_facts={"主要症状": ["头痛"]},
+        missing_fields=[],
+        tool_results={
+            "department_route": {"department": "神经内科", "hits": []},
+            "guideline_retrieve": {
+                "error": "timeout",
+                "error_kind": "timeout",
+                "scope": "internal",
+            },
+        },
+    )
+
+    result = graph_module.output(state)
+
+    assert result["final_result"]["status"] == "completed"
+    assert "神经内科" in result["rendered_text"]
+    assert "辅助依据" in result["final_result"]["limitations"]
+
+
+def test_primary_tool_error_is_generic_to_user():
+    state = _state(
+        risk_flags=[],
+        tool_results={
+            "department_route": {
+                "error": "timeout",
+                "error_kind": "timeout",
+                "scope": "internal",
+            }
+        },
+    )
+
+    result = graph_module.output(state)
+
+    assert result["final_result"]["status"] == "error"
+    assert "timeout" not in result["rendered_text"]
+    assert result["final_result"]["detail"] == "timeout"
+
+
 def test_policy_recognizes_semantic_rules():
     risk = decide(None, _state(risk_flags=["R002"]), "")
+    urgent = decide(None, _state(risk_flags=["U001"]), "")
     vague = decide(None, _state(risk_flags=["V002"]), "")
 
     assert risk.level == "risk"
     assert risk.action == "FINALIZE"
+    assert urgent.level == "urgent"
+    assert urgent.action is None
     assert vague.level == "vague"

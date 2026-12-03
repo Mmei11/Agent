@@ -12,8 +12,17 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response  # FastAPI 框架和 HTTP 错误响应
-from fastapi.responses import JSONResponse
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field  # 定义请求和响应的数据结构
 from sse_starlette.sse import EventSourceResponse  # Phase 6：服务端发送事件流
 
@@ -37,6 +46,8 @@ from backend.app.config import load_env_file  # 统一读取 .env
 from backend.app.feedback import scores as feedback_scores  # Phase 6 L4：反馈评分
 from backend.app.feedback import store as feedback_store  # Phase 6 L4：反馈存储
 from backend.app.feedback.store import FeedbackRecord
+from backend.app.files import store as file_store
+from backend.app.files.store import UploadError
 from backend.app.memory.export import memory_payload
 from backend.app.observability import current_trace, start_trace  # 一次请求 = 一条 trace
 from backend.app.observability.instrument import summarize_node_result  # 节点摘要白名单
@@ -48,6 +59,7 @@ logger = logging.getLogger(__name__)
 
 # 只把这些节点的进度推给前端；图内部的 checkpoint 等事件不对外。
 STREAM_NODES = {
+    "entry_route",
     "intake",
     "risk_check",
     "decision",
@@ -55,7 +67,13 @@ STREAM_NODES = {
     "tool",
     "output",
     "answer",
+    "deep_search",
+    "report",
+    "drug",
+    "task_output",
 }
+
+ENTRY_MODES = {"health_qa", "deep_search", "report", "drug"}
 
 # 客户端断开后，后台线程仍要把本轮跑完；这里持有任务引用，避免被垃圾回收。
 _background_tasks: set[asyncio.Task] = set()
@@ -194,15 +212,29 @@ class CreateSessionRequest(BaseModel):
     initial_message 可以为空，只创建空会话不处理消息。
     """
     initial_message: str = ""  # 默认空字符串，不是必填
+    mode: Literal["health_qa", "deep_search", "report", "drug"] = "health_qa"
+    attachment_ids: list[str] = Field(default_factory=list)
 
 
 class SendMessageRequest(BaseModel):
     """发送消息的请求体。
 
     前端发 POST /sessions/{id}/messages 时，body 是 {"message": "前两天开始的"}。
-    message 是必填字段，不能为空。
+    report/drug 模式下 message 可以为空，但必须带附件。
     """
-    message: str  # 必填，没有默认值
+    message: str = ""
+    mode: Literal["health_qa", "deep_search", "report", "drug"] = "health_qa"
+    attachment_ids: list[str] = Field(default_factory=list)
+
+
+class FileUploadResponse(BaseModel):
+    file_id: str
+    kind: str
+    mime: str
+    size: int
+    filename: str
+    purpose: str
+    expires_at: str
 
 
 class FeedbackRequest(BaseModel):
@@ -249,16 +281,65 @@ class SessionResponse(BaseModel):
     """
     session_id: str  # 会话 ID，前端保存用于后续请求
     trace_id: str = ""  # 本轮请求的观测 id，可用于跳转完整轨迹
+    entry_mode: str = "health_qa"
+    attachments: list = []
+    task_status: str = ""
+    task_result: dict = {}
     collected_facts: dict = {}  # 已收集的字段，{"主要症状": ["头部不适"], ...}
     missing_fields: list = []  # 仍缺失的字段名
     asked_questions: list = []  # 已问过的问题列表
     followup_count: int = 0  # 已追问次数
+    max_followups: int = 3  # 当前协议允许的追问上限
     turn_id: int = 0  # 当前轮次，反馈提交时用来定位
     suggested_replies: list = []  # 当前追问的可点选回答
     risk_flags: list = []  # 命中的风险规则
     final_result: dict = {}  # 结构化最终结果
     rendered_text: str = ""  # 给用户直接看的渲染文案
     conversation: list = []  # 完整对话，随检查点保存
+
+
+def _owner_key(user: dict | None, session_id: str) -> str:
+    """登录用户按账号隔离文件；游客按会话 id 隔离。"""
+    return str(user["id"]) if user else session_id
+
+
+def _resolve_attachments(
+    file_ids: list[str], owner_key: str, mode: str
+) -> list[dict]:
+    """校验附件归属、用途与数量，返回可进图的元数据（不含二进制）。"""
+    if mode not in ENTRY_MODES:
+        raise HTTPException(status_code=400, detail="不支持的任务模式")
+    if mode in {"health_qa", "deep_search"}:
+        if file_ids:
+            raise HTTPException(status_code=400, detail="该模式不支持附件")
+        return []
+
+    if len(file_ids) > 5:
+        raise HTTPException(status_code=400, detail="最多上传 5 个文件")
+
+    records = []
+    for file_id in file_ids:
+        record = file_store.get_record(file_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="附件不存在或已过期")
+        if record.owner_key != owner_key:
+            raise HTTPException(status_code=403, detail="无权使用该附件")
+        if record.purpose != mode:
+            raise HTTPException(status_code=400, detail="附件用途与当前模式不匹配")
+        records.append(record)
+
+    kinds = [record.kind for record in records]
+    if mode == "report":
+        if "pdf" in kinds and len(records) > 1:
+            raise HTTPException(
+                status_code=400, detail="报告解读只接受 1 份 PDF 或多张图片，不能混合"
+            )
+        if "pdf" not in kinds and len(records) > 5:
+            raise HTTPException(status_code=400, detail="报告图片最多 5 张")
+    if mode == "drug" and any(kind != "image" for kind in kinds):
+        raise HTTPException(status_code=400, detail="药盒识别只接受图片")
+
+    return [record.public() for record in records]
 
 
 class SessionMemoryResponse(BaseModel):
@@ -272,6 +353,65 @@ class SessionMemoryResponse(BaseModel):
     recent_topic: str = ""
     turns: int = 0
     rendered: str = ""  # Markdown 视图
+
+
+# --- 文件上传（四入口 Phase 1） ---
+
+
+@app.post(
+    "/files",
+    response_model=FileUploadResponse,
+    dependencies=[Depends(rate_limit)],
+)
+async def upload_file(
+    file: UploadFile = File(...),
+    session_id: str = Form(...),
+    purpose: str = Form(...),
+    user: dict | None = Depends(optional_current_user),
+):
+    """上传报告/药盒文件；只做类型、大小、归属校验，不做 OCR。"""
+    file_store.cleanup_expired()
+    data = await file.read(file_store.MAX_PDF_BYTES + 1)
+    owner_key = _owner_key(user, session_id)
+    try:
+        record = file_store.save_upload(
+            data=data,
+            filename=file.filename or "",
+            session_id=session_id,
+            owner_key=owner_key,
+            purpose=purpose,
+        )
+    except UploadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return record.public()
+
+
+@app.get("/files/{file_id}")
+async def get_uploaded_file(
+    file_id: str,
+    session_id: str = "",
+    user: dict | None = Depends(optional_current_user),
+):
+    """按归属返回原文件；前端用它显示缩略图/预览。"""
+    record = file_store.get_record(file_id)
+    if record is None or record.owner_key != _owner_key(user, session_id):
+        raise HTTPException(status_code=404, detail="文件不存在或已过期")
+    return FileResponse(
+        record.path, media_type=record.mime, filename=record.filename
+    )
+
+
+@app.delete("/files/{file_id}", status_code=204)
+async def delete_uploaded_file(
+    file_id: str,
+    session_id: str = "",
+    user: dict | None = Depends(optional_current_user),
+):
+    record = file_store.get_record(file_id)
+    if record is None or record.owner_key != _owner_key(user, session_id):
+        raise HTTPException(status_code=404, detail="文件不存在或已过期")
+    file_store.delete_record(file_id)
+    return Response(status_code=204)
 
 
 # --- 五个接口 ---
@@ -296,30 +436,44 @@ async def create_session(
     ):
         raise HTTPException(status_code=403, detail="请先阅读并同意隐私说明")
     check_message_length(req.initial_message)
+    owner_key = _owner_key(user, session_id)
+    attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
     values = await _run_sync(
         _create_session_sync,
         session_id,
         req.initial_message,
         user["id"] if user else None,
+        req.mode,
+        attachments,
     )
     return _to_response(session_id, values)
 
 
 def _create_session_sync(
-    session_id: str, initial_message: str, user_id: str | None = None
+    session_id: str,
+    initial_message: str,
+    user_id: str | None = None,
+    mode: str = "health_qa",
+    attachments: list | None = None,
 ) -> dict:
     """在工作线程里建会话；同一线程内的 saver 负责写入。"""
     graph = get_app()
     config = {"configurable": {"thread_id": session_id}}
     message = initial_message.strip()
+    attachments = attachments or []
 
-    if message:
+    if message or attachments:
         # 新会话的第一轮；trace 在这里开启，图内的节点 span 都挂在它下面。
         with start_trace(
             session_id, turn_id=1, root_attributes=_parent_trace_attributes()
         ):
             graph.invoke(
-                {"latest_user_message": message, "session_id": session_id},
+                {
+                    "latest_user_message": message,
+                    "session_id": session_id,
+                    "entry_mode": mode,
+                    "attachments": attachments,
+                },
                 config=config,
             )
     else:
@@ -336,23 +490,35 @@ def _create_session_sync(
     response_model=SessionResponse,
     dependencies=[Depends(rate_limit)],
 )
-async def send_message(session_id: str, req: SendMessageRequest):
+async def send_message(
+    session_id: str,
+    req: SendMessageRequest,
+    user: dict | None = Depends(optional_current_user),
+):
     """向已有会话发送消息，返回处理后的状态。
 
     session_id 从 URL 路径取，如 POST /sessions/a3f2b1c4/messages。
     """
     message = req.message.strip()  # 取消息内容，去首尾空格
-    if not message:  # 空消息
-        raise HTTPException(status_code=400, detail="消息不能为空")  # 400 Bad Request
+    owner_key = _owner_key(user, session_id)
+    attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
+    if not message and req.mode in {"health_qa", "deep_search"}:
+        raise HTTPException(status_code=400, detail="消息不能为空")
+    if req.mode in {"report", "drug"} and not attachments:
+        raise HTTPException(status_code=400, detail="请先上传文件")
     check_message_length(message)
 
     # 同一会话一次只跑一轮，防止两个请求同时改同一份 checkpoint。
     with inflight.session_guard(session_id):
-        values = await _run_sync(_run_turn_sync, session_id, message)
+        values = await _run_sync(
+            _run_turn_sync, session_id, message, req.mode, attachments
+        )
     return _to_response(session_id, values)
 
 
-def _run_turn_sync(session_id: str, message: str) -> dict:
+def _run_turn_sync(
+    session_id: str, message: str, mode: str = "health_qa", attachments: list | None = None
+) -> dict:
     """前置检查 + 调图放在同一个线程里，保证用的是同一个 saver 连接。"""
     config, turn_id = _prepare_turn_sync(session_id)
     graph = get_app()
@@ -361,7 +527,12 @@ def _run_turn_sync(session_id: str, message: str) -> dict:
         session_id, turn_id=turn_id, root_attributes=_parent_trace_attributes()
     ):
         values = graph.invoke(  # checkpointer 自动恢复之前的 state
-            {"latest_user_message": message, "session_id": session_id},
+            {
+                "latest_user_message": message,
+                "session_id": session_id,
+                "entry_mode": mode,
+                "attachments": attachments or [],
+            },
             config=config,
         )
 
@@ -375,6 +546,7 @@ async def stream_message(
     req: SendMessageRequest,
     request: Request,
     caller: CallerIdentity = Depends(require_api_key),
+    user: dict | None = Depends(optional_current_user),
 ):
     """流式处理一条消息，用 SSE 先推进度、最后推完整结果。
 
@@ -382,8 +554,12 @@ async def stream_message(
     客户端断开也不会留下半截状态。
     """
     message = req.message.strip()
-    if not message:
+    owner_key = _owner_key(user, session_id)
+    attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
+    if not message and req.mode in {"health_qa", "deep_search"}:
         raise HTTPException(status_code=400, detail="消息不能为空")
+    if req.mode in {"report", "drug"} and not attachments:
+        raise HTTPException(status_code=400, detail="请先上传文件")
     check_message_length(message)
 
     config, turn_id = await _run_sync(_prepare_turn_sync, session_id)
@@ -407,7 +583,16 @@ async def stream_message(
     queue: asyncio.Queue = asyncio.Queue()
     try:
         task = asyncio.create_task(
-            _stream_turn(config, session_id, message, turn_id, queue, caller_id)
+            _stream_turn(
+                config,
+                session_id,
+                message,
+                turn_id,
+                queue,
+                caller_id,
+                req.mode,
+                attachments,
+            )
         )
     except Exception:
         inflight.leave(session_id)
@@ -453,6 +638,8 @@ async def _stream_turn(
     turn_id: int,
     queue: asyncio.Queue,
     caller_id: str,
+    mode: str = "health_qa",
+    attachments: list | None = None,
 ):
     """在线程里跑图，把节点事件推回事件循环。
 
@@ -475,7 +662,12 @@ async def _stream_turn(
                     "meta",
                     {"session_id": session_id, "turn_id": turn_id, "trace_id": scope.trace_id},
                 )
-                payload = {"latest_user_message": message, "session_id": session_id}
+                payload = {
+                    "latest_user_message": message,
+                    "session_id": session_id,
+                    "entry_mode": mode,
+                    "attachments": attachments or [],
+                }
                 for chunk in graph.stream(payload, config=config, stream_mode="debug"):
                     kind = chunk.get("type")
                     body = chunk.get("payload") or {}
@@ -644,14 +836,21 @@ def _save_feedback_sync(session_id: str, rating: str, reason: str) -> dict:
 
 def _to_response(session_id: str, values: dict) -> SessionResponse:
     """把图的状态字典打包成前端契约，同步、流式和查询接口共用。"""
+    from backend.app.skills.registry import max_questions_for
+
     values = values or {}
     return SessionResponse(
         session_id=session_id,
         trace_id=values.get("trace_id", ""),
+        entry_mode=values.get("entry_mode", "health_qa") or "health_qa",
+        attachments=values.get("attachments", []),
+        task_status=values.get("task_status", ""),
+        task_result=values.get("task_result", {}),
         collected_facts=values.get("collected_facts", {}),
         missing_fields=values.get("missing_fields", []),
         asked_questions=values.get("asked_questions", []),
         followup_count=values.get("followup_count", 0),
+        max_followups=max_questions_for(values.get("skill") or "default") or 3,
         turn_id=values.get("turn_id", 0),
         suggested_replies=values.get("suggested_replies", []),
         risk_flags=values.get("risk_flags", []),

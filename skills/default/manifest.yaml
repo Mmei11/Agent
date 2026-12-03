@@ -41,3 +41,5 @@ tools:
   - guideline_retrieve
 output_template: |
   建议就诊方向：{department}
+max_questions: 3
+review_status: source_mapped

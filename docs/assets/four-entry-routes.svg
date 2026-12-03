@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="'DM Sans','Noto Sans SC',-apple-system,BlinkMacSystemFont,sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a9b94"/>
+    </marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f7d5c"/>
+    </marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b7791f"/>
+    </marker>
+  </defs>
+
+  <rect width="1440" height="900" fill="#fbfdfb"/>
+  <rect x="1" y="1" width="1438" height="898" rx="18" fill="none" stroke="#e2ebe5"/>
+
+  <text x="44" y="46" font-size="20" font-weight="700" fill="#18332f">四入口路由：四条契约不同的管线，不是同一张表单的四个标签</text>
+  <text x="44" y="72" font-size="12.5" fill="#6b7f78">用户在输入栏显式选择任务；系统不再用正则 / 模型猜入口。健康问答内部再有临床协议路由。</text>
+
+  <!-- ===== 输入栏 ===== -->
+  <rect x="40" y="110" width="300" height="620" rx="14" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="60" y="140" font-size="12.5" font-weight="700" fill="#2f4f45">输入栏（用户显式选择）</text>
+
+  <!-- tabs 2x2 -->
+  <rect x="60" y="156" width="128" height="38" rx="10" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="124" y="180" text-anchor="middle" font-size="11" font-weight="700" fill="#3b4fa8">深度搜索</text>
+  <rect x="196" y="156" width="124" height="38" rx="10" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="258" y="180" text-anchor="middle" font-size="11" fill="#5c7369">健康问答</text>
+  <rect x="60" y="202" width="128" height="38" rx="10" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="124" y="226" text-anchor="middle" font-size="11" fill="#5c7369">报告解读</text>
+  <rect x="196" y="202" width="124" height="38" rx="10" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="258" y="226" text-anchor="middle" font-size="11" fill="#5c7369">药盒识别</text>
+
+  <rect x="60" y="258" width="260" height="74" rx="10" fill="#f7faf8" stroke="#d9e2dc"/>
+  <text x="76" y="284" font-size="10.5" fill="#7d8f88">请输入你的问题…</text>
+  <text x="76" y="306" font-size="10" fill="#a0aea8">Enter 发送 · Shift + Enter 换行</text>
+
+  <rect x="60" y="344" width="260" height="150" rx="10" fill="#f9fbfa" stroke="#cfe0d6" stroke-dasharray="5 4"/>
+  <text x="190" y="382" text-anchor="middle" font-size="22" fill="#b9c9c1">＋</text>
+  <text x="190" y="410" text-anchor="middle" font-size="10.5" font-weight="700" fill="#5c7369">报告 / 药盒：点击或拖放</text>
+  <text x="190" y="430" text-anchor="middle" font-size="9.5" fill="#8a9b94">报告：1 PDF 或 ≤5 图片（不混合）</text>
+  <text x="190" y="448" text-anchor="middle" font-size="9.5" fill="#8a9b94">药盒：≤5 张图片</text>
+  <text x="190" y="470" text-anchor="middle" font-size="9.5" fill="#a08a7a">文件先校验 / 绑定归属 / 24h 过期</text>
+
+  <rect x="60" y="516" width="260" height="86" rx="10" fill="#fffaf2" stroke="#f0dcc0"/>
+  <text x="76" y="540" font-size="10.5" font-weight="700" fill="#8a5a2b">切换模式 = 开启新任务</text>
+  <text x="76" y="560" font-size="9.8" fill="#8a6a4a">健康问答的 facts 不会被报告解读污染；</text>
+  <text x="76" y="578" font-size="9.8" fill="#8a6a4a">报告 / 药盒可以继续追问同一份材料。</text>
+
+  <rect x="60" y="620" width="260" height="86" rx="10" fill="#f2f8f4" stroke="#cfe0d6"/>
+  <text x="76" y="644" font-size="10.5" font-weight="700" fill="#2f5d4a">先做入口，不做推理档位</text>
+  <text x="76" y="664" font-size="9.8" fill="#4f6b60">“深度思考 / 极速模式”以后作为</text>
+  <text x="76" y="682" font-size="9.8" fill="#4f6b60">reasoning_effort 参数，不进入入口枚举。</text>
+
+  <!-- ===== 四条管线 ===== -->
+  <!-- Row 1 deep search -->
+  <text x="400" y="132" font-size="12" font-weight="700" fill="#3b4fa8">深度搜索</text>
+  <text x="470" y="132" font-size="10" fill="#7d8f88">循证检索，输出证据简报；不是个人诊断</text>
+  <line x1="400" y1="140" x2="1120" y2="140" stroke="#dbe4f3"/>
+
+  <rect x="400" y="152" width="150" height="58" rx="9" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="475" y="174" text-anchor="middle" font-size="11" font-weight="700" fill="#3b4fa8">Query Plan</text>
+  <text x="475" y="192" text-anchor="middle" font-size="9.5" fill="#5a6aa8">拆 1–3 条检索式</text>
+
+  <rect x="590" y="152" width="160" height="58" rx="9" fill="#f7f9ff" stroke="#dbe4f3"/>
+  <text x="670" y="174" text-anchor="middle" font-size="10.5" font-weight="700" fill="#3b4fa8">多源检索</text>
+  <text x="670" y="192" text-anchor="middle" font-size="9.3" fill="#6b7a9a">PubMed / CT / MedlinePlus / openFDA</text>
+
+  <rect x="790" y="152" width="150" height="58" rx="9" fill="#f7f9ff" stroke="#dbe4f3"/>
+  <text x="865" y="174" text-anchor="middle" font-size="10.5" font-weight="700" fill="#3b4fa8">Evidence Extract</text>
+  <text x="865" y="192" text-anchor="middle" font-size="9.5" fill="#6b7a9a">结论 + PMID/NCT/DOI</text>
+
+  <rect x="980" y="152" width="140" height="58" rx="9" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="1050" y="174" text-anchor="middle" font-size="10.5" font-weight="700" fill="#3b4fa8">Cited Brief</text>
+  <text x="1050" y="192" text-anchor="middle" font-size="9.5" fill="#5a6aa8">强度 + 分歧 + 引用</text>
+
+  <!-- Row 2 health qa -->
+  <text x="400" y="242" font-size="12" font-weight="700" fill="#2f7d5c">健康问答</text>
+  <text x="470" y="242" font-size="10" fill="#7d8f88">个人症状 → 病例 → 分诊 → 处置；内部再走临床协议</text>
+  <line x1="400" y1="250" x2="1120" y2="250" stroke="#d8e9df"/>
+
+  <rect x="400" y="262" width="150" height="58" rx="9" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="475" y="284" text-anchor="middle" font-size="11" font-weight="700" fill="#2f5d4a">Typed Case</text>
+  <text x="475" y="302" text-anchor="middle" font-size="9.5" fill="#5c7369">阳性 / 阴性 / 归一化</text>
+
+  <rect x="590" y="262" width="160" height="58" rx="9" fill="#f7fbf8" stroke="#cfe0d6"/>
+  <text x="670" y="284" text-anchor="middle" font-size="10.5" font-weight="700" fill="#2f5d4a">Protocol Router</text>
+  <text x="670" y="302" text-anchor="middle" font-size="9.3" fill="#5c7369">头痛 / 儿童发热 / 腹痛 / default</text>
+
+  <rect x="790" y="262" width="150" height="58" rx="9" fill="#f7fbf8" stroke="#cfe0d6"/>
+  <text x="865" y="284" text-anchor="middle" font-size="10.5" font-weight="700" fill="#2f5d4a">History Loop</text>
+  <text x="865" y="302" text-anchor="middle" font-size="9.5" fill="#5c7369">信息增益 + 红旗优先</text>
+
+  <rect x="980" y="262" width="140" height="58" rx="9" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="1050" y="284" text-anchor="middle" font-size="10.5" font-weight="700" fill="#2f5d4a">Triage / Assess</text>
+  <text x="1050" y="302" text-anchor="middle" font-size="9.5" fill="#5c7369">4 档处置 + 科室</text>
+
+  <!-- Row 3 report -->
+  <text x="400" y="352" font-size="12" font-weight="700" fill="#b7791f">报告解读</text>
+  <text x="470" y="352" font-size="10" fill="#7d8f88">只解释报告数值与参考范围；不是诊断</text>
+  <line x1="400" y1="360" x2="1120" y2="360" stroke="#f0e2c8"/>
+
+  <rect x="400" y="372" width="150" height="58" rx="9" fill="#fffaf2" stroke="#f0dcc0"/>
+  <text x="475" y="394" text-anchor="middle" font-size="11" font-weight="700" fill="#8a5a2b">Upload</text>
+  <text x="475" y="412" text-anchor="middle" font-size="9.5" fill="#9a7352">1 PDF 或 ≤5 图片</text>
+
+  <rect x="590" y="372" width="160" height="58" rx="9" fill="#fffdf9" stroke="#f0e2c8"/>
+  <text x="670" y="394" text-anchor="middle" font-size="10.5" font-weight="700" fill="#8a5a2b">OCR</text>
+  <text x="670" y="412" text-anchor="middle" font-size="9.3" fill="#9a7352">逐页 + 置信度 + 页码</text>
+
+  <rect x="790" y="372" width="150" height="58" rx="9" fill="#fffdf9" stroke="#f0e2c8"/>
+  <text x="865" y="394" text-anchor="middle" font-size="10.5" font-weight="700" fill="#8a5a2b">Report Extract</text>
+  <text x="865" y="412" text-anchor="middle" font-size="9.5" fill="#9a7352">指标 / 参考范围 / 异常</text>
+
+  <rect x="980" y="372" width="140" height="58" rx="9" fill="#fffaf2" stroke="#f0dcc0"/>
+  <text x="1050" y="394" text-anchor="middle" font-size="10.5" font-weight="700" fill="#8a5a2b">Interpret</text>
+  <text x="1050" y="412" text-anchor="middle" font-size="9.5" fill="#9a7352">只解释，不诊断</text>
+
+  <!-- Row 4 drug -->
+  <text x="400" y="462" font-size="12" font-weight="700" fill="#7a4b8a">药盒识别</text>
+  <text x="470" y="462" font-size="10" fill="#7d8f88">先确认药品，再展示说明书；不给剂量</text>
+  <line x1="400" y1="470" x2="1120" y2="470" stroke="#eee0f2"/>
+
+  <rect x="400" y="482" width="150" height="58" rx="9" fill="#fbf5fc" stroke="#e6d3ec"/>
+  <text x="475" y="504" text-anchor="middle" font-size="11" font-weight="700" fill="#7a4b8a">Upload</text>
+  <text x="475" y="522" text-anchor="middle" font-size="9.5" fill="#8a6a96">≤5 张药盒图</text>
+
+  <rect x="590" y="482" width="160" height="58" rx="9" fill="#fdf9fe" stroke="#eee0f2"/>
+  <text x="670" y="504" text-anchor="middle" font-size="10.5" font-weight="700" fill="#7a4b8a">OCR</text>
+  <text x="670" y="522" text-anchor="middle" font-size="9.3" fill="#8a6a96">药名 / 厂家 / 批准文号</text>
+
+  <rect x="790" y="482" width="150" height="58" rx="9" fill="#fdf9fe" stroke="#eee0f2"/>
+  <text x="865" y="504" text-anchor="middle" font-size="10.5" font-weight="700" fill="#7a4b8a">Drug Match</text>
+  <text x="865" y="522" text-anchor="middle" font-size="9.5" fill="#8a6a96">本地 OTC + openFDA</text>
+
+  <rect x="980" y="482" width="140" height="58" rx="9" fill="#fbf5fc" stroke="#e6d3ec"/>
+  <text x="1050" y="504" text-anchor="middle" font-size="10.5" font-weight="700" fill="#7a4b8a">Confirm + Label</text>
+  <text x="1050" y="522" text-anchor="middle" font-size="9.5" fill="#8a6a96">先确认，再展示</text>
+
+  <!-- arrows within rows -->
+  <g stroke="#8a9b94" stroke-width="1.3" marker-end="url(#a)">
+    <line x1="550" y1="181" x2="586" y2="181"/>
+    <line x1="750" y1="181" x2="786" y2="181"/>
+    <line x1="940" y1="181" x2="976" y2="181"/>
+    <line x1="550" y1="291" x2="586" y2="291"/>
+    <line x1="750" y1="291" x2="786" y2="291"/>
+    <line x1="940" y1="291" x2="976" y2="291"/>
+    <line x1="550" y1="401" x2="586" y2="401"/>
+    <line x1="750" y1="401" x2="786" y2="401"/>
+    <line x1="940" y1="401" x2="976" y2="401"/>
+    <line x1="550" y1="511" x2="586" y2="511"/>
+    <line x1="750" y1="511" x2="786" y2="511"/>
+    <line x1="940" y1="511" x2="976" y2="511"/>
+  </g>
+
+  <!-- composer to rows -->
+  <g stroke="#2f7d5c" stroke-width="1.2" fill="none" marker-end="url(#ag)">
+    <path d="M 340 181 C 365 181, 375 181, 396 181"/>
+    <path d="M 340 291 C 365 291, 375 291, 396 291"/>
+    <path d="M 340 401 C 365 401, 375 401, 396 401"/>
+    <path d="M 340 511 C 365 511, 375 511, 396 511"/>
+  </g>
+
+  <!-- ===== 共享尾部 ===== -->
+  <line x1="1145" y1="181" x2="1145" y2="511" stroke="#b9c9c1" stroke-width="1.3"/>
+  <g stroke="#8a9b94" stroke-width="1.2" marker-end="url(#a)">
+    <line x1="1120" y1="181" x2="1141" y2="181"/>
+    <line x1="1120" y1="291" x2="1141" y2="291"/>
+    <line x1="1120" y1="401" x2="1141" y2="401"/>
+    <line x1="1120" y1="511" x2="1141" y2="511"/>
+  </g>
+
+  <rect x="1180" y="150" width="220" height="62" rx="10" fill="#f2f8f4" stroke="#b9d8c6"/>
+  <text x="1290" y="174" text-anchor="middle" font-size="11.5" font-weight="700" fill="#2f5d4a">Task Output</text>
+  <text x="1290" y="193" text-anchor="middle" font-size="9.5" fill="#5c7369">统一 task_result 信封</text>
+
+  <rect x="1180" y="240" width="220" height="62" rx="10" fill="#fffaf2" stroke="#f0dcc0"/>
+  <text x="1290" y="264" text-anchor="middle" font-size="11.5" font-weight="700" fill="#8a5a2b">Route Guard</text>
+  <text x="1290" y="283" text-anchor="middle" font-size="9.5" fill="#9a7352">每条路由自己的安全语义</text>
+
+  <rect x="1180" y="330" width="220" height="62" rx="10" fill="#ffffff" stroke="#d9e2dc"/>
+  <text x="1290" y="354" text-anchor="middle" font-size="11.5" font-weight="700" fill="#2f4f45">SSE / UI</text>
+  <text x="1290" y="373" text-anchor="middle" font-size="9.5" fill="#7d8f88">进度 · 附件 · 结构化卡片</text>
+
+  <rect x="1180" y="420" width="220" height="62" rx="10" fill="#fbfdfb" stroke="#d9e2dc"/>
+  <text x="1290" y="444" text-anchor="middle" font-size="11.5" font-weight="700" fill="#2f4f45">Audit / Trace</text>
+  <text x="1290" y="463" text-anchor="middle" font-size="9.5" fill="#7d8f88">文件 hash · 引用 · 处置级别</text>
+
+  <g stroke="#8a9b94" stroke-width="1.2" marker-end="url(#a)">
+    <line x1="1290" y1="212" x2="1290" y2="236"/>
+    <line x1="1290" y1="302" x2="1290" y2="326"/>
+    <line x1="1290" y1="392" x2="1290" y2="416"/>
+  </g>
+
+  <!-- ===== 底部说明 ===== -->
+  <rect x="40" y="760" width="1360" height="104" rx="12" fill="#f4f8f5" stroke="#d8e9df"/>
+  <text x="60" y="786" font-size="12" font-weight="700" fill="#2f5d4a">路由层级</text>
+  <text x="60" y="810" font-size="11" fill="#4f6b60">EntryMode（用户显式选择：4 选 1）  →  Clinical Protocol（仅健康问答内部：头痛 / 儿童发热 / 腹痛 / default）  →  Reasoning Effort（以后再加：deep / fast）</text>
+  <text x="60" y="836" font-size="11" fill="#4f6b60">关键约束：报告 / 药盒必须先过文件校验和 OCR 置信度门槛；低置信度就请用户重拍，不要硬解读。报告 / 药盒不复用健康问答的 output 节点。</text>
+  <text x="60" y="858" font-size="10.5" fill="#8a9b94">本期不做“深度思考 / 极速模式”，也不做模型自动猜入口。用户点了哪个 tab，就走哪条管线。</text>
+
+  <text x="44" y="888" font-size="9.5" fill="#9aa8a2">对应设计文档：docs/planning/four-entry-routes.md · 2026-12-03</text>
+</svg>

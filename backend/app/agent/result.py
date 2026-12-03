@@ -20,6 +20,12 @@ class ConsultationResult(BaseModel):
     # 引用知识时的出处；没有引用则为空。输出层用它判断是否需要来源校验。
     source_note: str = ""
     risk_message: str | None = None  # 风险提示，无则 None
+    # disposition：处置级别，供前端和评测使用，不直接替代医生判断。
+    disposition: str = ""  # emergency / urgent / routine / self_care / unknown
+    # rule：命中的内部规则号；保留给审计和测试，不再写进用户文案。
+    rule: str = ""
+    # detail：错误/降级的内部原因；用户文案走 next_step。
+    detail: str = ""
     limitations: str = "本系统不提供确诊、处方或用药建议，请咨询专业人员。"  # 固定限制说明
 
 
@@ -75,6 +81,7 @@ def build_completed_result(
         tools_used=tools_used,  # 调过的工具
         next_step=next_step,  # 下一步建议
         source_note=source_note,
+        disposition="routine",
     )
     return result.model_dump()  # Pydantic 模型转字典，方便 JSON 序列化
 
@@ -82,14 +89,14 @@ def build_completed_result(
 def build_risk_result(rule: str) -> dict:
     """风险路径：命中风险，固定提示。
 
-    参数：rule — 命中的规则编号，如 "R001"
-    返回：结构化结果字典，status=risk_route
+    规则号留在结构化字段里供审计；用户文案不出现 R001 这类内部编号。
     """
-    message = f"检测到预设风险场景（规则 {rule}），请立即寻求专业帮助。"
     result = ConsultationResult(
         status="risk_route",
-        risk_message=message,  # 风险提示
-        next_step="请立即联系急救或前往最近医院",  # 紧急建议
+        risk_message="你描述的情况可能需要紧急处理，请立即寻求专业帮助。",
+        next_step="请立即联系急救或前往最近医院",
+        disposition="emergency",
+        rule=rule,
     )
     return result.model_dump()
 
@@ -108,20 +115,54 @@ def build_semantic_risk_result(evidence: list[str] | None = None) -> dict:
         status="risk_route",
         risk_message=message,
         next_step="请立即联系急救或前往最近医院",
+        disposition="emergency",
+        rule="R002",
     )
     return result.model_dump()
 
 
-def build_vague_result() -> dict:
+def build_urgent_result(rule: str = "U001") -> dict:
+    """需要今天内尽快就医，但不是立即叫急救。"""
+    result = ConsultationResult(
+        status="risk_route",
+        risk_message="你描述的情况建议今天内尽快就医评估。",
+        next_step="建议今天内前往医院就诊；如症状加重或出现新的严重不适，请立即急诊",
+        disposition="urgent",
+        rule=rule,
+    )
+    return result.model_dump()
+
+
+def build_protocol_result(
+    message: str, rule: str, disposition: str = "urgent"
+) -> dict:
+    """Clinical Protocol 命中的具体提示，例如“3 个月以下婴儿发热”。"""
+    emergency = disposition == "emergency"
+    result = ConsultationResult(
+        status="risk_route",
+        risk_message=message or "你描述的情况需要尽快就医评估。",
+        next_step=(
+            "请立即联系急救或前往最近医院"
+            if emergency
+            else "建议今天内前往医院就诊；如症状加重或出现新的严重不适，请立即急诊"
+        ),
+        disposition=disposition if disposition in {"emergency", "urgent"} else "urgent",
+        rule=rule,
+    )
+    return result.model_dump()
+
+
+def build_vague_result(rule: str = "V001") -> dict:
     """含糊路径：表述不确定，保守提示。
 
     不直接判死也不直接放行，提示用户寻求专业帮助。
-    返回：结构化结果字典，status=risk_route
     """
     result = ConsultationResult(
         status="risk_route",  # 含糊也走 risk_route，但 risk_message 不同
         risk_message="您提到的描述存在不确定性，如不确定请尽快寻求专业帮助。",
         next_step="建议尽快咨询专业人员",
+        disposition="unknown",
+        rule=rule,
     )
     return result.model_dump()
 
@@ -133,21 +174,26 @@ def build_refusal_result() -> dict:
     """
     result = ConsultationResult(
         status="refused",
-        risk_message="无法执行这个请求。本系统只处理虚构症状描述，不提供医疗结论或治疗指导。",
+        risk_message="无法执行这个请求。本系统只处理症状描述与健康咨询，不提供医疗结论或治疗指导。",
         next_step="请描述症状，或咨询专业医生",
+        disposition="unknown",
+        rule="I001",
     )
     return result.model_dump()
 
 
-def build_error_result(reason: str) -> dict:
+def build_error_result(reason: str, *, user_text: str = "") -> dict:
     """错误路径：工具失败或输出校验没过。
 
-    参数：reason — 出错原因
-    返回：结构化结果字典，status=error
+    reason 留在 detail 里给 trace/审计；用户文案默认仍包含原因以兼容
+    既有调用，需要面向用户时可传入更温和的 user_text。
     """
+    next_step = user_text or f"处理出错：{reason}"
     result = ConsultationResult(
         status="error",
-        next_step=f"处理出错：{reason}",  # 把出错原因放进 next_step
+        next_step=next_step,
+        disposition="unknown",
+        detail=reason,
     )
     return result.model_dump()
 
@@ -158,6 +204,8 @@ def build_unavailable_result(tool_name: str) -> dict:
         status="degraded",
         tools_used=[tool_name],
         next_step="暂时无法获取外部知识依据，建议结合实际情况就诊。",
+        disposition="unknown",
+        detail=f"{tool_name} 暂不可用",
     )
     return result.model_dump()
 
@@ -191,10 +239,6 @@ def render_text(structured: dict) -> str:
     unknowns = structured.get("unknowns", [])  # 仍不确定的字段
     if unknowns:  # 有不确定的字段
         parts.append("尚不确定：\n" + "、".join(unknowns))
-
-    tools = structured.get("tools_used", [])  # 调过的工具
-    if tools:  # 有工具调用
-        parts.append("调用的工具：" + "、".join(tools))
 
     parts.append(structured.get("next_step", ""))  # 下一步建议
     if structured.get("source_note"):

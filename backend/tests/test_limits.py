@@ -42,7 +42,7 @@ class SlowTurn:
         self._active = 0
         self._lock = threading.Lock()
 
-    def __call__(self, session_id: str, message: str) -> dict:
+    def __call__(self, session_id: str, message: str, *args, **kwargs) -> dict:
         with self._lock:
             self._active += 1
             if self._active >= 2:
@@ -188,7 +188,7 @@ def test_stream_counter_limits_and_releases():
 def test_stream_limit_returns_429(monkeypatch):
     monkeypatch.setenv("MAX_STREAMS_PER_CLIENT", "1")
 
-    async def slow_stream(config, session_id, message, turn_id, queue, caller_id):
+    async def slow_stream(config, session_id, message, turn_id, queue, caller_id, *args, **kwargs):
         try:
             await asyncio.sleep(0.4)
             queue.put_nowait(("__done__", {}))

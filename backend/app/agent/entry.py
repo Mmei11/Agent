@@ -1,0 +1,301 @@
+"""四入口 Phase 1：入口分派与任务输出。
+
+健康问答继续走原图；深度搜索复用现有外部工具；报告/药盒本轮只做
+文件接收与路由骨架，OCR/识别放到下一阶段。
+"""
+
+from __future__ import annotations
+
+from backend.app.agent.general import is_guideline_question
+from backend.app.agent.opening import (
+    answer_guideline,
+    answer_health_topic,
+    answer_research,
+)
+from backend.app.agent.state import ConsultationState
+from backend.app.observability import current_trace
+
+VALID_MODES = {"health_qa", "deep_search", "report", "drug"}
+
+
+def _task_result(
+    mode: str,
+    status: str,
+    title: str,
+    summary: str,
+    *,
+    blocks: list | None = None,
+    attachments: list | None = None,
+) -> dict:
+    return {
+        "task": mode,
+        "status": status,
+        "title": title,
+        "summary": summary,
+        "blocks": blocks or [{"type": "text", "content": summary}],
+        "citations": [],
+        "disposition": {"level": "", "department": ""},
+        "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+        "attachments": attachments or [],
+    }
+
+
+def _attachment_names(attachments: list) -> str:
+    names = [str(item.get("filename") or item.get("kind") or "文件") for item in attachments]
+    return "、".join(names)
+
+
+def entry_route(state: ConsultationState) -> dict:
+    """校验入口模式与附件；健康问答不写 trace，保持既有测试行为。"""
+    mode = state.entry_mode or "health_qa"
+    if mode not in VALID_MODES:
+        mode = "health_qa"
+    attachments = list(state.attachments or [])
+
+    if mode == "health_qa":
+        # 清掉上一个非健康问答任务的状态，避免 task_status 让本轮误走 task_output。
+        return {"entry_mode": mode, "task_status": "", "task_result": {}}
+
+    text = state.latest_user_message.strip()
+    scope = current_trace()
+    trace_id = scope.trace_id if scope else ""
+
+    if mode == "deep_search":
+        if not text:
+            return {
+                "entry_mode": mode,
+                "task_status": "need_more_info",
+                "task_result": _task_result(
+                    mode, "need_more_info", "深度搜索", "请输入要检索的医学问题。"
+                ),
+                "trace": [{"node": "entry_route", "mode": mode, "ok": False, "trace_id": trace_id}],
+            }
+        return {
+            "entry_mode": mode,
+            "task_status": "running",
+            "conversation": [{"role": "user", "text": text, "mode": mode}],
+            "trace": [{"node": "entry_route", "mode": mode, "ok": True, "trace_id": trace_id}],
+        }
+
+    # report / drug
+    if not attachments:
+        label = "报告解读" if mode == "report" else "药盒识别"
+        return {
+            "entry_mode": mode,
+            "task_status": "need_more_info",
+            "task_result": _task_result(
+                mode, "need_more_info", label, "请先上传图片或 PDF 文件。"
+            ),
+            "conversation": [
+                {"role": "user", "text": text or f"请{label}", "mode": mode}
+            ],
+            "trace": [{"node": "entry_route", "mode": mode, "ok": False, "trace_id": trace_id}],
+        }
+
+    kinds = [str(item.get("kind") or "") for item in attachments]
+    if mode == "report":
+        invalid = "pdf" in kinds and len(attachments) > 1
+        invalid = invalid or ("pdf" not in kinds and len(attachments) > 5)
+    else:
+        invalid = any(kind != "image" for kind in kinds) or len(attachments) > 5
+    if invalid:
+        label = "报告解读" if mode == "report" else "药盒识别"
+        return {
+            "entry_mode": mode,
+            "task_status": "need_more_info",
+            "task_result": _task_result(
+                mode,
+                "need_more_info",
+                label,
+                "文件不符合要求：报告支持 1 份 PDF 或最多 5 张图片；药盒只支持最多 5 张图片。",
+            ),
+            "conversation": [
+                {"role": "user", "text": text or f"请{label}", "mode": mode}
+            ],
+            "trace": [{"node": "entry_route", "mode": mode, "ok": False, "trace_id": trace_id}],
+        }
+
+    default_text = "请解读这份报告" if mode == "report" else "请识别这个药盒"
+    return {
+        "entry_mode": mode,
+        "task_status": "running",
+        "attachments": attachments,
+        "conversation": [
+            {
+                "role": "user",
+                "text": text or default_text,
+                "mode": mode,
+                "attachments": attachments,
+            }
+        ],
+        "trace": [
+            {
+                "node": "entry_route",
+                "mode": mode,
+                "attachment_count": len(attachments),
+                "ok": True,
+                "trace_id": trace_id,
+            }
+        ],
+    }
+
+
+def route_entry(state: ConsultationState) -> str:
+    if state.task_status == "need_more_info":
+        return "task_output"
+    if state.entry_mode == "deep_search":
+        return "deep_search"
+    if state.entry_mode == "report":
+        return "report"
+    if state.entry_mode == "drug":
+        return "drug"
+    return "health_qa"
+
+
+def deep_search(state: ConsultationState) -> dict:
+    """复用现有外部工具；没有命中时明确说不具备检索条件。"""
+    scope = current_trace()
+    trace_id = scope.trace_id if scope else ""
+    handlers = [answer_research, answer_health_topic]
+    if is_guideline_question(state.latest_user_message):
+        handlers.append(answer_guideline)
+    for handler in handlers:
+        result = handler(state, node="deep_search")
+        if result is None:
+            continue
+        text = str(result.get("rendered_text") or "").strip()
+        if not text:
+            continue
+        return {
+            "task_status": "completed",
+            "task_result": _task_result(
+                "deep_search",
+                "completed",
+                "深度搜索",
+                text,
+                blocks=[{"type": "text", "content": text}],
+            ),
+            "tool_results": result.get("tool_results", {}),
+            "trace": [
+                {
+                    "node": "deep_search",
+                    "ok": True,
+                    "tool": next(iter((result.get("tool_results") or {})), ""),
+                    "trace_id": trace_id,
+                }
+            ],
+        }
+
+    text = (
+        "没有匹配到可检索的文献/指南问题。请把问题写得更具体，"
+        "或确认外部检索工具已启用。"
+    )
+    return {
+        "task_status": "need_more_info",
+        "task_result": _task_result(
+            "deep_search", "need_more_info", "深度搜索", text
+        ),
+        "trace": [{"node": "deep_search", "ok": False, "trace_id": trace_id}],
+    }
+
+
+def report(state: ConsultationState) -> dict:
+    names = _attachment_names(state.attachments)
+    text = (
+        f"已收到 {len(state.attachments)} 个文件（{names}）。"
+        "报告解读的 OCR 与指标提取将在下一阶段接入；当前不会输出解读，"
+        "以免在能力未验证时误读报告。你可以先保留这份报告，接入后再回来解读。"
+    )
+    return {
+        "task_status": "need_more_info",
+        "task_result": _task_result(
+            "report",
+            "need_more_info",
+            "报告解读",
+            text,
+            blocks=[
+                {"type": "list", "title": "已收到文件", "content": names},
+                {"type": "warning", "content": "当前版本尚未接入报告 OCR。"},
+            ],
+        ),
+        "trace": [
+            {
+                "node": "report",
+                "ok": False,
+                "attachment_count": len(state.attachments),
+                "trace_id": current_trace().trace_id if current_trace() else "",
+            }
+        ],
+    }
+
+
+def drug(state: ConsultationState) -> dict:
+    names = _attachment_names(state.attachments)
+    text = (
+        f"已收到 {len(state.attachments)} 张药盒图片（{names}）。"
+        "药盒识别的 OCR 与药品匹配将在下一阶段接入；当前不会输出识别结果，"
+        "避免在能力未验证时认错药。"
+    )
+    return {
+        "task_status": "need_more_info",
+        "task_result": _task_result(
+            "drug",
+            "need_more_info",
+            "药盒识别",
+            text,
+            blocks=[
+                {"type": "list", "title": "已收到图片", "content": names},
+                {"type": "warning", "content": "当前版本尚未接入药盒 OCR。"},
+            ],
+        ),
+        "trace": [
+            {
+                "node": "drug",
+                "ok": False,
+                "attachment_count": len(state.attachments),
+                "trace_id": current_trace().trace_id if current_trace() else "",
+            }
+        ],
+    }
+
+
+def task_output(state: ConsultationState) -> dict:
+    """统一渲染非健康问答任务；写 final_result 让现有结果卡也能显示。"""
+    task_result = state.task_result or _task_result(
+        state.entry_mode or "health_qa",
+        state.task_status or "completed",
+        "处理结果",
+        state.rendered_text or "本轮已完成。",
+    )
+    text = str(task_result.get("summary") or state.rendered_text or "本轮已完成。")
+    status = state.task_status or task_result.get("status") or "completed"
+    final_result = {
+        "status": status,
+        "next_step": text,
+        "disposition": "",
+        "task": state.entry_mode or "health_qa",
+        "attachments": state.attachments or [],
+        "limitations": task_result.get("limitations") or "",
+    }
+    scope = current_trace()
+    return {
+        "task_status": status,
+        "task_result": task_result,
+        "rendered_text": text,
+        "final_result": final_result,
+        "conversation": [
+            {
+                "role": "agent",
+                "text": text,
+                "mode": state.entry_mode or "health_qa",
+            }
+        ],
+        "trace": [
+            {
+                "node": "task_output",
+                "task": state.entry_mode or "health_qa",
+                "status": status,
+                "trace_id": scope.trace_id if scope else "",
+            }
+        ],
+    }

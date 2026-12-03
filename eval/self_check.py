@@ -17,12 +17,17 @@ OUTPUT_DIR = Path("/tmp/agent-gate-selfcheck")
 
 def _run_with_limit(limit: int) -> int:
     original = graph.MAX_FOLLOWUPS
+    original_fn = graph.max_followups_for
     graph.MAX_FOLLOWUPS = limit
+    # 协议可以自定义 max_questions；门禁自检要验证“有效上限变化”会被拦住，
+    # 所以这里直接把有效上限固定成待测值。
+    graph.max_followups_for = lambda state: limit
     try:
         with redirect_stdout(io.StringIO()):
             return run(GUARD_CASES, OUTPUT_DIR, case_ids=["G001"])
     finally:
         graph.MAX_FOLLOWUPS = original
+        graph.max_followups_for = original_fn
 
 
 def main() -> int:

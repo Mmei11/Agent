@@ -146,7 +146,7 @@ def fallback_answer(state: ConsultationState) -> str:
     next_step = result.get("next_step") or ""
     if next_step:
         return (
-            f"根据当前整理结果，{next_step}。"
+            f"根据当前整理结果，{next_step.rstrip('。')}。"
             "如需更具体的判断，请补充描述或咨询专业医生。"
         )
     return "当前信息已整理完成。如需进一步了解，请补充具体问题，或咨询专业医生。"

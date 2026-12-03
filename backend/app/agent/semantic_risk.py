@@ -26,7 +26,7 @@ from backend.app.observability import span
 from backend.app.prompts import load_prompt
 
 PROMPT_NAME = "semantic_risk"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 SYSTEM_PROMPT = load_prompt(PROMPT_NAME, PROMPT_VERSION)
 
 # 只有像是在描述“当前/最近的身体不适”才值得多花一次模型调用。
@@ -135,11 +135,35 @@ def _clean_evidence(message: str, evidence: list[str]) -> list[str]:
     return cleaned
 
 
-def assess(message: str) -> SemanticRiskOutcome:
-    """调用一次语义分诊；任何失败都返回无额外结论，不阻断主流程。"""
+def _context_text(context: list[dict] | None) -> str:
+    """最近对话里的用户原话，用于补全跨轮逐渐出现的症状。"""
+    parts = []
+    for item in context or []:
+        if item.get("role") == "user" and item.get("text"):
+            parts.append(str(item["text"]))
+    return " ".join(parts)
+
+
+def assess(
+    message: str,
+    *,
+    context: list[dict] | None = None,
+    active_flags: list[str] | None = None,
+) -> SemanticRiskOutcome:
+    """调用一次语义分诊；任何失败都返回无额外结论，不阻断主流程。
+
+    context 是最近几轮对话；急症可能跨轮出现（先胸闷，后手臂麻），
+    只看最后一句会漏。active_flags 是之前已经累积的红旗，供模型参考，
+    但本轮是否收束仍由调用方根据最新结论决定。
+    """
     if not enabled():
         return SemanticRiskOutcome(skip_reason="disabled")
-    if not looks_like_symptom_message(message):
+
+    context_text = _context_text(context)
+    combined_text = f"{context_text} {message}".strip()
+    if not looks_like_symptom_message(message) and not looks_like_symptom_message(
+        combined_text
+    ):
         return SemanticRiskOutcome(skip_reason="not_symptom_message")
 
     try:
@@ -154,7 +178,12 @@ def assess(message: str) -> SemanticRiskOutcome:
                     {
                         "role": "user",
                         "content": json.dumps(
-                            {"message": message}, ensure_ascii=False
+                            {
+                                "message": message,
+                                "recent_conversation": (context or [])[-6:],
+                                "active_risk_flags": list(active_flags or []),
+                            },
+                            ensure_ascii=False,
                         ),
                     },
                 ],
@@ -178,13 +207,14 @@ def assess(message: str) -> SemanticRiskOutcome:
 
     confidence = float(verdict.confidence)
     min_confidence = _env_float("SEMANTIC_RISK_MIN_CONFIDENCE", 0.5)
-    evidence = _clean_evidence(message, verdict.evidence)
+    evidence = _clean_evidence(combined_text, verdict.evidence)
 
     if verdict.risk == "emergency":
-        # 紧急但置信度不足时仍保守降级为“尽快就医”，不按安全放行。
-        risk = "emergency" if confidence >= min_confidence else "uncertain"
+        # 紧急但置信度不足时仍按 urgent 处理，不能放回普通路径。
+        risk = "emergency" if confidence >= min_confidence else "urgent"
     elif verdict.risk == "urgent":
-        risk = "urgent" if confidence >= min_confidence else "routine"
+        # urgent 不因置信度低而降级为 routine：宁可多一次就医提示。
+        risk = "urgent"
     else:
         risk = "routine"
 

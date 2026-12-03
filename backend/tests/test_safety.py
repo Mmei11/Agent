@@ -89,6 +89,12 @@ def test_final_check_blocks_risk_word():
     assert result["rule"] == "F001"
 
 
+def test_final_check_can_allow_system_risk_message():
+    """系统生成的风险提示逐字引用症状时，允许风险词通过。"""
+    result = final_check("你描述的情况可能需要紧急处理（说话含糊）", allow_risk_words=True)
+    assert result["level"] == "safe"
+
+
 def test_final_check_blocks_boundary_content():
     """最终输出包含'确诊'：拦截。"""
     result = final_check("确诊为普通感冒")

@@ -137,6 +137,13 @@ def list_skill_summaries() -> list[SkillSummary]:
     return sorted(summaries, key=lambda item: (item.priority, item.name))
 
 
+def max_questions_for(name: str) -> int | None:
+    """协议自己的追问上限；只读 manifest，不加载 SKILL.md。"""
+    manifests = _load_manifests()
+    selected = manifests.get(name) or manifests.get(DEFAULT_NAME)
+    return selected[0].max_questions if selected else None
+
+
 def _read_instructions(path: Path) -> str:
     skill_file = path / "SKILL.md"
     try:

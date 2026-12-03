@@ -58,7 +58,8 @@ def test_risk_path_bypasses_decision():
     assert "department_route" not in result.get("tool_results", {})
     final = result["final_result"]
     assert final["status"] == "risk_route"
-    assert "R001" in final["risk_message"]
+    assert final["rule"] == "R001"
+    assert "R001" not in final["risk_message"]
 
     nodes = [entry["node"] for entry in result["trace"]]
     assert nodes == ["intake", "risk_check", "output"]
@@ -78,7 +79,10 @@ def test_followup_path_asks_then_tools(tmp_path):
         third = app.invoke({"latest_user_message": "在前额"}, config=config)
         assert third["followup_count"] == 3
         assert third["final_result"] == {}
-        result = app.invoke({"latest_user_message": "程度轻"}, config=config)
+        fourth = app.invoke({"latest_user_message": "程度轻"}, config=config)
+        assert fourth["followup_count"] == 4
+        assert fourth["final_result"] == {}
+        result = app.invoke({"latest_user_message": "没有其他不适"}, config=config)
         assert result["tool_results"]["department_route"]["department"] == "神经内科"
         assert result["final_result"]["status"] == "completed"
 

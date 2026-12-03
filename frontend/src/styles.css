@@ -481,6 +481,167 @@ button:disabled {
     color: #9aaa9f
 }
 
+/* 四入口：输入栏上方的任务 tab 与文件上传区 */
+.entry-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    margin-bottom: 8px;
+    overflow-x: auto;
+    background: #f3f7f4;
+    border: 1px solid #e4ece7;
+    border-radius: 999px;
+    scrollbar-width: none
+}
+
+.entry-tabs::-webkit-scrollbar {
+    display: none
+}
+
+.entry-tab {
+    flex: 0 0 auto;
+    border: 0;
+    background: transparent;
+    color: #6d8177;
+    padding: 7px 13px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .18s, color .18s
+}
+
+.entry-tab:hover:not(:disabled) {
+    color: #2f5d4a
+}
+
+.entry-tab.active {
+    background: #ffffff;
+    color: #2f5d4a;
+    box-shadow: 0 1px 4px rgba(47, 93, 74, .12)
+}
+
+.entry-tab:disabled {
+    cursor: not-allowed;
+    opacity: .55
+}
+
+.upload-panel {
+    margin-bottom: 8px;
+    padding: 10px;
+    border: 1px dashed #cbded3;
+    border-radius: 12px;
+    background: #f9fbfa
+}
+
+.upload-trigger {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 12px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: #4f6b60;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer
+}
+
+.upload-trigger:hover:not(:disabled) {
+    background: #f1f7f3
+}
+
+.upload-trigger:disabled {
+    cursor: not-allowed;
+    opacity: .6
+}
+
+.upload-trigger small {
+    color: #8a9b94;
+    font-size: 10px;
+    font-weight: 400
+}
+
+.upload-plus {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: #eef5f0;
+    color: #5c7369;
+    font-size: 18px;
+    line-height: 1
+}
+
+.attachment-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px
+}
+
+.attachment-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 5px 8px;
+    border: 1px solid #d6e4dc;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #4f6b60;
+    font-size: 10.5px
+}
+
+.attachment-chip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 160px
+}
+
+.attachment-chip button {
+    border: 0;
+    background: transparent;
+    color: #8a9b94;
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    padding: 0
+}
+
+.attachment-chip button:hover {
+    color: #b42318
+}
+
+.upload-error {
+    margin-top: 7px;
+    color: #a45838;
+    font-size: 10.5px
+}
+
+.message-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 0 0 6px
+}
+
+.message-files span {
+    padding: 4px 8px;
+    border: 1px solid #e1ebe5;
+    border-radius: 999px;
+    background: #f7faf8;
+    color: #6d8177;
+    font-size: 10px
+}
+
 .send-button {
     flex: none;
     border: 0;

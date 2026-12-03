@@ -60,3 +60,25 @@ tools:
 output_template: |
   建议就诊方向：{department}
   就诊时带上：体温记录、发热天数、既往病史。
+max_questions: 4
+preferred_department: 儿科
+red_flag_rules:
+  - id: infant-under-3mo-fever
+    flag: R101
+    disposition: emergency
+    age_max_months: 3
+    fever: true
+    message: 3 个月以下婴儿发热需要立即就医评估
+  - id: child-mental-status
+    flag: U101
+    disposition: urgent
+    symptom_any: [精神差, 嗜睡, 叫不醒, 哭闹不止, 抽搐]
+  - id: child-dehydration
+    flag: U102
+    disposition: urgent
+    symptom_any: [尿少, 尿量明显减少, 哭时无泪, 口唇干燥, 拒食]
+  - id: child-breathing
+    flag: U103
+    disposition: urgent
+    symptom_any: [呼吸急促, 喘不上气, 嘴唇发紫]
+review_status: source_mapped

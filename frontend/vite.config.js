@@ -14,6 +14,7 @@ export default defineConfig({
       "/sessions": process.env.API_TARGET || "http://localhost:8000",
       "/auth": process.env.API_TARGET || "http://localhost:8000",
       "/me": process.env.API_TARGET || "http://localhost:8000",
+      "/files": process.env.API_TARGET || "http://localhost:8000",
     },
   },
 });

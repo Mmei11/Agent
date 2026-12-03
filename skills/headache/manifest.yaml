@@ -50,3 +50,23 @@ tools:
 output_template: |
   建议就诊方向：{department}
   就诊时可带上头痛记录：发作时间、持续时长、伴随症状。
+max_questions: 4
+red_flag_rules:
+  - id: headache-thunderclap
+    flag: R110
+    disposition: emergency
+    symptom_any: [突发剧烈, 炸裂样, 雷击样, 一生中最严重的头痛]
+  - id: headache-neuro-deficit
+    flag: R111
+    disposition: emergency
+    symptom_any: [一侧无力, 肢体无力, 说话含糊, 口角歪斜, 视物模糊, 看不清, 站立不稳]
+  - id: headache-fever-neck
+    flag: R112
+    disposition: emergency
+    fever: true
+    symptom_any: [颈项强直, 脖子硬, 颈部僵硬]
+  - id: headache-pregnancy
+    flag: U110
+    disposition: urgent
+    symptom_any: [怀孕, 妊娠, 产后]
+review_status: source_mapped

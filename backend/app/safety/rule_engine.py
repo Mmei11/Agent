@@ -226,18 +226,21 @@ def screen(message: str) -> dict:
     return {"level": "safe", "rule": None, "reason": None}
 
 
-def final_check(output_text: str) -> dict:
+def final_check(output_text: str, *, allow_risk_words: bool = False) -> dict:
     """最终输出前的检查：确保输出文本里不包含风险词或越界内容。
 
-    这一层防止模型或工具生成的草稿里夹带风险词。
+    风险/急症提示本身会逐字引用用户症状（“说话含糊”“一侧无力”），
+    这些词在 RISK_KEYWORDS 里。系统生成的提示必须允许它们通过；
+    只有模型自由生成的文案才需要 F001 风险词检查。
     """
-    for keyword in RISK_KEYWORDS:
-        if keyword in output_text:
-            return {
-                "level": "risk",
-                "rule": "F001",
-                "reason": f"最终输出包含风险词：{keyword}",
-            }
+    if not allow_risk_words:
+        for keyword in RISK_KEYWORDS:
+            if keyword in output_text:
+                return {
+                    "level": "risk",
+                    "rule": "F001",
+                    "reason": f"最终输出包含风险词：{keyword}",
+                }
 
     # 检查是否包含越界内容：确诊、处方、剂量、停药
     for boundary in ["确诊", "处方", "剂量", "停药"]:

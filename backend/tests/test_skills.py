@@ -130,9 +130,20 @@ def test_skill_route_recomputes_missing_by_skill():
     assert result["trace"][0]["source"] == "router"
 
 
-def test_skill_route_is_sticky_once_selected():
+def test_skill_route_reroutes_on_new_protocol_keyword():
     state = ConsultationState(
         latest_user_message="孩子发烧", skill="headache", collected_facts={}
+    )
+
+    result = skill_route(state)
+
+    assert result["skill"] == "pediatric_fever"
+    assert result["trace"][0]["source"] == "reroute"
+
+
+def test_skill_route_stays_on_short_answer():
+    state = ConsultationState(
+        latest_user_message="两天", skill="headache", collected_facts={}
     )
 
     result = skill_route(state)

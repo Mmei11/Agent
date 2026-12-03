@@ -33,6 +33,9 @@ ALLOWED_NAMES = {
     "USE_MODEL",
     "SUMMARY_ENABLED",
     "CONSULTATION_DB_PATH",
+    # 四入口：报告/药盒上传文件的目录与元数据库
+    "UPLOAD_DIR",
+    "UPLOAD_DB_PATH",
     # Phase 6：图线程池大小（同时在跑的问诊轮次上限）
     "GRAPH_MAX_WORKERS",
     # Phase 6 L3：鉴权。required 时必须带 X-API-Key；API_KEYS 逗号分隔、支持轮换。

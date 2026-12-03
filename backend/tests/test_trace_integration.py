@@ -39,6 +39,7 @@ def test_graph_nodes_emit_spans_and_link_trace_id():
         )
 
     assert [record.name for record in sink.records] == [
+        "entry_route",
         "safety.input",
         "intake",
         "safety.policy",
@@ -57,6 +58,7 @@ def test_graph_nodes_emit_spans_and_link_trace_id():
     root = next(record for record in sink.records if record.name == "consultation.turn")
     assert root.parent_span_id is None
     node_names = {
+        "entry_route",
         "intake",
         "risk_check",
         "skill_route",

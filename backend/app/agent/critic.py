@@ -22,7 +22,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.agent.result import build_error_result
-from backend.app.agent.state import ConsultationState
+from backend.app.agent.state import CONVERSATION_REPLACE_LAST, ConsultationState
 from backend.app.llm.client import LLMError, LLMResult, chat_structured
 from backend.app.observability import current_trace, span
 from backend.app.prompts import load_prompt
@@ -145,7 +145,14 @@ def _block(state: ConsultationState, *, entry: dict) -> dict:
     return {
         "final_result": structured,
         "rendered_text": FALLBACK_TEXT,
-        "conversation": [{"role": "agent", "text": FALLBACK_TEXT}],
+        # 替换本轮已写入的 agent 消息，避免历史里同时出现原答案和兜底文案。
+        "conversation": [
+            {
+                CONVERSATION_REPLACE_LAST: True,
+                "role": "agent",
+                "text": FALLBACK_TEXT,
+            }
+        ],
         "trace": [entry],
     }
 

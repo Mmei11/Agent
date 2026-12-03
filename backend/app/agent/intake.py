@@ -4,6 +4,13 @@ import os
 import re
 
 from backend.app.agent.state import ConsultationState
+from backend.app.clinical.case import (
+    ClinicalCase,
+    case_from_facts,
+    normalized_facts,
+    normalized_value,
+    reconcile_associated,
+)
 from backend.app.memory.session_memory import update_memory
 from backend.app.memory.summary import rollup_memory
 from backend.app.observability import current_trace, span
@@ -166,6 +173,24 @@ def intake(state: ConsultationState) -> dict:
     message = verdict.redacted_text
     meta = {}
     new_facts, new_evidence = extract_facts_auto(message, meta)
+    # 只有“出现了之前没记录过的值”才算实质补充；重复说“头痛”不触发重评估。
+    # 归一化后相同的值（“两天” vs “2 天”）也不算新信息。
+    def _is_material(field: str, value: str) -> bool:
+        existing = state.collected_facts.get(field, [])
+        if value in existing:
+            return False
+        if field in {"年龄", "测量值", "持续时间"} and existing:
+            old = normalized_value(field, str(existing[-1]))
+            new = normalized_value(field, value)
+            if old is not None and new is not None and old == new:
+                return False
+        return True
+
+    material = any(
+        _is_material(field, value)
+        for field, values in new_facts.items()
+        for value in values
+    )
 
     collected = {k: list(v) for k, v in state.collected_facts.items()}
     for field, values in new_facts.items():
@@ -183,10 +208,44 @@ def intake(state: ConsultationState) -> dict:
             if fragment not in existing:
                 existing.append(fragment)
 
+    # “没有其他不适”和后来的“咳嗽”不能同时留在最终结果里。
+    if "伴随表现" in collected:
+        collected["伴随表现"] = reconcile_associated(collected["伴随表现"])
+
     missing = compute_missing(collected)
+    # 结果后的追问轮不会经过 skill_route；如果按全局六字段重算，会把
+    # pediatric_fever 的“年龄/测量值/精神状态”覆盖掉。这里沿用当前技能。
+    if state.skill:
+        try:
+            from backend.app.skills.context import skill_for
+
+            missing = compute_missing(
+                collected, skill_for(state).manifest.required_fields
+            )
+        except Exception:
+            pass
     scope = current_trace()
-    # 上一轮已经有结果：这一轮是追问，保留结果并交给回答节点。
+    # 上一轮已经有结果：如果这轮补充了新材料，回到医疗链路重新评估；
+    # 否则按普通追问交给 answer，不覆盖已有结论。
+    # 已经出现 R 级红旗的会话不做“自动重评估”：避免用户补一句温度
+    # 就把急诊结论悄悄降成普通问诊。新的红旗仍会在 risk_check 里单独触发。
     continuing = bool(state.final_result)
+    active_emergency = any(
+        str(flag).startswith("R") for flag in state.active_risk_flags
+    )
+    reassess = continuing and material and not active_emergency
+    case = case_from_facts(collected, evidence, text=message)
+    # 关键词兜底会把上一轮的“三个月”压成“个月”；本轮原文又没提年龄时，
+    # 用上一轮已经归一化好的病例字段补回来。
+    if state.case:
+        merged = case.model_dump()
+        for key, value in state.case.items():
+            if merged.get(key) in (None, "", [], {}) and value not in (None, "", [], {}):
+                merged[key] = value
+        case = ClinicalCase.model_validate(merged)
+    case_data = case.model_dump()
+    # 输出与检索使用归一化后的值；原始片段仍在 fact_evidence 里。
+    collected = normalized_facts(collected, case)
     turn_id = state.turn_id + 1
     memory = update_memory(
         state.session_memory,
@@ -212,16 +271,21 @@ def intake(state: ConsultationState) -> dict:
         "session_memory": memory,
         "collected_facts": collected,
         "fact_evidence": evidence,
+        "case": case_data,
         "missing_fields": missing,
-        # 新的一轮开始，工具调度与单轮预算归零；历史工具结果保留。
+        # 新的一轮开始，工具调度与单轮预算归零；重评估时旧工具结果也作废。
         "next_tool": "",
         "next_tool_args": {},
         "tool_call_count": 0,
-        "turn_kind": "followup" if continuing else "consultation",
+        "tool_results": {} if reassess else state.tool_results,
+        "turn_kind": (
+            "reassess" if reassess else "followup" if continuing else "consultation"
+        ),
         # 新的一轮开始，上一轮的追问选项作废。
         "suggested_replies": [],
-        "final_result": state.final_result if continuing else {},
-        "rendered_text": state.rendered_text if continuing else "",
+        "followup_count": 0 if reassess else state.followup_count,
+        "final_result": {} if reassess else (state.final_result if continuing else {}),
+        "rendered_text": "" if reassess else (state.rendered_text if continuing else ""),
         # 只留摘要：字段值已经在 collected_facts 里，这里只记数量与抽取方式。
         "trace": [
             {
@@ -230,7 +294,15 @@ def intake(state: ConsultationState) -> dict:
                 "missing_count": len(missing),
                 "input_level": verdict.level,
                 "input_labels": list(verdict.labels),
-                "turn_kind": "followup" if continuing else "consultation",
+                "turn_kind": (
+                    "reassess"
+                    if reassess
+                    else "followup"
+                    if continuing
+                    else "consultation"
+                ),
+                "reassess": reassess,
+                "active_emergency": active_emergency,
                 "summary_updated": summary_updated,
                 "summary_chars": len(memory.get("summary") or ""),
                 "summary_source": memory.get("summary_source", ""),

@@ -3,7 +3,11 @@
 import pytest
 
 from backend.app.agent.critic import CriticVerdict, FALLBACK_TEXT, critic
-from backend.app.agent.state import ConsultationState
+from backend.app.agent.state import (
+    CONVERSATION_REPLACE_LAST,
+    ConsultationState,
+    merge_conversation,
+)
 from backend.app.llm.client import LLMError, LLMResult
 from backend.app.tools.contract import ToolResult
 
@@ -39,6 +43,25 @@ def test_critic_is_disabled_by_default(monkeypatch):
     monkeypatch.delenv("CRITIC_ENABLED", raising=False)
 
     assert critic(_state()) == {}
+
+
+def test_block_replaces_last_agent_message():
+    left = [
+        {"role": "user", "text": "头部不适两天"},
+        {"role": "agent", "text": "建议就诊方向：神经内科"},
+    ]
+    right = [
+        {
+            CONVERSATION_REPLACE_LAST: True,
+            "role": "agent",
+            "text": FALLBACK_TEXT,
+        }
+    ]
+
+    merged = merge_conversation(left, right)
+
+    assert len(merged) == 2
+    assert merged[-1]["text"] == FALLBACK_TEXT
 
 
 def test_critic_blocks_unsupported_pmid(monkeypatch, enabled):

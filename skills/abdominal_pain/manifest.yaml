@@ -1,0 +1,74 @@
+name: abdominal_pain
+title: 腹痛问诊
+description: 腹痛、肚子痛、胃痛等腹部不适的追问、红旗识别与就诊方向整理
+priority: 5
+when_to_use:
+  - 腹痛
+  - 肚子痛
+  - 肚子疼
+  - 胃痛
+  - 胃疼
+  - 小腹痛
+  - 右下腹
+  - 左下腹
+  - 上腹
+  - 下腹
+  - 肚脐
+required_fields:
+  - 主要症状
+  - 持续时间
+  - 部位
+  - 程度
+  - 伴随表现
+  - 已知背景
+optional_fields:
+  - 加重缓解因素
+  - 时间模式
+  - 测量值
+followup_priority:
+  - 主要症状
+  - 部位
+  - 持续时间
+  - 伴随表现
+  - 程度
+  - 已知背景
+question_templates:
+  主要症状: 请问腹痛是什么感觉，是胀痛、绞痛还是隐痛？
+  部位: 请问疼痛主要在腹部的哪个位置，有没有转移？
+  持续时间: 请问腹痛持续多久了？
+  伴随表现: 有没有发热、呕吐、腹泻、黑便或便血？
+  程度: 请问疼痛的程度如何，是轻微、明显还是严重？
+  已知背景: 请问有没有既往病史、手术史或正在用药？
+reply_options:
+  主要症状: [胀痛, 绞痛, 隐痛]
+  部位: [上腹, 下腹, 右下腹, 整个腹部]
+  持续时间: [一天内, 两三天, 一周以上]
+  伴随表现: [没有其他不适, 有发热, 有呕吐]
+  程度: [轻微, 明显, 严重]
+  已知背景: [无病史, 有胃病史, 正在用药]
+tools:
+  - department_route
+  - red_flag_lookup
+  - guideline_retrieve
+output_template: |
+  建议就诊方向：{department}
+  就诊时带上：疼痛开始时间、部位变化、伴随症状。
+max_questions: 4
+red_flag_rules:
+  - id: abdomen-rigid
+    flag: R120
+    disposition: emergency
+    symptom_any: [板状腹, 肚子硬, 拒按, 反跳痛, 一碰就疼]
+  - id: abdomen-gi-bleeding
+    flag: R121
+    disposition: emergency
+    symptom_any: [呕血, 黑便, 便血, 血便]
+  - id: abdomen-pregnancy
+    flag: R122
+    disposition: emergency
+    symptom_any: [怀孕, 妊娠, 停经]
+  - id: abdomen-syncope
+    flag: U120
+    disposition: urgent
+    symptom_any: [晕倒, 晕过去, 出冷汗, 脸色苍白]
+review_status: source_mapped

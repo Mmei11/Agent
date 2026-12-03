@@ -72,7 +72,7 @@ def test_send_message_continues_session():
     data = resp.json()
     # 两轮信息都在
     assert "头部不适" in str(data["collected_facts"])
-    assert "两天" in str(data["collected_facts"])
+    assert "2 天" in str(data["collected_facts"])
 
 
 def test_send_empty_message_rejected():
@@ -193,8 +193,9 @@ def test_tool_timeout_returns_structured_error(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data["final_result"]["status"] == "error"
-    assert "执行超过" in data["final_result"]["next_step"]
-    assert "执行超过" in data["rendered_text"]
+    assert "执行超过" in data["final_result"]["detail"]
+    assert "暂时无法整理" in data["final_result"]["next_step"]
+    assert "执行超过" not in data["rendered_text"]
 
 
 def test_risk_session_can_be_followed_up_and_new_case_is_independent():

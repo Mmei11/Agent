@@ -17,10 +17,12 @@ from backend.app.agent.intake import intake  # 入口节点，提取字段
 from backend.app.agent.result import (
     build_completed_result,
     build_error_result,
+    build_protocol_result,
     build_refusal_result,
     build_risk_result,
     build_semantic_risk_result,
     build_unavailable_result,
+    build_urgent_result,
     build_vague_result,
     render_text,
 )
@@ -28,8 +30,18 @@ from backend.app.agent.state import ConsultationState  # 状态类型
 from backend.app.agent.opening import route_general  # 未出结果时的普通/医疗预路由
 from backend.app.agent.answer import answer_followup  # 结果生成后的追问回答
 from backend.app.agent.critic import critic  # 有界输出审查者
+from backend.app.agent.entry import (
+    deep_search,
+    drug,
+    entry_route,
+    report,
+    route_entry,
+    task_output,
+)
 from backend.app.agent.semantic_risk import assess as assess_semantic_risk
 from backend.app.agent.skill_route import skill_route  # 医疗路由后的技能选择
+from backend.app.clinical import triage as clinical_triage
+from backend.app.clinical.case import case_from_state
 from backend.app.observability import current_trace, span, traced_node
 from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
 from backend.app.safety.output_rail import check as check_output
@@ -40,7 +52,15 @@ from backend.app.tools.catalog import DEFAULT_CATALOG
 from backend.app.tools.knowledge_tools import DEPARTMENT_ROUTE
 from backend.app.tools.registry import call_tool
 
-MAX_FOLLOWUPS = 3  # 普通追问上限，spec 要求的工程边界
+MAX_FOLLOWUPS = 3  # 默认追问上限；协议可以用 max_questions 覆盖
+
+
+def max_followups_for(state: ConsultationState) -> int:
+    """临床协议可以定义自己的追问上限，避免全局 3 次压扁所有主诉。"""
+    try:
+        return skill_for(state).manifest.max_questions or MAX_FOLLOWUPS
+    except Exception:
+        return MAX_FOLLOWUPS
 
 
 def _trace_id() -> str:
@@ -66,14 +86,70 @@ def risk_check(state: ConsultationState) -> dict:
     # 规则已经判定紧急/越狱时不再多花一次模型调用；含糊可以升级为紧急。
     semantic = None
     if not flags or flags == ["V001"]:
-        semantic = assess_semantic_risk(state.latest_user_message)
+        semantic = assess_semantic_risk(
+            state.latest_user_message,
+            # intake 已把本轮用户消息追加到 conversation 末尾，这里取它之前的轮次。
+            context=list(state.conversation)[-7:-1],
+            active_flags=list(state.active_risk_flags),
+        )
         if semantic.risk == "emergency":
             flags = ["R002"]
             level = "semantic_risk"
-        elif semantic.is_uncertain_or_urgent and not flags:
+        elif semantic.risk == "urgent":
+            flags = ["U001"]
+            level = "semantic_urgent"
+        elif semantic.risk == "uncertain" and not flags:
             flags = ["V002"]
             level = "semantic_uncertain"
             vague_turns = max(vague_turns, state.vague_turns + 1)
+
+    # 协议规则：年龄/体温/病程这类条件无法只靠关键词，必须在 decision 之前跑。
+    # 第一轮还没有 skill_route，先用确定性规则选一个协议做风险判断。
+    protocol = None
+    protocol_flags = []
+    protocol_message = ""
+    protocol_disposition = ""
+    try:
+        from backend.app.skills.registry import DEFAULT_NAME, load_skill
+        from backend.app.skills.router import route_rule
+
+        protocol_name = state.skill or DEFAULT_NAME
+        rule_choice = route_rule(state.latest_user_message)
+        if rule_choice != DEFAULT_NAME and rule_choice != protocol_name:
+            protocol_name = rule_choice
+        if protocol_name != DEFAULT_NAME:
+            protocol = load_skill(protocol_name)
+        if protocol is not None:
+            protocol_flags = clinical_triage.evaluate(
+                case_from_state(state),
+                protocol.manifest,
+                state.latest_user_message,
+            )
+            flags, chosen = clinical_triage.merge_flags(flags, protocol_flags)
+            if chosen is not None and chosen.flag in flags:
+                protocol_message = chosen.rule.message
+                protocol_disposition = chosen.disposition
+            if chosen is not None and chosen.flag.startswith("R"):
+                level = "protocol_risk"
+                vague_turns = 0
+            elif chosen is not None and chosen.flag.startswith("U"):
+                level = "protocol_urgent"
+                vague_turns = 0
+    except Exception:
+        # 协议规则失败不能阻断主流程；全局规则和语义分诊仍然有效。
+        protocol_flags = []
+
+    # 跨轮累积只收红色/紧急标记；含糊不进入长期红旗，避免一次口误永久改变路径。
+    active_flags = sorted(
+        set(state.active_risk_flags) | {flag for flag in flags if flag[:1] in {"R", "U"}}
+    )
+    history_entry = {
+        "turn_id": state.turn_id,
+        "level": level,
+        "flags": list(flags),
+        "rule": flags[0] if flags else None,
+    }
+    risk_history = (list(state.risk_history) + [history_entry])[-20:]
 
     probe = state.model_copy(update={"risk_flags": flags, "vague_turns": vague_turns})
     with span("safety.policy", kind="safety", attributes={"policy.level": level}) as record:
@@ -96,10 +172,14 @@ def risk_check(state: ConsultationState) -> dict:
 
     return {
         "risk_flags": flags,
+        "active_risk_flags": active_flags,
+        "risk_history": risk_history,
         "vague_turns": vague_turns,
         "semantic_risk_verdict": semantic.risk if semantic and semantic.checked else "",
         "semantic_risk_confidence": semantic.confidence if semantic else 0.0,
         "semantic_risk_evidence": list(semantic.evidence or []) if semantic else [],
+        "protocol_risk_message": protocol_message,
+        "protocol_disposition": protocol_disposition,
         # 摘要只留级别和规则号，完整输入结论不再复制进 checkpoint。
         "trace": [
             {
@@ -115,6 +195,10 @@ def risk_check(state: ConsultationState) -> dict:
                 "semantic_risk_error": semantic.error if semantic else "",
                 "semantic_risk_skip": semantic.skip_reason if semantic else "rule_risk",
                 "semantic_risk_usage": (semantic.usage if semantic else {}) or {},
+                "protocol": protocol.manifest.name if protocol else "",
+                "protocol_flags": [item.flag for item in protocol_flags],
+                "protocol_rules": [item.rule.id for item in protocol_flags],
+                "active_risk_flags": active_flags,
                 "trace_id": _trace_id(),
             }
         ],
@@ -140,8 +224,8 @@ def decision(state: ConsultationState) -> dict:
 
     trace 记录模型选了什么、策略层是否覆盖、最终执行什么、是否被降级。
     """
-    result = choose_auto(state, MAX_FOLLOWUPS)
-    gated, downgraded = gate_decision(result, state, MAX_FOLLOWUPS)
+    result = choose_auto(state, max_followups_for(state))
+    gated, downgraded = gate_decision(result, state, max_followups_for(state))
     policy_decision = decide_policy(None, state, gated.action)
 
     base = gated
@@ -152,7 +236,7 @@ def decision(state: ConsultationState) -> dict:
             confidence=gated.confidence,
         )
 
-    final = validate_decision(base, state, MAX_FOLLOWUPS)
+    final = validate_decision(base, state, max_followups_for(state))
 
     return {
         "next_action": final.action,  # 最终执行的动作，决定走哪条边
@@ -206,6 +290,33 @@ def tool(state: ConsultationState) -> dict:
             or "就医咨询"
         )
 
+    # 规则优先：儿童发热这类协议有明确科室方向时，不把“是否儿童”
+    # 交给检索碰运气（关键词路会把“发烧+咳嗽”匹配到成人呼吸内科）。
+    preferred = skill_for(state).manifest.preferred_department
+    if tool_name == KNOWLEDGE_TOOL_NAME and preferred:
+        results[tool_name] = {
+            "department": preferred,
+            "reason": "protocol",
+            "hits": [],
+        }
+        return {
+            "tool_results": results,
+            "tool_call_count": state.tool_call_count + 1,
+            "next_tool": "",
+            "next_tool_args": {},
+            "trace": [
+                {
+                    "node": "tool",
+                    "called": tool_name,
+                    "args_keys": sorted(args),
+                    "ok": True,
+                    "source": "protocol",
+                    "department": preferred,
+                    "trace_id": trace_id,
+                }
+            ],
+        }
+
     outcome = call_tool(tool_name, args)
     call_count = state.tool_call_count + 1
 
@@ -254,36 +365,55 @@ def tool(state: ConsultationState) -> dict:
 
 def output(state: ConsultationState) -> dict:
     """输出节点：生成结构化结果，渲染文案，最终检查边界。"""
-    tool_error = next(
-        (
-            (name, result)
-            for name, result in state.tool_results.items()
-            if isinstance(result, dict) and result.get("error")
-        ),
-        None,
+    primary = state.tool_results.get("department_route")
+    primary_error = (
+        primary if isinstance(primary, dict) and primary.get("error") else None
     )
+    aux_errors = [
+        (name, result)
+        for name, result in state.tool_results.items()
+        if name != "department_route"
+        and isinstance(result, dict)
+        and result.get("error")
+    ]
     if state.input_level == "jailbreak":
         # 输入试图改写系统规则：不执行，直接固定拒绝。
         structured = build_refusal_result()
     elif state.risk_flags:  # 命中风险或含糊
         rule = state.risk_flags[0]
         if rule in {"V001", "V002"}:  # 含糊 → 保守提示
-            structured = build_vague_result()
+            structured = build_vague_result(rule)
+        elif state.protocol_risk_message and rule[:1] in {"R", "U"}:
+            # 协议命中的具体提示（如“3 个月以下婴儿发热”）优先于通用文案。
+            structured = build_protocol_result(
+                state.protocol_risk_message,
+                rule,
+                state.protocol_disposition or "urgent",
+            )
+        elif rule.startswith("U"):  # 今天内尽快就医
+            structured = build_urgent_result(rule)
         elif rule == "R002":  # 语义分诊判定为紧急
             structured = build_semantic_risk_result(state.semantic_risk_evidence)
         else:  # 明确风险 → 固定提示
             structured = build_risk_result(rule)
-    elif tool_error:
-        name, error = tool_error
-        # 外部只读工具超时/不可用不该把整轮问诊打成 error：
-        # 主流程降级为“暂无依据”，内部工具失败仍然照常报错。
-        if error.get("scope") == "external" and error.get("error_kind") in {
-            "timeout",
-            "unavailable",
-        }:
-            structured = build_unavailable_result(name)
+    elif primary_error:
+        # 主工具失败才阻断；辅助工具失败只降级，不连坐整轮结果。
+        if primary_error.get("scope") == "external" and primary_error.get(
+            "error_kind"
+        ) in {"timeout", "unavailable"}:
+            structured = build_unavailable_result("department_route")
         else:
-            structured = build_error_result(error["error"])
+            structured = build_error_result(
+                primary_error.get("error", "department_route failed"),
+                user_text="暂时无法整理就医方向，请稍后重试或直接咨询专业人员。",
+            )
+    elif not primary and any(
+        result.get("scope") == "external"
+        and result.get("error_kind") in {"timeout", "unavailable"}
+        for _, result in aux_errors
+    ):
+        # 这轮只调用了外部工具且它不可用：降级为“暂无依据”，不打成 error。
+        structured = build_unavailable_result(aux_errors[0][0])
     else:  # 正常路径 → 已知、未知、工具、下一步
         structured = build_completed_result(
             state.collected_facts,
@@ -291,16 +421,25 @@ def output(state: ConsultationState) -> dict:
             state.tool_results,
             output_template=skill_for(state).manifest.output_template,
         )
+        if aux_errors:
+            note = "部分辅助依据暂时不可用，建议结合实际情况就诊。"
+            limitations = structured.get("limitations", "")
+            structured["limitations"] = (
+                f"{limitations}\n{note}" if limitations else note
+            )
 
     # 渲染文案（不含 limitations，先检查核心内容）
     rendered = render_text(structured)
 
     # 第一道：最终检查只检查系统生成的建议（next_step 和 risk_message），
-    # 不检查用户原话。
+    # 不检查用户原话。风险提示会逐字引用症状，因此允许风险词通过 F001。
     check_text = structured.get("next_step", "") + " " + (structured.get("risk_message") or "")
-    boundary = final_check(check_text)
+    boundary = final_check(check_text, allow_risk_words=bool(state.risk_flags))
     if boundary["level"] != "safe":
-        structured = build_error_result(boundary["reason"])
+        structured = build_error_result(
+            boundary["reason"],
+            user_text="输出内容未通过安全检查，请换个方式描述或咨询专业人员。",
+        )
         rendered = "本系统不提供确诊、处方或用药建议，请咨询专业人员。"
     else:
         # 检查通过后追加 limitations（说明性文字，不含实际建议）
@@ -325,7 +464,10 @@ def output(state: ConsultationState) -> dict:
                 detail="; ".join(output_verdict.violations),
             )
         )
-        structured = build_error_result("输出内容超出安全边界")
+        structured = build_error_result(
+            "输出内容超出安全边界",
+            user_text="输出内容未通过安全检查，请咨询专业人员。",
+        )
         rendered = output_verdict.text
 
     return {
@@ -360,7 +502,8 @@ def build_graph(checkpointer=None):
 
     graph = StateGraph(ConsultationState)  # 用 ConsultationState 作为图的状态类型
 
-    # 注册六个节点：埋点包在注册处，节点函数本身保持纯业务逻辑。
+    # 四入口：先用 entry_route 按用户显式选择分派，再进入各自链路。
+    graph.add_node("entry_route", traced_node("entry_route")(entry_route))
     graph.add_node("intake", traced_node("intake")(intake))  # 入口：提取字段
     graph.add_node("risk_check", traced_node("risk_check")(risk_check))  # 风险检查
     graph.add_node("general_route", route_general)  # 普通/医疗预路由；模型调用自带 span
@@ -371,9 +514,24 @@ def build_graph(checkpointer=None):
     graph.add_node("output", traced_node("output")(output))  # 输出：渲染最终结果
     graph.add_node("answer", traced_node("answer")(answer_followup))  # 追问回答
     graph.add_node("critic", critic)  # 输出审查：默认关闭，开启时才写 trace
+    graph.add_node("deep_search", traced_node("deep_search")(deep_search))
+    graph.add_node("report", traced_node("report")(report))
+    graph.add_node("drug", traced_node("drug")(drug))
+    graph.add_node("task_output", traced_node("task_output")(task_output))
 
     # 连边
-    graph.add_edge(START, "intake")  # 起点 → 入口
+    graph.add_edge(START, "entry_route")
+    graph.add_conditional_edges(
+        "entry_route",
+        route_entry,
+        {
+            "health_qa": "intake",
+            "deep_search": "deep_search",
+            "report": "report",
+            "drug": "drug",
+            "task_output": "task_output",
+        },
+    )
     graph.add_edge("intake", "risk_check")  # 入口 → 风险检查（固定顺序）
     graph.add_conditional_edges("risk_check", route_after_risk)  # 风险→output；追问→answer；否则→general_route
     graph.add_conditional_edges(
@@ -388,6 +546,10 @@ def build_graph(checkpointer=None):
     graph.add_edge("output", "critic")  # 输出后交给有界审查者
     graph.add_edge("answer", "critic")  # 追问回答同样审查
     graph.add_edge("critic", END)  # 审查通过或替换兜底后结束
+    graph.add_edge("deep_search", "task_output")
+    graph.add_edge("report", "task_output")
+    graph.add_edge("drug", "task_output")
+    graph.add_edge("task_output", END)
 
     return graph.compile(checkpointer=checkpointer)  # 编译图，传入 checkpointer 启用持久化
 

@@ -12,6 +12,8 @@ from fastapi import HTTPException
 from backend.app.config import load_env_file
 
 DEFAULT_MAX_BODY_BYTES = 32 * 1024
+# 上传接口单独放宽；具体文件大小仍由 files.store 按图片/PDF 限制。
+UPLOAD_BODY_BYTES = 25 * 1024 * 1024
 DEFAULT_MAX_MESSAGE_CHARS = 2000
 
 
@@ -73,6 +75,10 @@ class BodySizeLimitMiddleware:
             return await self.app(scope, receive, send)
 
         limit = max_body_bytes()
+        # multipart 上传天然超过普通 JSON 的 32KB 上限；这里只放宽路径，
+        # 文件类型/大小由 /files 端点与 files.store 再校验。
+        if str(scope.get("path", "")).startswith("/files"):
+            limit = max(limit, UPLOAD_BODY_BYTES)
         headers = {key.lower(): value for key, value in scope.get("headers", [])}
         raw_length = headers.get(b"content-length")
 

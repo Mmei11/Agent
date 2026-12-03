@@ -15,6 +15,32 @@ def _append_trace(left: list, right: list) -> list:
     return (list(left) + list(right))[-MAX_TRACE_ENTRIES:]
 
 
+# 安全审查者 block 时，需要把本轮已经写入的 agent 消息原地替换掉，
+# 否则 checkpoint 里会留下“原结果 + 兜底”两句互相矛盾的话。
+CONVERSATION_REPLACE_LAST = "__replace_last__"
+
+
+def merge_conversation(left: list, right: list) -> list:
+    """默认追加；带 __replace_last__ 标记的条目替换最后一条 agent 消息。"""
+    items = list(left or [])
+    for item in right or []:
+        if isinstance(item, dict) and item.get(CONVERSATION_REPLACE_LAST):
+            replacement = {
+                key: value
+                for key, value in item.items()
+                if key != CONVERSATION_REPLACE_LAST
+            }
+            for index in range(len(items) - 1, -1, -1):
+                if items[index].get("role") == "agent":
+                    items[index] = replacement
+                    break
+            else:
+                items.append(replacement)
+        else:
+            items.append(item)
+    return items
+
+
 class ConsultationState(BaseModel):
     """LangGraph 在节点之间传递的状态。
 
@@ -26,6 +52,14 @@ class ConsultationState(BaseModel):
     session_id: str = ""
     turn_id: int = 0
 
+    # --- 四入口（Phase 1） ---
+    # entry_mode: health_qa / deep_search / report / drug
+    entry_mode: str = "health_qa"
+    # attachments: 上传文件的元数据，不含二进制；由 API 校验后传入。
+    attachments: list = []
+    task_status: str = ""
+    task_result: dict = {}
+
     # --- 用户输入 ---
     latest_user_message: str = ""
     # --- 输入层结论（Phase 5）---
@@ -33,7 +67,7 @@ class ConsultationState(BaseModel):
     input_level: str = ""
     input_labels: list = []
     # 对话按轮追加，供刷新页面时从 SQLite 检查点恢复。
-    conversation: Annotated[list, operator.add] = []
+    conversation: Annotated[list, merge_conversation] = []
 
     # --- 会话记忆（Phase B）---
     # 只存“没进结构化字段、但值得跨轮记住”的用户细节：
@@ -56,6 +90,10 @@ class ConsultationState(BaseModel):
 
     # skill：当前会话选中的技能名；skill_route 写入，followup/decision 读取。
     skill: str = ""
+    # protocol：健康问答内部的临床协议名；与 skill 同值，单独保留给新协议层。
+    protocol: str = ""
+    # case：从 collected_facts 归一化出的结构化病例（P1 逐步接入）。
+    case: dict = {}
 
 
     # asked_questions：已问过的问题，只增不减
@@ -69,10 +107,18 @@ class ConsultationState(BaseModel):
     # 连续含糊轮数：命中 vague 时 +1，正常轮重置为 0；供策略层决定何时收束。
     vague_turns: int = 0
     risk_flags: list = []  # 每轮风险筛查覆盖上轮结果
+    # 跨轮累积的红色/紧急标记（R001/R002/U001）。只用于语义分诊的上下文，
+    # 不直接决定本轮出口；本轮是否收束仍看 risk_flags。
+    active_risk_flags: list = []
+    # 风险审计历史：每轮一条，最多保留 20 条，避免 checkpoint 膨胀。
+    risk_history: list = []
     # Phase E：语义风险识别的依据与结论，供 output 渲染和审计。
     semantic_risk_verdict: str = ""
     semantic_risk_confidence: float = 0.0
     semantic_risk_evidence: list = []
+    # Clinical Protocol 命中的用户可读提示；比通用“紧急处理”更具体。
+    protocol_risk_message: str = ""
+    protocol_disposition: str = ""
     tool_results: dict = {}
 
     # --- Phase C：本轮工具调度 ---

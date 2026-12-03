@@ -228,3 +228,23 @@ def test_auto_falls_back_on_llm_error(monkeypatch):
     assert facts["主要症状"] == ["头部不适"]
     assert evidence == {}
     assert meta == {"extractor": "keyword", "fallback": True, "error": "RuntimeError"}
+
+
+def test_intake_keeps_skill_specific_missing_fields():
+    """结果后的追问轮不经过 skill_route，intake 仍按当前技能重算缺失字段。"""
+    state = ConsultationState(
+        latest_user_message="有咳嗽",
+        skill="pediatric_fever",
+        collected_facts={
+            "主要症状": ["发热"],
+            "持续时间": ["两天"],
+            "年龄": ["六个月"],
+            "测量值": ["三十八度五"],
+            "伴随表现": ["咳嗽"],
+        },
+        final_result={"status": "completed"},
+    )
+
+    result = intake(state)
+
+    assert result["missing_fields"] == ["精神状态"]

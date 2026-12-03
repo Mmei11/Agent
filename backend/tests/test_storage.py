@@ -32,7 +32,7 @@ def test_same_thread_recovers_state(tmp_path):
         # 第二轮应该看到第一轮的"头部不适"
         assert "头部不适" in str(r2["collected_facts"])
         # 以及第二轮补充的"两天"
-        assert "两天" in str(r2["collected_facts"])
+        assert "2 天" in str(r2["collected_facts"])
 
 
 def test_different_threads_isolated(tmp_path):
@@ -81,4 +81,4 @@ def test_close_and_reopen_recovers(tmp_path):
         )
         # 新 saver 从 SQLite 读回了"头部不适"——会话恢复成功
         assert "头部不适" in str(r["collected_facts"])
-        assert "两天" in str(r["collected_facts"])
+        assert "2 天" in str(r["collected_facts"])

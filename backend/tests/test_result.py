@@ -36,11 +36,13 @@ def test_completed_result_no_match():
 
 
 def test_risk_result():
-    """风险路径：status=risk_route，有 risk_message。"""
+    """风险路径：status=risk_route，规则号留在结构化字段，不进用户文案。"""
     result = build_risk_result("R001")
     assert result["status"] == "risk_route"
-    assert "R001" in result["risk_message"]
+    assert result["rule"] == "R001"
+    assert "R001" not in result["risk_message"]
     assert "急救" in result["next_step"]
+    assert result["disposition"] == "emergency"
 
 
 def test_vague_result():
@@ -73,10 +75,11 @@ def test_render_completed_text():
 
 
 def test_render_risk_text():
-    """渲染风险结果：只含 risk_message。"""
+    """渲染风险结果：只含 risk_message，不暴露内部规则号。"""
     result = build_risk_result("R001")
     text = render_text(result)
-    assert "R001" in text
+    assert "紧急处理" in text
+    assert "R001" not in text
 
 
 def test_render_error_text():

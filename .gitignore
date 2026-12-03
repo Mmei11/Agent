@@ -9,6 +9,7 @@ __pycache__/
 .pytest_cache/
 learning/traces/
 logs/
+data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

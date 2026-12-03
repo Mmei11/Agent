@@ -29,6 +29,9 @@ services:
         condition: service_healthy
     environment:
       CONSULTATION_DB_PATH: /data/consultations.sqlite
+      # 四入口：上传文件与元数据放在同一个持久卷里，默认 24h 过期。
+      UPLOAD_DIR: /data/uploads
+      UPLOAD_DB_PATH: /data/uploads.sqlite
       # Docker 专用开关：USE_MODEL_DOCKER=1 让容器走真实模型，不影响本地 pytest。
       USE_MODEL: ${USE_MODEL_DOCKER:-0}
       # 不填时按 USE_MODEL 自动取默认：mock 8、模型 64。

@@ -93,7 +93,7 @@ def test_output_rail_replaces_violating_text(monkeypatch):
     )
 
     assert result["final_result"]["status"] == "error"
-    assert "超出安全边界" in result["final_result"]["next_step"]
+    assert "超出安全边界" in result["final_result"]["detail"]
     assert "确诊" not in result["rendered_text"]
 
 
