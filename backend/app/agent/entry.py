@@ -73,7 +73,14 @@ def entry_route(state: ConsultationState) -> dict:
         return {
             "entry_mode": mode,
             "task_status": "running",
-            "conversation": [{"role": "user", "text": text, "mode": mode}],
+            "conversation": [
+                {
+                    "role": "user",
+                    "text": text,
+                    "mode": mode,
+                    "attachments": attachments,
+                }
+            ],
             "trace": [{"node": "entry_route", "mode": mode, "ok": True, "trace_id": trace_id}],
         }
 
@@ -268,6 +275,12 @@ def task_output(state: ConsultationState) -> dict:
         state.rendered_text or "本轮已完成。",
     )
     text = str(task_result.get("summary") or state.rendered_text or "本轮已完成。")
+    if state.attachments and (state.entry_mode or "") == "deep_search":
+        note = "附件已保存，但当前版本暂不解析图片/PDF；本轮回答仅依据文字描述。"
+        text = f"{text}\n\n{note}"
+        task_result["limitations"] = (
+            f"{task_result.get('limitations', '')}\n{note}".strip()
+        )
     status = state.task_status or task_result.get("status") or "completed"
     final_result = {
         "status": status,

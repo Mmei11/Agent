@@ -428,6 +428,15 @@ def output(state: ConsultationState) -> dict:
                 f"{limitations}\n{note}" if limitations else note
             )
 
+    # 健康问答/深度搜索的附件本轮只保存，不做 OCR；明确告诉用户结论只依据文字。
+    if state.attachments and (state.entry_mode or "health_qa") in {
+        "health_qa",
+        "deep_search",
+    }:
+        note = "附件已保存，但当前版本暂不解析图片/PDF；以下结果仅依据文字描述。"
+        limitations = structured.get("limitations", "")
+        structured["limitations"] = f"{limitations}\n{note}" if limitations else note
+
     # 渲染文案（不含 limitations，先检查核心内容）
     rendered = render_text(structured)
 

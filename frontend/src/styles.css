@@ -505,7 +505,7 @@ button:disabled {
     color: #6d8177;
     padding: 7px 13px;
     border-radius: 999px;
-    font-size: 12px;
+    font-size: 13.5px;
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
@@ -640,6 +640,69 @@ button:disabled {
     background: #f7faf8;
     color: #6d8177;
     font-size: 10px
+}
+
+/* 健康问答/深度搜索输入栏右侧：图片与 PDF 上传图标 */
+.composer-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-bottom: 2px
+}
+
+.icon-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #6d8177;
+    cursor: pointer;
+    transition: background .16s, color .16s
+}
+
+.icon-button:hover:not(:disabled),
+.icon-button:focus-visible {
+    background: #eef5f0;
+    color: #2f5d4a
+}
+
+.icon-button:disabled {
+    cursor: not-allowed;
+    opacity: .5
+}
+
+.icon-button::after {
+    content: attr(data-tip);
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 10px);
+    z-index: 20;
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: #1f1f1f;
+    color: #ffffff;
+    font-size: 10px;
+    line-height: 1.6;
+    white-space: pre;
+    opacity: 0;
+    transform: translateY(4px);
+    pointer-events: none;
+    transition: opacity .15s, transform .15s
+}
+
+.icon-button:hover::after,
+.icon-button:focus-visible::after {
+    opacity: 1;
+    transform: translateY(0)
+}
+
+.composer-attachments {
+    margin: 0 0 8px
 }
 
 .send-button {
@@ -3765,4 +3828,147 @@ footer .build-tag,
     margin: 18px 0;
     border: 0;
     border-top: 1px solid #e2ebe5
+}
+
+/* 四入口输入区：与页面橙色主题统一，并把 tab / 上传区 / 输入区合成一张卡片 */
+.composer-zone {
+    border: 1px solid var(--claude-line);
+    border-radius: 16px;
+    background: var(--claude-surface);
+    overflow: hidden;
+    padding: 0
+}
+
+.composer-zone-hero {
+    box-shadow: 0 18px 50px rgba(72, 61, 46, .09)
+}
+
+.composer-zone-docked {
+    margin: 12px 16px 14px
+}
+
+.conversation-stage .composer-zone {
+    border: 1px solid var(--claude-line);
+    border-radius: 16px;
+    background: var(--claude-surface);
+    overflow: hidden;
+    padding: 0;
+    margin: 12px 16px 14px
+}
+
+.composer-zone:focus-within {
+    border-color: var(--claude-accent);
+    box-shadow: 0 0 0 3px rgba(191, 95, 63, .1)
+}
+
+.composer-zone .entry-tabs {
+    margin: 0;
+    padding: 6px 10px;
+    border: 0;
+    border-bottom: 1px solid var(--claude-line);
+    border-radius: 0;
+    background: #faf7f2
+}
+
+.composer-zone .entry-tab {
+    color: #8b7e6e
+}
+
+.composer-zone .entry-tab:hover:not(:disabled) {
+    color: var(--claude-accent)
+}
+
+.composer-zone .entry-tab.active {
+    background: #ffffff;
+    color: var(--claude-accent);
+    box-shadow: 0 1px 4px rgba(120, 80, 50, .12)
+}
+
+.composer-zone .upload-panel {
+    margin: 0;
+    padding: 14px 16px;
+    border: 0;
+    border-bottom: 1px dashed var(--claude-line);
+    border-radius: 0;
+    background: transparent
+}
+
+.composer-zone .upload-trigger {
+    color: #7d6e5d
+}
+
+.composer-zone .upload-trigger:hover:not(:disabled) {
+    background: var(--claude-accent-soft)
+}
+
+.composer-zone .upload-plus {
+    background: var(--claude-accent-soft);
+    color: var(--claude-accent)
+}
+
+.composer-zone .attachment-list {
+    margin: 0;
+    padding: 10px 16px 0
+}
+
+.composer-zone .attachment-chip {
+    border-color: #ead9cd;
+    background: #fffaf5;
+    color: #7d5f4c
+}
+
+.composer-zone .composer,
+.composer-zone-hero .composer {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 10px 12px 10px 16px
+}
+
+.composer-zone-hero .composer {
+    padding: 12px 12px 12px 20px
+}
+
+.composer-zone .composer:focus-within,
+.composer-zone-hero .composer:focus-within {
+    border: 0;
+    box-shadow: none
+}
+
+.composer-zone .send-button,
+.composer-zone-hero .send-button {
+    background: var(--claude-accent);
+    border-radius: 10px
+}
+
+.composer-zone .send-button:hover:not(:disabled),
+.composer-zone-hero .send-button:hover:not(:disabled) {
+    background: #a84f31
+}
+
+.composer-zone .send-button:disabled,
+.composer-zone-hero .send-button:disabled {
+    background: #d9c9bc
+}
+
+.composer-zone .upload-error {
+    margin: 0;
+    padding: 0 16px 10px
+}
+
+.composer-zone .composer-hint {
+    padding: 0 16px 10px;
+    color: #9f9486
+}
+
+.composer-zone .icon-button {
+    color: #8b7e6e
+}
+
+.composer-zone .icon-button:hover:not(:disabled),
+.composer-zone .icon-button:focus-visible {
+    background: var(--claude-accent-soft);
+    color: var(--claude-accent)
 }

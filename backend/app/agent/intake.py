@@ -267,7 +267,13 @@ def intake(state: ConsultationState) -> dict:
         "latest_user_message": message,
         "input_level": verdict.level,
         "input_labels": list(verdict.labels),
-        "conversation": [{"role": "user", "text": message}],
+        "conversation": [
+            {
+                "role": "user",
+                "text": message,
+                "attachments": list(state.attachments or []),
+            }
+        ],
         "session_memory": memory,
         "collected_facts": collected,
         "fact_evidence": evidence,

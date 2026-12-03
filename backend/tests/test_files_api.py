@@ -72,16 +72,43 @@ def test_upload_rejects_non_image():
     assert "只支持" in response.json()["detail"]
 
 
-def test_health_qa_rejects_attachments():
+def test_health_qa_accepts_attachments_with_note():
     session_id = _session()
-    file_id = _upload(session_id, PNG, "a.png", "report").json()["file_id"]
+    file_id = _upload(session_id, PNG, "a.png", "health_qa").json()["file_id"]
 
     response = client.post(
         f"/sessions/{session_id}/messages",
-        json={"message": "头痛", "mode": "health_qa", "attachment_ids": [file_id]},
+        json={
+            "message": "头部不适两天，前额，轻微，暂无其他不适，无病史",
+            "mode": "health_qa",
+            "attachment_ids": [file_id],
+        },
     )
 
-    assert response.status_code == 400
+    assert response.status_code == 200
+    data = response.json()
+    assert data["final_result"]["status"] == "completed"
+    assert "暂不解析图片/PDF" in data["final_result"]["limitations"]
+    assert data["conversation"][0]["attachments"][0]["file_id"] == file_id
+
+
+def test_deep_search_accepts_pdf_with_note():
+    session_id = _session()
+    file_id = _upload(session_id, PDF, "paper.pdf", "deep_search").json()["file_id"]
+
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={
+            "message": "帮我查一下偏头痛的文献",
+            "mode": "deep_search",
+            "attachment_ids": [file_id],
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["entry_mode"] == "deep_search"
+    assert "暂不解析图片/PDF" in data["rendered_text"]
 
 
 def test_report_rejects_mixed_pdf_and_image():

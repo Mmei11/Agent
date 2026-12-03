@@ -19,7 +19,7 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_PDF_BYTES = 20 * 1024 * 1024
 DEFAULT_TTL_HOURS = 24
 
-PURPOSES = {"report", "drug"}
+PURPOSES = {"report", "drug", "health_qa", "deep_search"}
 
 MAGIC = (
     (b"\xff\xd8\xff", "image", "image/jpeg", ".jpg"),

@@ -4,28 +4,6 @@ import { EmailVerifyPanel } from "./AccountSecurity.jsx";
 import HistoryDrawer from "./HistoryDrawer.jsx";
 import PrivacyPanel from "./Privacy.jsx";
 
-// 预设案例只提供快捷输入文字；实际追问、风险判断和结果都由后端决定。
-const CASES = [
-  {
-    id: "01",
-    title: "动态追问",
-    detail: "从简短描述开始，逐步补充信息",
-    message: "头部不适",
-  },
-  {
-    id: "02",
-    title: "信息足够",
-    detail: "直接查看结构化整理结果",
-    message: "头部不适两天，前额，程度轻，暂无其他不适，无病史",
-  },
-  {
-    id: "03",
-    title: "预设风险",
-    detail: "体验规则优先的安全分流",
-    message: "模拟人物突然呼吸困难",
-  },
-];
-
 // 后端 SSE 事件里的节点名 → 用户可读的进度文案。
 const NODE_LABELS = {
   intake: "提取关键信息",
@@ -326,10 +304,6 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [state, setState] = useState(null);
   const [input, setInput] = useState("");
-  const [activeCase, setActiveCase] = useState(null);
-  // 场景卡点选后把案例作为输入框占位提示，用户直接回车即可发送。
-  const [prefillCase, setPrefillCase] = useState(null);
-  const [prefillMessage, setPrefillMessage] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [narrow, setNarrow] = useState(
     () => window.matchMedia("(max-width: 980px)").matches,
@@ -360,8 +334,8 @@ export default function App() {
   const chatEnd = useRef(null);
   const composerRef = useRef(null);
   const fileInputRef = useRef(null);
-  // 标记下一次发送要开启独立会话（场景卡预填时置位）。
-  const freshNext = useRef(false);
+  const imageInputRef = useRef(null);
+  const pdfInputRef = useRef(null);
 
   // 只滚聊天区，不滚页面；scrollIntoView 会把输入框顶出视口。
   const scrollChat = useCallback((behavior = "smooth") => {
@@ -505,31 +479,6 @@ export default function App() {
         ? "等待补充"
         : "准备开始";
 
-  // 点选场景：切到新的空对话视图，旧会话保留在历史里；案例只预填，不自动发送。
-  function handlePickCase(item) {
-    if (loading || restoring) return;
-    freshNext.current = true;
-    setMode("health_qa");
-    setAttachments([]);
-    setUploadError("");
-    setActiveCase(item.title);
-    setPrefillCase(item.title);
-    setPrefillMessage(item.message);
-    setInput("");
-    setError("");
-    clearSession();
-    setSessionId(null);
-    setState(null);
-    setMessages([]);
-    setCurrentNode("");
-    setAnimatedIndex(-1);
-    setFeedbackStatus("");
-    requestAnimationFrame(() => {
-      composerRef.current?.focus({ preventScroll: true });
-      composerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-  }
-
   // 上传前先确保有会话：后端用 session_id 做游客文件的归属校验。
   async function ensureSession() {
     if (sessionId) return sessionId;
@@ -548,9 +497,6 @@ export default function App() {
     setAttachments([]);
     setUploadError("");
     setInput("");
-    setPrefillCase(null);
-    setPrefillMessage("");
-    setActiveCase(null);
     setState(null);
     setMessages([]);
     setCurrentNode("");
@@ -561,26 +507,59 @@ export default function App() {
     requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
   }
 
-  async function handleFiles(fileList) {
+  async function handleFiles(fileList, expectedKind = "") {
     const files = Array.from(fileList || []);
-    if (!files.length || (mode !== "report" && mode !== "drug")) return;
-    const maxFiles = 5;
-    const hasPdf = files.some((file) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"));
-    const existingPdf = attachments.some((item) => item.kind === "pdf");
-    if (attachments.length + files.length > maxFiles) {
-      setUploadError(`最多上传 ${maxFiles} 个文件`);
+    if (!files.length) return;
+    const isPdf = (file) =>
+      file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const pdfs = files.filter(isPdf);
+    const images = files.filter((file) => !isPdf(file));
+
+    if (expectedKind === "image" && pdfs.length) {
+      setUploadError("图片入口只支持 jpg、png、jpeg");
       return;
     }
-    if (mode === "report" && (hasPdf || existingPdf) && attachments.length + files.length > 1) {
-      setUploadError("报告解读只接受 1 份 PDF 或多张图片，不能混合");
+    if (expectedKind === "pdf" && images.length) {
+      setUploadError("PDF 入口只支持 pdf 文件");
       return;
     }
-    if (mode === "drug" && hasPdf) {
-      setUploadError("药盒识别只接受图片");
-      return;
+
+    if (mode === "report") {
+      const total = attachments.length + files.length;
+      const willHavePdf = attachments.some((item) => item.kind === "pdf") || pdfs.length > 0;
+      if (willHavePdf && total > 1) {
+        setUploadError("报告解读只接受 1 份 PDF 或多张图片，不能混合");
+        return;
+      }
+      if (!willHavePdf && total > 5) {
+        setUploadError("报告图片最多 5 张");
+        return;
+      }
+    } else if (mode === "drug") {
+      if (pdfs.length) {
+        setUploadError("药盒识别只接受图片");
+        return;
+      }
+      if (attachments.length + files.length > 5) {
+        setUploadError("药盒图片最多 5 张");
+        return;
+      }
+    } else {
+      // 健康问答 / 深度搜索：图片最多 5 张 + PDF 最多 1 份。
+      const existingImages = attachments.filter((item) => item.kind === "image").length;
+      const existingPdfs = attachments.filter((item) => item.kind === "pdf").length;
+      if (existingImages + images.length > 5) {
+        setUploadError("图片最多 5 张");
+        return;
+      }
+      if (existingPdfs + pdfs.length > 1) {
+        setUploadError("PDF 最多 1 份");
+        return;
+      }
     }
+
     for (const file of files) {
-      const limit = file.type === "application/pdf" ? 20 : 10;
+      const limit = isPdf(file) ? 20 : 10;
       if (file.size > limit * 1024 * 1024) {
         setUploadError(`${file.name} 超过 ${limit}MB 限制`);
         return;
@@ -608,6 +587,8 @@ export default function App() {
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+      if (imageInputRef.current) imageInputRef.current.value = "";
+      if (pdfInputRef.current) pdfInputRef.current.value = "";
     }
   }
 
@@ -624,11 +605,11 @@ export default function App() {
   }
 
 
-  // raw 是待发送文字；场景卡预填后由 freshNext 决定是否开启新会话。
+  // raw 是待发送文字。
   async function handleSend(raw = input) {
     const needsAttachment = mode === "report" || mode === "drug";
     const defaultMessage = MODE_DEFAULTS[mode] || "";
-    const message = (raw.trim() || prefillMessage || defaultMessage).trim();
+    const message = (raw.trim() || defaultMessage).trim();
     if (needsAttachment && !attachments.length) {
       setError("请先上传文件，再发送。");
       return;
@@ -640,15 +621,11 @@ export default function App() {
     setError("");
     setUploadError("");
     setInput("");
-    setPrefillCase(null);
-    setPrefillMessage("");
     setCurrentNode("");
     setAnimatedIndex(-1);
     setFeedbackStatus("");
-    const fromScenario = freshNext.current;
-    freshNext.current = false;
-    // 已有结果时继续发送，后端会回答追问；只有换场景或没有会话才新建。
-    const startNew = fromScenario || !sessionId;
+    // 已有结果时继续发送，后端会回答追问；没有会话才新建。
+    const startNew = !sessionId;
     const previousMessages = messages;
     const previousState = state;
     const previousSessionId = sessionId;
@@ -657,13 +634,12 @@ export default function App() {
       role: "user",
       text: message,
       mode,
-      attachments: needsAttachment ? attachments : [],
+      attachments: attachments.length ? attachments : [],
     };
     // 先在界面显示用户消息，减少等待感；失败时会恢复原来的内容。
     if (startNew) {
       setMessages([optimisticUser]);
       setState(null);
-      if (!fromScenario) setActiveCase(null);
     } else {
       setMessages((items) => [...items, optimisticUser]);
     }
@@ -697,8 +673,7 @@ export default function App() {
           activeId = (await createEmptySession()).session_id;
           setSessionId(activeId);
           saveSession(activeId);
-          setActiveCase(null);
-          data = await streamMessage(activeId, message, onNode, streamOptions);
+                data = await streamMessage(activeId, message, onNode, streamOptions);
         }
       }
       setSessionId(data.session_id);
@@ -748,12 +723,10 @@ export default function App() {
     setState(null);
     setMessages([]);
     setInput("");
-    setActiveCase(null);
     setPrefillCase(null);
     setPrefillMessage("");
     setAttachments([]);
     setUploadError("");
-    freshNext.current = false;
     setError("");
     setFeedbackStatus("");
   }
@@ -772,11 +745,9 @@ export default function App() {
       setAttachments([]);
       setMessages(data.conversation?.length ? data.conversation : []);
       setAnimatedIndex(-1);
-      setActiveCase(null);
-      setPrefillCase(null);
+        setPrefillCase(null);
       setPrefillMessage("");
-      freshNext.current = false;
-      setFeedbackStatus("");
+        setFeedbackStatus("");
       if (narrow) setHistoryOpen(false);
       requestAnimationFrame(() => scrollChat("auto"));
     } catch {
@@ -794,10 +765,8 @@ export default function App() {
     setState(null);
     setMessages([]);
     setInput("");
-    setActiveCase(null);
     setPrefillCase(null);
     setPrefillMessage("");
-    freshNext.current = false;
     setFeedbackStatus("");
   }
 
@@ -810,10 +779,8 @@ export default function App() {
     setState(null);
     setMessages([]);
     setInput("");
-    setActiveCase(null);
     setPrefillCase(null);
     setPrefillMessage("");
-    freshNext.current = false;
     setError("");
     setFeedbackStatus("");
     setHistoryOpen(false);
@@ -878,15 +845,6 @@ export default function App() {
     });
   }
 
-  function clearPrefill() {
-    setPrefillCase(null);
-    setPrefillMessage("");
-    setActiveCase(null);
-    requestAnimationFrame(() => {
-      composerRef.current?.focus({ preventScroll: true });
-    });
-  }
-
   function renderComposer(variant = "docked") {
     const hero = variant === "hero";
     const needsAttachment = mode === "report" || mode === "drug";
@@ -913,22 +871,6 @@ export default function App() {
             </button>
           ))}
         </div>
-        {prefillCase && !input.trim() && !loading && (
-          <div className="case-prefill-note" role="status">
-            <span aria-hidden="true">✎</span>
-            <span className="prefill-text">
-              已选择「{prefillCase}」案例，直接发送即可，或输入自己的描述。
-            </span>
-            <button
-              type="button"
-              className="prefill-close"
-              onClick={clearPrefill}
-              aria-label="关闭已选案例提示"
-            >
-              ×
-            </button>
-          </div>
-        )}
         {error && (
           <div className="request-error" role="alert">
             {error}
@@ -995,6 +937,25 @@ export default function App() {
             {uploadError && <div className="upload-error">{uploadError}</div>}
           </div>
         )}
+        {!needsAttachment && attachments.length > 0 && (
+          <div className="attachment-list composer-attachments">
+            {attachments.map((file) => (
+              <span className="attachment-chip" key={file.file_id}>
+                <span>{file.filename || file.kind}</span>
+                <button
+                  type="button"
+                  onClick={() => removeAttachment(file.file_id)}
+                  aria-label={`移除 ${file.filename || file.kind}`}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {!needsAttachment && uploadError && (
+          <div className="upload-error">{uploadError}</div>
+        )}
         <div className="composer">
           <textarea
             ref={composerRef}
@@ -1010,16 +971,68 @@ export default function App() {
                 handleSend();
               }
             }}
-            placeholder={prefillMessage || currentMode.placeholder}
+            placeholder={currentMode.placeholder}
             aria-label="输入消息"
             rows={hero ? 3 : 2}
             disabled={loading || restoring}
           />
+          {!needsAttachment && (
+            <div className="composer-actions">
+              <button
+                type="button"
+                className="icon-button"
+                data-tip={"支持类型：jpg、png、jpeg\n图片数量：最多5张"}
+                aria-label="上传图片"
+                onClick={() => imageInputRef.current?.click()}
+                disabled={uploading || loading || restoring}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="18"
+                  height="18"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="4" width="18" height="16" rx="3" />
+                  <circle cx="8.5" cy="9.5" r="1.5" />
+                  <path d="M4 17l5-5 3.5 3.5L15 13l5 5" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                data-tip={"支持类型：pdf\n文件数量：最多1份"}
+                aria-label="上传 PDF"
+                onClick={() => pdfInputRef.current?.click()}
+                disabled={uploading || loading || restoring}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="18"
+                  height="18"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 16V4" />
+                  <path d="M7 9l5-5 5 5" />
+                  <path d="M4 20h16" />
+                </svg>
+              </button>
+            </div>
+          )}
           <button
             className="send-button"
             onClick={() => handleSend()}
             disabled={
-              (!input.trim() && !prefillMessage && !(needsAttachment && attachments.length)) ||
+              (!input.trim() && !(needsAttachment && attachments.length)) ||
               (needsAttachment && !attachments.length) ||
               uploading ||
               loading ||
@@ -1030,6 +1043,25 @@ export default function App() {
             {loading ? "处理中…" : "发送"} <span aria-hidden="true">↗</span>
           </button>
         </div>
+        {!needsAttachment && (
+          <>
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/jpeg,image/png"
+              multiple
+              hidden
+              onChange={(event) => handleFiles(event.target.files, "image")}
+            />
+            <input
+              ref={pdfInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              hidden
+              onChange={(event) => handleFiles(event.target.files, "pdf")}
+            />
+          </>
+        )}
         <div className="composer-hint">
           {needsAttachment
             ? "上传完成后发送 · Enter 发送 · Shift + Enter 换行"
@@ -1193,40 +1225,11 @@ export default function App() {
                   {greeting}，{displayName}
                 </h1>
                 <p className="home-subtitle">
-                  今天想了解什么？描述一个虚构病例，或从下面的场景开始。
+                  今天想了解什么？可以直接提问，或从上面的入口选择任务。
                 </p>
               </div>
 
               {renderComposer("hero")}
-
-              <section className="quick-start" aria-labelledby="quick-start-title">
-                <div className="quick-start-head">
-                  <h2 id="quick-start-title">快速开始</h2>
-                  <span>每次选择都会开启独立会话</span>
-                </div>
-                <div className="quick-row" role="group" aria-label="演示场景">
-                  {CASES.map((item) => (
-                    <button
-                      key={item.id}
-                      className={
-                        "quick-chip" + (activeCase === item.title ? " selected" : "")
-                      }
-                      onClick={() => handlePickCase(item)}
-                      disabled={loading || restoring}
-                      aria-pressed={activeCase === item.title}
-                    >
-                      <span className="quick-number">{item.id}</span>
-                      <span className="quick-copy">
-                        <strong>{item.title}</strong>
-                        <small>{item.detail}</small>
-                      </span>
-                      <span className="quick-arrow" aria-hidden="true">
-                        ↗
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
 
               <p className="home-notice">
                 <span aria-hidden="true">ⓘ</span>

@@ -310,9 +310,23 @@ def _resolve_attachments(
     if mode not in ENTRY_MODES:
         raise HTTPException(status_code=400, detail="不支持的任务模式")
     if mode in {"health_qa", "deep_search"}:
-        if file_ids:
-            raise HTTPException(status_code=400, detail="该模式不支持附件")
-        return []
+        if len(file_ids) > 6:
+            raise HTTPException(status_code=400, detail="最多上传 5 张图片和 1 份 PDF")
+        records = []
+        for file_id in file_ids:
+            record = file_store.get_record(file_id)
+            if record is None:
+                raise HTTPException(status_code=404, detail="附件不存在或已过期")
+            if record.owner_key != owner_key:
+                raise HTTPException(status_code=403, detail="无权使用该附件")
+            if record.purpose != mode:
+                raise HTTPException(status_code=400, detail="附件用途与当前模式不匹配")
+            records.append(record)
+        if sum(record.kind == "image" for record in records) > 5:
+            raise HTTPException(status_code=400, detail="图片最多 5 张")
+        if sum(record.kind == "pdf" for record in records) > 1:
+            raise HTTPException(status_code=400, detail="PDF 最多 1 份")
+        return [record.public() for record in records]
 
     if len(file_ids) > 5:
         raise HTTPException(status_code=400, detail="最多上传 5 个文件")
