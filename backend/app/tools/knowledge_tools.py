@@ -150,6 +150,7 @@ KNOWLEDGE_TOOL_SPECS = {
         empty_result_mode="fail-open",
         risk_class="read_only",
         scope="internal",
+        activation="on_request",
         summarize=summarize_department,
     ),
     "red_flag_lookup": ToolSpec(

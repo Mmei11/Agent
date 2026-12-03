@@ -175,7 +175,8 @@ def test_intake_extracts_age_and_mental_status():
     assert "精神状态" in facts
 
 
-def test_graph_routes_pediatric_fever_into_skill_flow():
+def test_graph_routes_pediatric_fever_into_skill_flow(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     from backend.app.agent.graph import build_graph
 
     app = build_graph()
@@ -236,6 +237,7 @@ def test_decision_prompt_only_lists_skill_tools(tmp_path, monkeypatch):
 
 
 def test_decision_rejects_tool_outside_whitelist(tmp_path, monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     _install_limited_skill(tmp_path, monkeypatch, ["guideline_retrieve"])
     state = ConsultationState(
         skill="limited",

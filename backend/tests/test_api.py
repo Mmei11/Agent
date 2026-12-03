@@ -157,7 +157,8 @@ def test_risk_path_through_api():
     assert "R001" in data["risk_flags"]
 
 
-def test_declining_followup_finishes_without_another_question():
+def test_declining_followup_finishes_without_another_question(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     created = client.post("/sessions", json={"initial_message": "头部不适"}).json()
     sid = created["session_id"]
 
@@ -173,6 +174,7 @@ def test_declining_followup_finishes_without_another_question():
 
 
 def test_tool_timeout_returns_structured_error(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     from backend.app.agent import graph as graph_module
     from backend.app.tools.contract import ToolResult
 
@@ -234,7 +236,8 @@ def test_finished_session_accepts_followup_in_same_session():
     assert follow["final_result"]["status"] == "completed"
 
 
-def test_conversation_restores_from_sqlite():
+def test_conversation_restores_from_sqlite(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     created = client.post("/sessions", json={"initial_message": "头部不适"}).json()
     sid = created["session_id"]
     assert created["final_result"] == {}

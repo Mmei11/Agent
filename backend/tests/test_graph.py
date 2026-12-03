@@ -23,8 +23,9 @@ def fake_knowledge_tool(monkeypatch):
     monkeypatch.setattr(graph_module, "call_tool", _call)
 
 
-def test_normal_path_calls_tool_then_finalizes():
+def test_normal_path_calls_tool_then_finalizes(monkeypatch):
     """信息足够时：decision → tool → decision → output，最终有结构化结果。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     app = build_graph()
     result = app.invoke({
         "latest_user_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史"
@@ -64,8 +65,9 @@ def test_risk_path_bypasses_decision():
     assert nodes == ["intake", "risk_check", "output"]
 
 
-def test_followup_path_asks_then_tools(tmp_path):
+def test_followup_path_asks_then_tools(tmp_path, monkeypatch):
     """每条请求只问一次；三轮后在下一次回答时整理结果。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     with get_saver(str(tmp_path / "graph.sqlite")) as saver:
         app = build_graph(checkpointer=saver)
         config = {"configurable": {"thread_id": "followup-path"}}
@@ -86,8 +88,9 @@ def test_followup_path_asks_then_tools(tmp_path):
         assert result["final_result"]["status"] == "completed"
 
 
-def test_low_priority_field_only_one_followup(tmp_path):
+def test_low_priority_field_only_one_followup(tmp_path, monkeypatch):
     """只缺背景时先问一次，用户回答后才整理结果。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     with get_saver(str(tmp_path / "one-followup.sqlite")) as saver:
         app = build_graph(checkpointer=saver)
         config = {"configurable": {"thread_id": "one-followup"}}
@@ -116,8 +119,9 @@ def test_no_infinite_loop():
         assert result["final_result"] or result["asked_questions"]
 
 
-def test_negation_goes_normal_path():
+def test_negation_goes_normal_path(monkeypatch):
     """否定句'没有呼吸困难'不命中风险，走正常路径。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     app = build_graph()
     result = app.invoke({"latest_user_message": "没有呼吸困难，头部不适两天，前额，程度轻，暂无其他不适，无病史"})
     assert result["risk_flags"] == []

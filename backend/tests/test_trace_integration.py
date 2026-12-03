@@ -77,7 +77,8 @@ def test_graph_nodes_emit_spans_and_link_trace_id():
     assert all(entry["trace_id"] == trace.trace_id for entry in result["trace"])
 
 
-def test_state_trace_keeps_only_summaries():
+def test_state_trace_keeps_only_summaries(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     app = build_graph()
 
     with start_trace("sess-summary", 1, sink=MemorySink()):

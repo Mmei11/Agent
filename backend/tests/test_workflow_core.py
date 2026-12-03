@@ -287,6 +287,7 @@ def test_health_qa_safety_hooks_block_diagnosis():
 
 
 def test_output_and_task_output_match_between_core_and_fallback(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     health_state = ConsultationState(
         session_id="s-compat-1",
         turn_id=1,

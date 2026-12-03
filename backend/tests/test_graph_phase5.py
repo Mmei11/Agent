@@ -81,6 +81,7 @@ def test_risk_escalation_writes_audit(monkeypatch, tmp_path):
 
 def test_output_rail_replaces_violating_text(monkeypatch):
     """final_check 放行后，第二道 guardrails 仍要拦住越界文案。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setattr(graph_module, "call_tool", _tool_without_source)
     monkeypatch.setattr(
         graph_module,

@@ -60,8 +60,9 @@ def stream(client_: TestClient, session_id: str, message: str):
     return client_.post(f"/sessions/{session_id}/stream", json={"message": message})
 
 
-def test_stream_event_order_and_result_consistency():
+def test_stream_event_order_and_result_consistency(monkeypatch):
     """事件顺序固定：meta → node(start/end)* → result，且结果与 GET 一致。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     sid = client.post("/sessions", json={"initial_message": ""}).json()["session_id"]
 
     resp = stream(client, sid, "头部不适")

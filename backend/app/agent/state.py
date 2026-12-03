@@ -102,6 +102,13 @@ class ConsultationState(BaseModel):
     # suggested_replies：当前追问的可点选回答，每轮覆盖；收束时清空。
     suggested_replies: list = []
 
+    # --- R2：answer-first / pending_question / 按需科室 ---
+    pending_question: dict | None = None
+    department_intent: bool = False
+    question_policy: dict = {}
+    disposition: str = ""
+    respond_message: dict = {}
+
     # --- 追踪与控制 ---
     followup_count: int = 0
     # 连续含糊轮数：命中 vague 时 +1，正常轮重置为 0；供策略层决定何时收束。

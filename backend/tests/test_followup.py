@@ -53,8 +53,9 @@ def test_generate_question_for_none():
     assert "整理结果" in q
 
 
-def test_followup_dedup_in_graph(tmp_path):
+def test_followup_dedup_in_graph(tmp_path, monkeypatch):
     """跨三轮追问，每轮一个问题且不重复。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     with get_saver(str(tmp_path / "followups.sqlite")) as saver:
         app = build_graph(checkpointer=saver)
         config = {"configurable": {"thread_id": "followups"}}

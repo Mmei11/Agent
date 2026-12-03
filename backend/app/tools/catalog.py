@@ -35,10 +35,15 @@ class ToolCatalog:
     def all(self) -> list[ToolSpec]:
         return [self._specs[name] for name in self.names()]
 
-    def auto_callable(self) -> list[ToolSpec]:
-        return [spec for spec in self.all() if spec.auto_callable]
+    def auto_callable(self, *, include_on_request: bool = True) -> list[ToolSpec]:
+        return [
+            spec
+            for spec in self.all()
+            if spec.auto_callable
+            and (include_on_request or spec.activation == "auto")
+        ]
 
-    def prompt_entries(self) -> list[dict]:
+    def prompt_entries(self, *, include_on_request: bool = True) -> list[dict]:
         """给模型看的工具清单：只含允许自动调用的工具。"""
         return [
             {
@@ -46,9 +51,10 @@ class ToolCatalog:
                 "description": spec.description,
                 "risk_class": spec.risk_class,
                 "scope": spec.scope,
+                "activation": spec.activation,
                 "input_schema": spec.params_model.model_json_schema(),
             }
-            for spec in self.auto_callable()
+            for spec in self.auto_callable(include_on_request=include_on_request)
         ]
 
     def call(self, name: str, params: dict) -> ToolResult:

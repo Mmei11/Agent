@@ -60,6 +60,7 @@ def entry_route(state: ConsultationState) -> dict:
         # 清掉上一个非健康问答任务的状态，避免 task_status 让本轮误走 task_output。
         return {"entry_mode": mode, "task_status": "", "task_result": {}}
 
+    # 切换到非健康问答模式时清空 health_qa 遗留的 pending_question。
     text = state.latest_user_message.strip()
     scope = current_trace()
     trace_id = scope.trace_id if scope else ""
@@ -322,6 +323,8 @@ def task_output(state: ConsultationState) -> dict:
             "task_result": outcome.task_result,
             "rendered_text": outcome.rendered_text,
             "final_result": outcome.final_result,
+            "pending_question": None,
+            "respond_message": outcome.message.model_dump(),
             "conversation": [outcome.conversation_entry],
             "trace": [
                 {

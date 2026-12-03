@@ -20,6 +20,7 @@ from backend.app.skills.registry import DEFAULT_NAME, list_skill_summaries
 from backend.app.skills.router import route_rule
 from backend.app.tools.catalog import DEFAULT_CATALOG, ToolCatalog
 from backend.app.tools.contract import ToolSpec
+from backend.app.workflows.health_qa.policy import health_qa_answer_first_enabled
 
 # 低于这个分数，模型的动作不执行，改由规则决策。
 MIN_CONFIDENCE = 0.6
@@ -64,10 +65,12 @@ def is_general_chat(state: ConsultationState) -> bool:
     if not text:
         return False
 
-    # 已有追问上下文时，短回答优先当作医疗回答，不能误判成寒暄。
-    if state.skill and state.missing_fields:
+    # 已有追问上下文或待确认问题时，短回答优先当作医疗回答，不能误判成寒暄。
+    if state.pending_question or (state.skill and state.missing_fields):
         from backend.app.agent.general import looks_like_followup_answer
 
+        if state.pending_question and len(text) <= 20:
+            return False
         if looks_like_followup_answer(text):
             return False
 
@@ -132,7 +135,13 @@ def _default_tool(
 ) -> ToolSpec | None:
     """按目录顺序找当前技能允许、且还没调用过的只读工具。"""
     allowed = allowed_tools(state, skill_name)
-    for spec in catalog.auto_callable():
+    answer_first = health_qa_answer_first_enabled()
+    include_on_request = state.department_intent if answer_first else True
+    if answer_first and state.department_intent and "department_route" in allowed:
+        dept_spec = catalog.get("department_route")
+        if dept_spec is not None and "department_route" not in state.tool_results:
+            return dept_spec
+    for spec in catalog.auto_callable(include_on_request=include_on_request):
         if spec.name in allowed and spec.name not in state.tool_results:
             return spec
     return None
@@ -150,18 +159,28 @@ def _resolve_tool(
     """把模型给的工具名解析成可执行的契约；不合法时按保守规则回退。"""
     if state.tool_call_count >= MAX_TOOL_CALLS:
         return None
+    answer_first = health_qa_answer_first_enabled()
     if not name:
         # 模型说 CALL_TOOL 但没给名字：没有历史工具时用默认工具，否则收束。
         return None if state.tool_results else _default_tool(state, catalog, skill_name)
 
     spec = catalog.get(name)
+    on_request_ok = (
+        True
+        if not answer_first or spec is None or spec.activation != "on_request"
+        else state.department_intent
+    )
     if (
         spec
         and spec.auto_callable
+        and on_request_ok
         and name in allowed_tools(state, skill_name)
         and name not in state.tool_results
     ):
         return spec
+
+    if answer_first and spec is not None and spec.activation == "on_request" and not state.department_intent:
+        return None
 
     # 名字非法或已调用过：只在还没调用过任何工具时回退到默认工具。
     return _default_tool(state, catalog, skill_name) if not state.tool_results else None
@@ -214,9 +233,16 @@ def _can_ask(state: ConsultationState, skill_name: str = "") -> bool:
 def rule_action(
     state: ConsultationState, max_followups: int, skill_name: str = ""
 ) -> str:
-    """确定性规则：普通寒暄先回答；否则没问够就问，没调工具就调。"""
+    """确定性规则：answer-first 模式不再强制追问或默认调用科室。"""
     if is_general_chat(state):
         return "GENERAL_ANSWER"
+    if health_qa_answer_first_enabled():
+        if state.department_intent and "department_route" not in state.tool_results:
+            return "CALL_TOOL"
+        if "guideline_retrieve" in allowed_tools(state, skill_name) and not state.tool_results:
+            return "CALL_TOOL"
+        return "FINALIZE"
+
     under_limit = state.followup_count < max_followups
     can_ask = _can_ask(state, skill_name)
     tool_called = _tool_called(state, skill_name)
@@ -394,10 +420,16 @@ def validate_decision(
             tool_args={},
         )
 
+    answer_first = health_qa_answer_first_enabled()
     under_limit = state.followup_count < max_followups
     can_ask = _can_ask(state, chosen_skill)
 
     if decision.action == "ASK_FOLLOWUP":
+        if answer_first:
+            # R2 answer-first：追问并入 respond，不走独立 followup 节点。
+            return replace(
+                decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}
+            )
         if user_declined_followup(state.latest_user_message) or not (
             under_limit and can_ask
         ):
@@ -436,7 +468,24 @@ def validate_decision(
             tool_args=_build_args(spec, decision.tool_args, state),
         )
 
-    # FINALIZE：完成结果必须包含至少一次工具整理，没调过就先补一次。
+    # FINALIZE：answer-first 模式仅在用户显式问科室时补调 department_route，不再强制调工具。
+    if answer_first:
+        if state.department_intent and "department_route" not in state.tool_results:
+            dept_spec = catalog.get("department_route")
+            if dept_spec is not None and "department_route" in allowed_tools(state, chosen_skill):
+                return replace(
+                    decision,
+                    action="CALL_TOOL",
+                    reason=decision.reason or "用户询问科室方向",
+                    skill_name=chosen_skill,
+                    tool_name=dept_spec.name,
+                    tool_args=_build_args(dept_spec, {}, state),
+                )
+        return replace(
+            decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}
+        )
+
+    # 旧路径 FINALIZE：完成结果必须包含至少一次工具整理，没调过就先补一次。
     if state.tool_results:
         return replace(
             decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}

@@ -147,6 +147,7 @@ def test_graph_general_route_answers_without_field_question(monkeypatch):
 
 
 def test_graph_medical_route_still_asks_fields(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "0")
 
     app = build_graph()

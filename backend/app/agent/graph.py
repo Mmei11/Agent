@@ -51,6 +51,13 @@ from backend.app.core.hooks import HookBus
 from backend.app.core.respond import respond, workflow_core_enabled
 from backend.app.core.safety_hooks import health_qa_post_output_hooks
 from backend.app.observability import current_trace, span, traced_node
+from backend.app.workflows.health_qa.policy import (
+    compile_question_policy,
+    health_qa_answer_first_enabled,
+    select_answer_first_question,
+)
+from backend.app.workflows.health_qa.responder import build_answer_first_plan
+from backend.app.workflows.health_qa.workflow import HEALTH_QA_WORKFLOW
 from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
 from backend.app.safety.output_rail import check as check_output
 from backend.app.safety.policy import decide as decide_policy
@@ -481,6 +488,109 @@ def output(state: ConsultationState) -> dict:
             tool_results=dict(state.tool_results or {}),
             risk_flags=list(state.risk_flags or []),
         )
+        is_normal_completed = (
+            state.input_level != "jailbreak"
+            and not state.risk_flags
+            and not primary_error
+            and not (
+                not primary
+                and any(
+                    result.get("scope") == "external"
+                    and result.get("error_kind") in {"timeout", "unavailable"}
+                    for _, result in aux_errors
+                )
+            )
+        )
+        if is_normal_completed and health_qa_answer_first_enabled():
+            skill = skill_for(state)
+            case = case_from_state(state)
+            policy = compile_question_policy(skill.manifest.name, skill.manifest, case)
+            question = select_answer_first_question(
+                skill_name=skill.manifest.name,
+                manifest=skill.manifest,
+                case=case,
+                collected_facts=state.collected_facts,
+                asked_questions=state.asked_questions,
+                pending_question=state.pending_question,
+                turn_id=state.turn_id,
+            )
+            plan = build_answer_first_plan(
+                skill_name=skill.manifest.name,
+                manifest=skill.manifest,
+                case=case,
+                collected_facts=state.collected_facts,
+                missing_fields=state.missing_fields,
+                tool_results=state.tool_results,
+                department_intent=state.department_intent,
+                question=question,
+            )
+            extra_notes: list[str] = []
+            if aux_errors:
+                extra_notes.append("部分辅助依据暂时不可用，建议结合实际情况就诊。")
+            if state.attachments and (state.entry_mode or "health_qa") in {
+                "health_qa",
+                "deep_search",
+            }:
+                extra_notes.append(
+                    "附件已保存，但当前版本暂不解析图片/PDF；以下结果仅依据文字描述。"
+                )
+            if extra_notes:
+                fr = plan.meta["final_result"]
+                base_lim = str(fr.get("limitations") or "")
+                fr["limitations"] = "\n".join(
+                    [part for part in [base_lim, *extra_notes] if part]
+                )
+            outcome = respond(
+                ctx,
+                plan,
+                spec=HEALTH_QA_WORKFLOW,
+                bus=HookBus(health_qa_post_output_hooks()),
+            )
+            hook_meta: dict = {}
+            for item in outcome.hook_traces:
+                hook_meta.update(item)
+
+            new_asked: list[str] = []
+            if (
+                outcome.pending_question
+                and outcome.pending_question != state.pending_question
+                and outcome.pending_question.get("text")
+            ):
+                new_asked.append(str(outcome.pending_question["text"]))
+
+            conv_entry = dict(outcome.conversation_entry)
+            conv_entry["blocks"] = [b.model_dump() for b in outcome.message.blocks]
+            if outcome.pending_question:
+                conv_entry["question"] = outcome.pending_question
+            if outcome.message.suggested_replies:
+                conv_entry["suggested_replies"] = list(outcome.message.suggested_replies)
+
+            return {
+                "final_result": outcome.final_result,
+                "rendered_text": outcome.rendered_text,
+                "respond_message": outcome.message.model_dump(),
+                "pending_question": outcome.pending_question,
+                "suggested_replies": list(outcome.message.suggested_replies),
+                "disposition": str(outcome.message.meta.get("disposition") or "routine"),
+                "question_policy": policy,
+                **({"asked_questions": new_asked} if new_asked else {}),
+                "conversation": [conv_entry],
+                "trace": [
+                    {
+                        "node": "output",
+                        "via_core": True,
+                        "answer_first": True,
+                        "department_intent": state.department_intent,
+                        "result_status": outcome.final_result.get("status"),
+                        "boundary_level": hook_meta.get("boundary_level", "safe"),
+                        "boundary_rule": hook_meta.get("boundary_rule"),
+                        "output_passed": hook_meta.get("output_passed", True),
+                        "output_violations": hook_meta.get("output_violations", []),
+                        "trace_id": _trace_id(),
+                    }
+                ],
+            }
+
         plan = Plan(
             action="respond",
             meta={
@@ -494,12 +604,16 @@ def output(state: ConsultationState) -> dict:
             plan,
             bus=HookBus(health_qa_post_output_hooks()),
         )
-        hook_meta: dict = {}
+        hook_meta = {}
         for item in outcome.hook_traces:
             hook_meta.update(item)
         return {
             "final_result": outcome.final_result,
             "rendered_text": outcome.rendered_text,
+            "respond_message": outcome.message.model_dump(),
+            "pending_question": None,
+            "suggested_replies": [],
+            "disposition": str(outcome.final_result.get("disposition") or ""),
             "conversation": [outcome.conversation_entry],
             "trace": [
                 {

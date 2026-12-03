@@ -36,7 +36,8 @@ def test_query_from_facts_joins_values():
     assert query_from_facts({"主要症状": ["头痛"], "持续时间": ["两天"]}) == "头痛 两天"
 
 
-def test_rule_decision_carries_default_tool_and_query():
+def test_rule_decision_carries_default_tool_and_query(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     state = ConsultationState(missing_fields=[], followup_count=0)
     decision = rule_decision(state, max_followups=3)
 
@@ -64,7 +65,8 @@ def test_validate_allows_model_selected_guideline_tool():
     assert final.tool_args["query"] == "头痛"
 
 
-def test_validate_falls_back_to_default_when_tool_unknown():
+def test_validate_falls_back_to_default_when_tool_unknown(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     state = ConsultationState(collected_facts={"主要症状": ["头痛"]}, followup_count=0)
     decision = Decision(
         action="CALL_TOOL",
@@ -97,7 +99,8 @@ def test_validate_finalizes_when_tool_already_used():
     assert final.action == "FINALIZE"
 
 
-def test_validate_forces_tool_before_finalize():
+def test_validate_forces_tool_before_finalize(monkeypatch):
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     state = ConsultationState(followup_count=0)
 
     final = validate_decision(

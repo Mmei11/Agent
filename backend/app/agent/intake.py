@@ -15,6 +15,11 @@ from backend.app.memory.session_memory import update_memory
 from backend.app.memory.summary import rollup_memory
 from backend.app.observability import current_trace, span
 from backend.app.safety.input_rail import inspect
+from backend.app.workflows.health_qa.policy import (
+    detect_department_intent,
+    health_qa_answer_first_enabled,
+    resolve_pending_question,
+)
 
 REQUIRED_FIELDS = ["主要症状", "持续时间", "部位", "程度", "伴随表现", "已知背景"]
 
@@ -247,6 +252,37 @@ def intake(state: ConsultationState) -> dict:
     # 输出与检索使用归一化后的值；原始片段仍在 fact_evidence 里。
     collected = normalized_facts(collected, case)
     turn_id = state.turn_id + 1
+    answer_first = health_qa_answer_first_enabled()
+    department_intent = detect_department_intent(message) if answer_first else False
+    next_pending, bound_facts, answered_pending = (
+        resolve_pending_question(state.pending_question, message, new_facts, turn_id)
+        if answer_first
+        else (None, {}, False)
+    )
+    if bound_facts:
+        material = True
+        for field, values in bound_facts.items():
+            existing = collected.setdefault(field, [])
+            for val in values:
+                if val not in existing:
+                    existing.append(val)
+        if state.skill:
+            try:
+                from backend.app.skills.context import skill_for
+
+                missing = compute_missing(
+                    collected, skill_for(state).manifest.required_fields
+                )
+            except Exception:
+                pass
+        else:
+            missing = compute_missing(collected)
+
+    # R2：用户回答 pending_question 或显式询问科室时，触发重新评估。
+    reassess = continuing and not active_emergency and (
+        material or answered_pending or department_intent
+    )
+
     memory = update_memory(
         state.session_memory,
         message=message,
@@ -279,6 +315,8 @@ def intake(state: ConsultationState) -> dict:
         "fact_evidence": evidence,
         "case": case_data,
         "missing_fields": missing,
+        "pending_question": next_pending,
+        "department_intent": department_intent,
         # 新的一轮开始，工具调度与单轮预算归零；重评估时旧工具结果也作废。
         "next_tool": "",
         "next_tool_args": {},
@@ -292,6 +330,7 @@ def intake(state: ConsultationState) -> dict:
         "followup_count": 0 if reassess else state.followup_count,
         "final_result": {} if reassess else (state.final_result if continuing else {}),
         "rendered_text": "" if reassess else (state.rendered_text if continuing else ""),
+        "respond_message": {} if reassess else (state.respond_message if continuing else {}),
         # 只留摘要：字段值已经在 collected_facts 里，这里只记数量与抽取方式。
         "trace": [
             {

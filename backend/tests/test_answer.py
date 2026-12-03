@@ -65,8 +65,9 @@ def fake_usage():
     )
 
 
-def test_followup_after_result_keeps_result(tmp_path):
+def test_followup_after_result_keeps_result(tmp_path, monkeypatch):
     """出结果后继续发送：结果不变，回答追加到对话里，不再走决策/工具。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     with get_saver(str(tmp_path / "answer.sqlite")) as saver:
         app = build_graph(checkpointer=saver)
         config = {"configurable": {"thread_id": "answer"}}

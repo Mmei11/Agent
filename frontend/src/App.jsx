@@ -468,6 +468,7 @@ export default function App() {
   const isRisk = result.status === "risk_route";
   const facts = Object.entries(state?.collected_facts || {});
   const missing = state?.missing_fields || [];
+  const pendingQuestion = state?.pending_question || null;
   const suggestedReplies = state?.suggested_replies || [];
   // 追问上限由当前临床协议决定；默认 3，儿科/头痛/腹痛为 4。
   const maxFollowups = state?.max_followups || 3;
@@ -1321,18 +1322,45 @@ export default function App() {
                                 : "")
                             }
                           >
-                            <AgentText
-                              text={item.text}
-                              animate={item.role === "agent" && index === animatedIndex}
-                              onReveal={() => scrollChat("auto")}
-                            />
+                            {item.role === "agent" && item.blocks?.length > 0 ? (
+                              <div className="respond-blocks">
+                                {item.blocks.map((block, bIdx) => (
+                                  <div
+                                    key={bIdx}
+                                    className={`respond-block respond-block-${block.type || "text"}`}
+                                  >
+                                    {block.title && <strong>{block.title}：</strong>}
+                                    {block.condition && (
+                                      <span className="respond-condition">{block.condition}：</span>
+                                    )}
+                                    <span>{block.content}</span>
+                                  </div>
+                                ))}
+                                {item.question && (
+                                  <div className="respond-question-card">
+                                    <div className="respond-question-title">
+                                      先确认：{item.question.text}
+                                    </div>
+                                    {item.question.why && (
+                                      <div className="respond-question-why">{item.question.why}</div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <AgentText
+                                text={item.text}
+                                animate={item.role === "agent" && index === animatedIndex}
+                                onReveal={() => scrollChat("auto")}
+                              />
+                            )}
                           </div>
                         </div>
                       </div>
                     ))
                   )}
 
-                  {!loading && !hasResult && suggestedReplies.length > 0 && (
+                  {!loading && (pendingQuestion || !hasResult) && suggestedReplies.length > 0 && (
                     <div className="reply-chips">
                       {suggestedReplies.map((reply) => (
                         <button
@@ -1379,19 +1407,29 @@ export default function App() {
                 </div>
                 {mode === "health_qa" && (
                   <>
-                <div className="progress-block">
-                  <div className="progress-title">
-                    <span>追问进度</span>
-                    <strong>
-                      {followupCount}
-                      <span> / {maxFollowups}</span>
-                    </strong>
+                {pendingQuestion ? (
+                  <div className="progress-block">
+                    <div className="progress-title">
+                      <span>待确认</span>
+                      <strong>{pendingQuestion.slot}</strong>
+                    </div>
+                    <p>{pendingQuestion.why || pendingQuestion.text}</p>
                   </div>
-                  <div className="progress-track">
-                    <span style={{ width: (followupCount / maxFollowups) * 100 + "%" }} />
+                ) : (
+                  <div className="progress-block">
+                    <div className="progress-title">
+                      <span>追问进度</span>
+                      <strong>
+                        {followupCount}
+                        <span> / {maxFollowups}</span>
+                      </strong>
+                    </div>
+                    <div className="progress-track">
+                      <span style={{ width: (followupCount / maxFollowups) * 100 + "%" }} />
+                    </div>
+                    <p>每次只提出一个问题，最多追问 {maxFollowups} 次。</p>
                   </div>
-                  <p>每次只提出一个问题，最多追问 {maxFollowups} 次。</p>
-                </div>
+                )}
                 <div className="insight-section">
                   <h3>
                     已收集信息 <span>{facts.length}</span>

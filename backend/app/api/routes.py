@@ -293,6 +293,9 @@ class SessionResponse(BaseModel):
     max_followups: int = 3  # 当前协议允许的追问上限
     turn_id: int = 0  # 当前轮次，反馈提交时用来定位
     suggested_replies: list = []  # 当前追问的可点选回答
+    pending_question: dict | None = None
+    disposition: str = ""
+    respond_message: dict = {}
     risk_flags: list = []  # 命中的风险规则
     final_result: dict = {}  # 结构化最终结果
     rendered_text: str = ""  # 给用户直接看的渲染文案
@@ -868,6 +871,9 @@ def _to_response(session_id: str, values: dict) -> SessionResponse:
         max_followups=max_questions_for(values.get("skill") or "default") or 3,
         turn_id=values.get("turn_id", 0),
         suggested_replies=values.get("suggested_replies", []),
+        pending_question=values.get("pending_question"),
+        disposition=values.get("disposition", ""),
+        respond_message=values.get("respond_message", {}),
         risk_flags=values.get("risk_flags", []),
         final_result=values.get("final_result", {}),
         rendered_text=values.get("rendered_text", ""),
@@ -974,6 +980,9 @@ async def export_my_data(user: dict = Depends(current_user)):
                         "missing_fields",
                         "asked_questions",
                         "suggested_replies",
+                        "pending_question",
+                        "disposition",
+                        "respond_message",
                         "risk_flags",
                         "tool_results",
                         "final_result",

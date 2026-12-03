@@ -30,8 +30,9 @@ def _usage() -> LLMResult:
     )
 
 
-def test_rule_asks_when_missing_and_under_limit():
+def test_rule_asks_when_missing_and_under_limit(monkeypatch):
     """有缺失字段、没到上限 → 规则选 ASK_FOLLOWUP。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     state = ConsultationState(
         missing_fields=["持续时间", "程度"],
         asked_questions=[],
@@ -106,8 +107,9 @@ def test_validate_stops_followup_after_explicit_refusal():
     assert final == "CALL_TOOL"
 
 
-def test_validate_forces_tool_before_finalize():
+def test_validate_forces_tool_before_finalize(monkeypatch):
     """模型想结束但工具没调过 → 先补齐科室建议，不让完成结果缺一块。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     state = ConsultationState(
         latest_user_message="拒绝补充更多信息",
         missing_fields=["持续时间"],
@@ -172,8 +174,9 @@ def test_gate_keeps_rule_choice_without_confidence():
     assert downgraded is False
 
 
-def test_choose_auto_uses_rule_in_mock_mode():
+def test_choose_auto_uses_rule_in_mock_mode(monkeypatch):
     """未启用模型时不产生任何模型用量。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     state = ConsultationState(missing_fields=["持续时间"], followup_count=0)
     result = choose_auto(state, max_followups=3)
 
@@ -208,6 +211,7 @@ def test_choose_auto_returns_model_reason_and_usage(monkeypatch):
 
 def test_choose_auto_falls_back_on_llm_error(monkeypatch):
     """模型调用失败 → 规则兜底，trace 里标记 fallback。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "1")
     import backend.app.agent.decision_llm as decision_llm
 

@@ -26,6 +26,9 @@ ToolRisk = Literal["read_only", "write", "sensitive"]
 # 作用域决定工具在哪里运行：进程内实现，还是通过 MCP 接到外部服务。
 ToolScope = Literal["internal", "external"]
 
+# 激活方式：auto 允许主动调用；on_request 仅在用户显式请求时激活。
+ToolActivation = Literal["auto", "on_request"]
+
 # 工具结果进模型上下文前的字数上限。原始结果仍完整留在 state 里给渲染和审计用。
 TOOL_SUMMARY_MAX_CHARS = 400
 
@@ -63,6 +66,7 @@ class ToolSpec:
     empty_result_mode: EmptyResultMode = "fail-open"
     risk_class: ToolRisk = "read_only"
     scope: ToolScope = "internal"
+    activation: ToolActivation = "auto"
     # 把原始结果压成进 prompt 的摘要。None 时由目录用通用 JSON 截断兜底。
     summarize: Callable[[dict], str] | None = None
 

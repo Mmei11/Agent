@@ -12,6 +12,7 @@ from backend.app.skills.context import allowed_tools
 from backend.app.skills.registry import skill_catalog
 from backend.app.tools.catalog import DEFAULT_CATALOG, prompt_tool_results
 from backend.app.prompts import load_prompt
+from backend.app.workflows.health_qa.policy import health_qa_answer_first_enabled
 
 # 观测用的 prompt 标识：改 prompt 时同步升版本，才能按版本对比指标。
 PROMPT_NAME = "decision.choose"
@@ -47,10 +48,18 @@ def build_context(
         "max_tool_calls": max_tool_calls,
         "followup_count": state.followup_count,
         "max_followups": max_followups,
+        "department_intent": state.department_intent,
+        "pending_question": state.pending_question,
         # 外部工具由确定性路径使用；decision 只看到当前技能允许的内部工具。
         "tools": [
             entry
-            for entry in DEFAULT_CATALOG.prompt_entries()
+            for entry in DEFAULT_CATALOG.prompt_entries(
+                include_on_request=(
+                    state.department_intent
+                    if health_qa_answer_first_enabled()
+                    else True
+                )
+            )
             if entry["scope"] == "internal"
             and entry["name"] in allowed_tools(state, suggested_skill)
         ],
