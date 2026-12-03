@@ -723,8 +723,6 @@ export default function App() {
     setState(null);
     setMessages([]);
     setInput("");
-    setPrefillCase(null);
-    setPrefillMessage("");
     setAttachments([]);
     setUploadError("");
     setError("");
@@ -745,13 +743,20 @@ export default function App() {
       setAttachments([]);
       setMessages(data.conversation?.length ? data.conversation : []);
       setAnimatedIndex(-1);
-        setPrefillCase(null);
-      setPrefillMessage("");
-        setFeedbackStatus("");
+      setFeedbackStatus("");
       if (narrow) setHistoryOpen(false);
       requestAnimationFrame(() => scrollChat("auto"));
-    } catch {
-      setError("会话加载失败，请稍后重试。");
+    } catch (requestError) {
+      // 会话已被删除或本地缓存过期：回到空对话，不把 404 当成异常横幅。
+      if (requestError?.status === 404) {
+        clearSession();
+        setSessionId(null);
+        setState(null);
+        setMessages([]);
+        setAnimatedIndex(-1);
+      } else {
+        setError("会话加载失败，请稍后重试。");
+      }
     } finally {
       setRestoring(false);
     }
@@ -765,8 +770,6 @@ export default function App() {
     setState(null);
     setMessages([]);
     setInput("");
-    setPrefillCase(null);
-    setPrefillMessage("");
     setFeedbackStatus("");
   }
 
@@ -779,8 +782,6 @@ export default function App() {
     setState(null);
     setMessages([]);
     setInput("");
-    setPrefillCase(null);
-    setPrefillMessage("");
     setError("");
     setFeedbackStatus("");
     setHistoryOpen(false);
