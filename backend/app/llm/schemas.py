@@ -61,13 +61,19 @@ class DecisionChoice(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["ASK_FOLLOWUP", "CALL_TOOL", "FINALIZE"] = Field(
-        description="下一步动作，只能是三个之一"
+    action: Literal[
+        "ASK_FOLLOWUP", "CALL_TOOL", "FINALIZE", "GENERAL_ANSWER"
+    ] = Field(
+        description="下一步动作；健康问答里的普通寒暄用 GENERAL_ANSWER"
     )
     reason: str = Field(
         min_length=1, max_length=200, description="选择这个动作的依据，引用字段或原话片段"
     )
     confidence: float = Field(ge=0, le=1, description="自评置信度，依据不足时如实给低分")
+    skill_name: str | None = Field(
+        default=None,
+        description="本轮采用的临床协议名；优先保持 current_skill，主诉变化时才切换",
+    )
     tool_name: str | None = Field(
         default=None,
         description="action=CALL_TOOL 时，从 tools 清单里选择的工具名；其他动作留空",

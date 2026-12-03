@@ -3,17 +3,19 @@
 import json
 
 from backend.app.agent.state import ConsultationState
+from backend.app.agent.skill_route import suggested_skill_name
 from backend.app.context.assembler import assemble_reference_context
 from backend.app.llm.client import LLMResult, chat_structured
 from backend.app.llm.schemas import DecisionChoice
 from backend.app.observability import span
 from backend.app.skills.context import allowed_tools
+from backend.app.skills.registry import skill_catalog
 from backend.app.tools.catalog import DEFAULT_CATALOG, prompt_tool_results
 from backend.app.prompts import load_prompt
 
 # 观测用的 prompt 标识：改 prompt 时同步升版本，才能按版本对比指标。
 PROMPT_NAME = "decision.choose"
-PROMPT_VERSION = "v6"
+PROMPT_VERSION = "v8"
 
 DECISION_SYSTEM_PROMPT = load_prompt(PROMPT_NAME, PROMPT_VERSION)
 
@@ -27,13 +29,19 @@ def build_context(
     session_memory / recent_conversation 只帮助理解指代，不当作新事实。
     tools 只包含允许自动调用的只读工具。
     """
+    suggested_skill, skill_source = suggested_skill_name(state, use_model=False)
     return {
+        "entry_mode": state.entry_mode or "health_qa",
         "latest_user_message": state.latest_user_message,
         "collected_facts": state.collected_facts,
         "fact_evidence": state.fact_evidence,
         "missing_fields": state.missing_fields,
         "asked_questions": state.asked_questions,
         "last_question": state.asked_questions[-1] if state.asked_questions else None,
+        "current_skill": state.skill,
+        "suggested_skill": suggested_skill,
+        "skill_source": skill_source,
+        "skills": skill_catalog(),
         "tool_results": prompt_tool_results(state.tool_results),
         "tool_call_count": state.tool_call_count,
         "max_tool_calls": max_tool_calls,
@@ -44,7 +52,7 @@ def build_context(
             entry
             for entry in DEFAULT_CATALOG.prompt_entries()
             if entry["scope"] == "internal"
-            and entry["name"] in allowed_tools(state)
+            and entry["name"] in allowed_tools(state, suggested_skill)
         ],
         **assemble_reference_context(state),
     }

@@ -1,7 +1,7 @@
 # 四入口路由设计：深度搜索 / 健康问答 / 报告解读 / 药盒识别
 
 > 日期：2026-12-03
-> 定位：把“用户显式选择的任务入口”放到最前面，替代当前 `general_route` / `skill_route` 的猜测式路由。
+> 定位：把“用户显式选择的任务入口”放到最前面，替代当前 `general_route` / `skill_route` 的猜测式路由；临床协议选择收敛到 `decision`。
 > 不做：阿福的“深度思考 / 极速模式”两档推理模式。它们是 `reasoning_effort` 参数，不是任务入口，等四条路由稳定后再加。
 >
 > **Phase 1 状态（2026-12-03）：已实现。** 前端四 tab + 上传区/模式切换；后端 `mode`/`attachment_ids`、`POST /files`、`entry_route` 四条分支、`task_result` 输出。健康问答走现有图；深度搜索复用外部工具；报告/药盒已接收文件并返回 `need_more_info`，OCR/识别在 Phase 2–3 接入。测试 733 passed。
@@ -153,14 +153,14 @@ POST /sessions/{id}/messages
 
 ```
 START → entry_route
-  ├─ health_qa → intake → risk_check → general_route? → protocol_route → decision → ...
+  ├─ health_qa → intake → risk_check → decision（协议 + 动作，含 GENERAL_ANSWER）→ ...
   ├─ deep_search → search_plan → search_sources → evidence_extract → evidence_synthesize → task_output
   ├─ report → file_prepare → ocr → report_extract → report_interpret → task_output
   └─ drug   → file_prepare → ocr → drug_match → drug_info → task_output
 ```
 
 - `entry_route` 只做三件事：校验模式与附件、写 `entry_mode`、分派子链路。**不再用模型猜入口。**
-- `health_qa` 内部保留临床协议路由；`general_route` 的 9 条正则应收敛成一个 `capability_registry`，不要继续堆 if/elif。
+- `health_qa` 内部不再有独立 `skill_route` / `general_route` 节点：`decision` 同时输出 `skill_name` 和动作，程序校验协议目录、切换条件和追问上限；普通寒暄走 `GENERAL_ANSWER` → `general_answer`。药品/文献/科普等能力分派由四入口接管，`general_answer` 只在明确走普通回答时复用旧的确定性能力。
 - `task_output` 统一渲染 `task_result`，按 `task` 走对应安全检查；`critic` 仍只用于健康问答，避免它的问诊 prompt 误判报告/药盒文案。
 - 报告/药盒如果 OCR 置信度低，直接 `need_more_info` 结束本轮，请用户重拍/补页；不要硬解读。
 
@@ -248,7 +248,7 @@ task_status: str = ""    # completed / need_more_info / unsafe / error
 - 信息增益追问 + 处置级别
 - 重新评估路径
 
-四入口只是把“用户选的是问诊”这件事显式化，减少 `general_route` 的猜测。**不要因为做了四个 tab 就以为问诊质量自动变好。**
+四入口只是把“用户选的是问诊”这件事显式化，减少独立路由节点的猜测。**不要因为做了四个 tab 就以为问诊质量自动变好。**
 
 ---
 

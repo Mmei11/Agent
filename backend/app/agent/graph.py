@@ -1,16 +1,20 @@
 """Day 5-10：问诊 Agent 状态图。决策器支持模型和预设两种模式。案例均为虚构。"""
 
 import os
+from dataclasses import replace
 
 from langgraph.graph import END, START, StateGraph  # LangGraph 图的组件
 
 # 从 decision.py 导入决策相关函数
 from backend.app.agent.decision import (
-    Decision,  # 决策结果（动作 + 工具 + 参数）
+    Decision,  # 决策结果（动作 + 技能 + 工具 + 参数）
     choose_auto,  # 模型决策，未启用或失败时回退规则
     gate_decision,  # 置信度不足时收回决定权
+    max_followups_for_skill,
+    missing_for_skill,
     query_from_facts,  # 把已收集字段拼成检索问句
-    validate_decision,  # 校验动作、工具名、参数与预算
+    validate_decision,  # 校验动作、技能、工具名、参数与预算
+    validate_skill_choice,
 )
 from backend.app.agent.followup import followup, select_next_field  # 追问节点和字段选择
 from backend.app.agent.intake import intake  # 入口节点，提取字段
@@ -27,7 +31,7 @@ from backend.app.agent.result import (
     render_text,
 )
 from backend.app.agent.state import ConsultationState  # 状态类型
-from backend.app.agent.opening import route_general  # 未出结果时的普通/医疗预路由
+from backend.app.agent.opening import general_answer
 from backend.app.agent.answer import answer_followup  # 结果生成后的追问回答
 from backend.app.agent.critic import critic  # 有界输出审查者
 from backend.app.agent.entry import (
@@ -39,7 +43,7 @@ from backend.app.agent.entry import (
     task_output,
 )
 from backend.app.agent.semantic_risk import assess as assess_semantic_risk
-from backend.app.agent.skill_route import skill_route  # 医疗路由后的技能选择
+from backend.app.agent.skill_route import suggested_skill_name
 from backend.app.clinical import triage as clinical_triage
 from backend.app.clinical.case import case_from_state
 from backend.app.observability import current_trace, span, traced_node
@@ -55,10 +59,12 @@ from backend.app.tools.registry import call_tool
 MAX_FOLLOWUPS = 3  # 默认追问上限；协议可以用 max_questions 覆盖
 
 
-def max_followups_for(state: ConsultationState) -> int:
+def max_followups_for(state: ConsultationState, skill_name: str = "") -> int:
     """临床协议可以定义自己的追问上限，避免全局 3 次压扁所有主诉。"""
     try:
-        return skill_for(state).manifest.max_questions or MAX_FOLLOWUPS
+        return (
+            max_followups_for_skill(state, skill_name or state.skill or "default", MAX_FOLLOWUPS)
+        )
     except Exception:
         return MAX_FOLLOWUPS
 
@@ -104,7 +110,7 @@ def risk_check(state: ConsultationState) -> dict:
             vague_turns = max(vague_turns, state.vague_turns + 1)
 
     # 协议规则：年龄/体温/病程这类条件无法只靠关键词，必须在 decision 之前跑。
-    # 第一轮还没有 skill_route，先用确定性规则选一个协议做风险判断。
+    # 第一轮 decision 还没选协议，先用确定性规则选一个协议做风险判断。
     protocol = None
     protocol_flags = []
     protocol_message = ""
@@ -206,26 +212,24 @@ def risk_check(state: ConsultationState) -> dict:
 
 
 def route_after_risk(state: ConsultationState) -> str:
-    """命中风险或含糊直接走向输出；已有结果时进入追问回答；否则先预路由。"""
+    """命中风险或含糊直接走向输出；已有结果时进入追问回答；否则交给 decision。"""
     if state.risk_flags:
         return "output"
     if state.turn_kind == "followup":
         return "answer"
-    return "general_route"
-
-
-def route_after_general(state: ConsultationState) -> str:
-    """预路由结果：普通问题结束本轮，医疗问题回到字段决策。"""
-    return "general" if state.next_action == "GENERAL" else "medical"
+    return "decision"
 
 
 def decision(state: ConsultationState) -> dict:
-    """决策节点：模型（或规则）选动作和工具，置信度闸门，策略层复核，再由程序校验。
+    """决策节点：模型（或规则）同时选择临床协议和动作，程序再校验。
 
-    trace 记录模型选了什么、策略层是否覆盖、最终执行什么、是否被降级。
+    trace 记录建议协议、模型选择、策略层是否覆盖、最终协议/动作、是否被降级。
     """
-    result = choose_auto(state, max_followups_for(state))
-    gated, downgraded = gate_decision(result, state, max_followups_for(state))
+    suggested, skill_source = suggested_skill_name(state, use_model=False)
+    max_followups = max_followups_for(state, suggested)
+
+    result = choose_auto(state, max_followups, suggested)
+    gated, downgraded = gate_decision(result, state, max_followups, suggested)
     policy_decision = decide_policy(None, state, gated.action)
 
     base = gated
@@ -234,17 +238,37 @@ def decision(state: ConsultationState) -> dict:
             action=policy_decision.action,
             reason=gated.reason,
             confidence=gated.confidence,
+            skill_name=gated.skill_name,
         )
 
-    final = validate_decision(base, state, max_followups_for(state))
+    chosen_skill = validate_skill_choice(
+        state, base.skill_name or suggested, suggested
+    )
+    max_followups = max_followups_for(state, chosen_skill)
+    final = validate_decision(
+        replace(base, skill_name=chosen_skill),
+        state,
+        max_followups,
+        skill_name=chosen_skill,
+    )
+    missing = missing_for_skill(state, final.skill_name)
 
     return {
+        "skill": final.skill_name,
+        "protocol": final.skill_name,
+        "missing_fields": missing,
         "next_action": final.action,  # 最终执行的动作，决定走哪条边
         "next_tool": final.tool_name,  # CALL_TOOL 时要执行的工具
         "next_tool_args": final.tool_args,  # 工具参数
         "trace": [
             {
                 "node": "decision",
+                "suggested_skill": suggested,
+                "skill_source": skill_source,
+                "model_skill": result.skill_name or suggested,
+                "final_skill": final.skill_name,
+                "skill_changed": bool(state.skill)
+                and final.skill_name != state.skill,
                 "model_choice": result.action,  # 模型或规则原本选了什么
                 "reason": result.reason,  # 模型给的依据
                 "confidence": result.confidence,  # 规则决策为 None
@@ -263,11 +287,13 @@ def decision(state: ConsultationState) -> dict:
 
 
 def route_after_decision(state: ConsultationState) -> str:
-    """按决策结果分路到追问、工具或输出。"""
+    """按决策结果分路到追问、工具、普通回答或输出。"""
     if state.next_action == "ASK_FOLLOWUP":
         return "followup"
     if state.next_action == "CALL_TOOL":
         return "tool"
+    if state.next_action == "GENERAL_ANSWER":
+        return "general_answer"
     return "output"
 
 
@@ -515,13 +541,12 @@ def build_graph(checkpointer=None):
     graph.add_node("entry_route", traced_node("entry_route")(entry_route))
     graph.add_node("intake", traced_node("intake")(intake))  # 入口：提取字段
     graph.add_node("risk_check", traced_node("risk_check")(risk_check))  # 风险检查
-    graph.add_node("general_route", route_general)  # 普通/医疗预路由；模型调用自带 span
-    graph.add_node("skill_route", traced_node("skill_route")(skill_route))  # 技能选择与字段重算
-    graph.add_node("decision", traced_node("decision")(decision))  # 决策：模型或预设选动作
+    graph.add_node("decision", traced_node("decision")(decision))  # 决策：协议 + 动作 + 工具
     graph.add_node("followup", traced_node("followup")(followup))  # 追问：选字段生成问题
     graph.add_node("tool", traced_node("tool")(tool))  # 工具：调注册表里的受限工具
     graph.add_node("output", traced_node("output")(output))  # 输出：渲染最终结果
     graph.add_node("answer", traced_node("answer")(answer_followup))  # 追问回答
+    graph.add_node("general_answer", traced_node("general_answer")(general_answer))
     graph.add_node("critic", critic)  # 输出审查：默认关闭，开启时才写 trace
     graph.add_node("deep_search", traced_node("deep_search")(deep_search))
     graph.add_node("report", traced_node("report")(report))
@@ -542,18 +567,13 @@ def build_graph(checkpointer=None):
         },
     )
     graph.add_edge("intake", "risk_check")  # 入口 → 风险检查（固定顺序）
-    graph.add_conditional_edges("risk_check", route_after_risk)  # 风险→output；追问→answer；否则→general_route
-    graph.add_conditional_edges(
-        "general_route",
-        route_after_general,
-        {"general": END, "medical": "skill_route"},
-    )
-    graph.add_edge("skill_route", "decision")  # 技能选定后进入动作决策
-    graph.add_conditional_edges("decision", route_after_decision)  # 决策后分路：追问/工具/输出
+    graph.add_conditional_edges("risk_check", route_after_risk)  # 风险→output；追问→answer；否则→decision
+    graph.add_conditional_edges("decision", route_after_decision)  # 决策后分路：追问/工具/普通回答/输出
     graph.add_edge("followup", END)  # 一次请求只追问一次，等待用户下一轮回答
     graph.add_edge("tool", "decision")  # 工具 → 回到决策（循环）
     graph.add_edge("output", "critic")  # 输出后交给有界审查者
     graph.add_edge("answer", "critic")  # 追问回答同样审查
+    graph.add_edge("general_answer", END)
     graph.add_edge("critic", END)  # 审查通过或替换兜底后结束
     graph.add_edge("deep_search", "task_output")
     graph.add_edge("report", "task_output")

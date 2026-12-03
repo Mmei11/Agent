@@ -144,6 +144,23 @@ def max_questions_for(name: str) -> int | None:
     return selected[0].max_questions if selected else None
 
 
+def skill_catalog() -> list[dict]:
+    """给 decision 模型看的协议目录；只含 manifest 摘要，不读 SKILL.md。"""
+    return [
+        {
+            "name": manifest.name,
+            "title": manifest.title,
+            "description": manifest.description,
+            "when_to_use": list(manifest.when_to_use),
+            "required_fields": list(manifest.required_fields),
+            "priority": manifest.priority,
+        }
+        for manifest, _ in sorted(
+            _load_manifests().values(), key=lambda item: (item[0].priority, item[0].name)
+        )
+    ]
+
+
 def _read_instructions(path: Path) -> str:
     skill_file = path / "SKILL.md"
     try:

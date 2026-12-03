@@ -213,7 +213,7 @@ def intake(state: ConsultationState) -> dict:
         collected["伴随表现"] = reconcile_associated(collected["伴随表现"])
 
     missing = compute_missing(collected)
-    # 结果后的追问轮不会经过 skill_route；如果按全局六字段重算，会把
+    # 结果后的追问轮不会经过 decision；如果按全局六字段重算，会把
     # pediatric_fever 的“年龄/测量值/精神状态”覆盖掉。这里沿用当前技能。
     if state.skill:
         try:

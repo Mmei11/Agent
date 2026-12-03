@@ -290,7 +290,7 @@ def looks_like_followup_answer(message: str, max_chars: int = 20) -> bool:
         return False
     if is_date_question(text) or is_session_info_query(text):
         return False
-    if any(phrase in text for phrase in FOLLOWUP_STOP_PHRASES):
+    if is_stop_phrase(text):
         return False
     if any(hint in text for hint in GENERAL_TOPIC_HINTS):
         return False
@@ -315,6 +315,20 @@ FOLLOWUP_STOP_PHRASES = (
     "先这样",
     "没事了",
 )
+
+
+def is_stop_phrase(text: str) -> bool:
+    """单字“好/嗯”只认整句，避免把“精神好”误判成寒暄。"""
+    stripped = (text or "").strip("。！!，, ").strip()
+    if not stripped:
+        return False
+    if stripped in FOLLOWUP_STOP_PHRASES:
+        return True
+    return any(
+        len(phrase) >= 2 and phrase in stripped
+        for phrase in FOLLOWUP_STOP_PHRASES
+    )
+
 
 GENERAL_TOPIC_HINTS = (
     "天气",

@@ -141,7 +141,8 @@ def test_graph_general_route_answers_without_field_question(monkeypatch):
     assert [item["node"] for item in result["trace"]] == [
         "intake",
         "risk_check",
-        "general_route",
+        "decision",
+        "general_answer",
     ]
 
 

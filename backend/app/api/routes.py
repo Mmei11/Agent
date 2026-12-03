@@ -67,6 +67,7 @@ STREAM_NODES = {
     "tool",
     "output",
     "answer",
+    "general_answer",
     "deep_search",
     "report",
     "drug",

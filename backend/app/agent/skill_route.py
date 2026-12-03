@@ -13,21 +13,27 @@ from backend.app.skills.registry import DEFAULT_NAME, load_skill
 from backend.app.skills.router import route, route_rule
 
 
-def skill_route(state: ConsultationState) -> dict:
-    # 保留当前协议，但允许新主诉的关键词把它切走：
-    # “发烧两天” → default，后补“三个月宝宝” → pediatric_fever。
+def suggested_skill_name(
+    state: ConsultationState, *, use_model: bool = True
+) -> tuple[str, str]:
+    """返回（建议协议, 来源），不写 state。
+
+    decision 用 use_model=False，避免在决策前多打一次路由模型；
+    skill_route 保留 use_model=True 兼容旧测试/脚本。
+    """
     if state.skill:
         rule_choice = route_rule(state.latest_user_message)
         if rule_choice != DEFAULT_NAME and rule_choice != state.skill:
-            source = "reroute"
-            requested = rule_choice
-        else:
-            source = "sticky"
-            requested = state.skill
-    else:
-        source = "router"
-        requested = route(state.latest_user_message)
+            return rule_choice, "reroute"
+        return state.skill, "sticky"
+    if use_model:
+        return route(state.latest_user_message), "router"
+    rule_choice = route_rule(state.latest_user_message)
+    return rule_choice, "rule"
 
+
+def skill_route(state: ConsultationState) -> dict:
+    requested, source = suggested_skill_name(state, use_model=True)
     skill = load_skill(requested)
     manifest = skill.manifest
     missing = compute_missing(state.collected_facts, manifest.required_fields)

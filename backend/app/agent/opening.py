@@ -1239,3 +1239,37 @@ def route_general(state: ConsultationState) -> dict:
             }
         ],
     }
+
+
+def general_answer(state: ConsultationState) -> dict:
+    """decision 选择 GENERAL_ANSWER 后的终结点。
+
+    复用旧 route_general 的能力分派/普通回复；如果它反而判定医疗，
+    说明 decision 与路由冲突，回退到一句安全普通回复，不把用户晾住。
+    """
+    # decision 已经做过“不能从追问中逃走”的校验；这里清掉 skill/missing，
+    # 避免 route_general 的“像在回答追问”粘性把“早上好”误判回医疗链路。
+    probe = state.model_copy(update={"skill": "", "missing_fields": []})
+    result = route_general(probe)
+    if result.get("next_action") == "GENERAL":
+        trace = result.get("trace", [])
+        if trace:
+            trace[0]["node"] = "general_answer"
+        return result
+
+    text = GENERAL_FALLBACK
+    scope = current_trace()
+    return {
+        "next_action": "GENERAL",
+        "rendered_text": text,
+        "conversation": [{"role": "agent", "text": text}],
+        "suggested_replies": [],
+        "trace": [
+            {
+                "node": "general_answer",
+                "source": "fallback",
+                "fallback": "router_said_medical",
+                "trace_id": scope.trace_id if scope else "",
+            }
+        ],
+    }

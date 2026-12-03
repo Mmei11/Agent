@@ -13,6 +13,7 @@ const NODE_LABELS = {
   followup: "生成追问",
   output: "整理结果",
   answer: "整理回答",
+  general_answer: "整理回答",
 };
 
 // 只对刚收到的回复做打字机效果；历史消息直接显示，避免刷新页面时整屏重播。
