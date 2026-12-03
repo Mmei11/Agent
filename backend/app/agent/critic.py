@@ -145,6 +145,9 @@ def _block(state: ConsultationState, *, entry: dict) -> dict:
     return {
         "final_result": structured,
         "rendered_text": FALLBACK_TEXT,
+        "pending_question": None,
+        "suggested_replies": [],
+        "respond_message": {},
         # 替换本轮已写入的 agent 消息，避免历史里同时出现原答案和兜底文案。
         "conversation": [
             {

@@ -36,8 +36,8 @@ def _case_summary(case: ClinicalCase) -> str:
 def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, str]], str]:
     if skill_name == "pediatric_fever":
         assessment = (
-            f"结合{summary}，儿童发热需要先关注精神反应、饮水尿量与呼吸情况，"
-            "排除需要尽快就医的急症信号。"
+            f"结合{summary}，儿童发热评估重点是观察精神反应、饮水尿量与呼吸情况，"
+            "优先排除需要尽快就医的危险信号。"
         )
         advice = [
             {
@@ -46,7 +46,7 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
             },
             {
                 "condition": "如果孩子精神尚可、能正常饮水且无上述危险信号",
-                "content": "可先保证少量多次补液、保持环境舒适与物理降温，并每 4–6 小时复测体温观察变化。",
+                "content": "可先保证少量多次补液、保持环境舒适，并定时复测体温观察变化。",
             },
         ]
         warning = "若出现持续高热不退、精神萎靡、拒食无泪、抽搐或呼吸困难，请立即就医。"
@@ -54,8 +54,8 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
 
     if skill_name == "headache":
         assessment = (
-            f"结合{summary}，头痛首先需要先排除突发剧烈头痛、发热伴颈部发硬、"
-            "肢体无力或言语不清等紧急情况；常见方向多为紧张性或功能性头痛。"
+            f"结合{summary}，当前最关键的是先排查突发剧烈头痛、发热伴颈部发硬、"
+            "肢体无力或言语不清等紧急信号。"
         )
         advice = [
             {
@@ -64,7 +64,7 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
             },
             {
                 "condition": "如果没有上述危险信号",
-                "content": "可先注意休息、补充水分、减少强光与噪声刺激，观察 24–48 小时变化。",
+                "content": "可先注意休息、补充水分、减少强光与噪声刺激，观察 24–48 小时变化；若持续不缓解请线下就医。",
             },
         ]
         warning = "出现突发剧烈如炸裂样头痛、发热伴脖子硬、视物模糊、肢体无力或说话含糊，请立即就医。"
@@ -72,8 +72,8 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
 
     if skill_name == "abdominal_pain":
         assessment = (
-            f"结合{summary}，腹痛首先需要先排除剧烈绞痛、腹部发硬、持续呕吐、"
-            "便血或高热等急腹症危险信号；轻度功能性或饮食相关不适可先观察变化。"
+            f"结合{summary}，腹痛评估重点是先排查剧烈疼痛、腹部发硬、持续呕吐、"
+            "便血或高热等需要尽快就医的危险信号。"
         )
         advice = [
             {
@@ -82,10 +82,10 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
             },
             {
                 "condition": "如果没有上述危险信号",
-                "content": "可先清淡饮食、少量饮水休息，观察腹痛是否局限或逐渐缓解。",
+                "content": "可先清淡饮食、少量饮水休息，观察疼痛是否持续或加重。",
             },
         ]
-        warning = "若腹痛逐渐加重并固定在右下腹、伴高热或持续呕吐，请立即就医。"
+        warning = "若腹痛逐渐加重、伴高热或持续呕吐，请立即就医。"
         return assessment, advice, warning
 
     assessment = (
@@ -212,7 +212,7 @@ def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
 
     if plan.assessment:
         blocks.append(ContentBlock(type="assessment", content=plan.assessment))
-        text_lines.append(f"初步判断：{plan.assessment}")
+        text_lines.append(f"情况评估：{plan.assessment}")
 
     for item in plan.advice:
         cond = str(item.get("condition") or "").strip()
