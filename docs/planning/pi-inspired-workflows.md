@@ -412,30 +412,362 @@ type, payload, created_at
 
 ---
 
-## 6. 迁移顺序（不 big-bang）
+## 6. Phase 详细设计
 
-### Phase 1｜抽出 WorkflowSpec + respond + HookBus
-- 定义 `WorkflowSpec`、`Plan`、`Hook` 接口。
-- 把 `output` / `task_output` 合并为 `respond`。
-- 把 `critic`、最终边界检查变成 post_output hooks。
-- 图拓扑暂时不变，测试保持绿。
+### 当前基线（2026-12-03）
 
-### Phase 2｜health_qa 收进子图
-- 把 `intake` / `risk_check` / `followup` / `answer` / `general_answer` 收进 health_qa workflow。
-- 核心只保留 `entry_route → planner → tool/respond`。
-- 删除旧节点，更新 trace/评测。
+已经完成、不再重复：
+
+- 四入口 Phase 1：前端 tab/上传、`entry_route`、`/files`、`task_result`。
+- `skill_route` / `general_route` 已并入 `decision`；`decision` 输出 `skill_name + action`。
+- 全量 **735 passed**，Docker 8081 已重建。
+
+剩余重构的重心：
+
+1. 把 `output` / `task_output` 合成 `respond`，把 `critic` / 最终边界变成 post_output hooks。
+2. 把 health_qa 收成子图，落地 answer-first、`pending_question`、`department_route on_request`。
+3. 把 deep_search / report / drug 变成共用 core 的工作流插件。
+4. 事件日志与分支。
+5. 清理、评测、上线开关。
+
+| Phase | 产出 | 依赖 | 预计 |
+|---|---|---|---|
+| 1 | WorkflowSpec / Plan / HookBus / respond 适配器 | 无 | 1–2 天 |
+| 2 | health_qa answer-first + pending_question + 科室 on_request | Phase 1 | 3–5 天 |
+| 3 | deep_search / report / drug 工作流插件 | Phase 1、2 | 5–7 天 |
+| 4 | 事件日志双写 + 分支 API/UI | Phase 1 | 3–5 天 |
+| 5 | 清理旧节点、评测矩阵、上线开关 | 全部 | 2–3 天 |
+
+---
+
+### Phase 1｜契约层：WorkflowSpec + Plan + HookBus + respond
+
+**目标**：先把“核心接口”定下来，不改变用户可见行为。现有图拓扑保持不变，只把输出和 hooks 换到新契约上。
+
+**新增模块**
+
+```text
+backend/app/core/
+  contracts.py     WorkflowSpec / TurnContext / Plan / RespondMessage
+  hooks.py         HookBus / HookEvent / HookResult
+  respond.py       render + post_output hooks + commit
+  registry.py      workflow 注册表
+```
+
+**接口草案**
+
+```python
+@dataclass
+class WorkflowSpec:
+    name: str
+    input_schema: type[BaseModel]
+    state_schema: type[BaseModel]
+    plan_schema: type[BaseModel]
+    system_prompt: str
+    tools: set[str]
+    hooks: list[Hook]
+    render_question: Callable
+    render_response: Callable
+    eval_set: str = ""
+
+@dataclass
+class Plan:
+    action: Literal["tool", "respond", "ask"]
+    tool_name: str = ""
+    tool_args: dict = field(default_factory=dict)
+    assessment: str = ""
+    advice: list[dict] = field(default_factory=list)
+    warning: str = ""
+    question: dict | None = None
+    meta: dict = field(default_factory=dict)
+```
+
+**HookBus**
+
+- 阶段：`pre_input` / `pre_model` / `pre_tool` / `post_tool` / `post_output`。
+- 顺序：按 `priority` 升序；同优先级按注册顺序。
+- 失败策略：
+  - 安全类 hook（PII、红旗、边界、critic）**fail-close**：失败即阻断/兜底。
+  - 观测类 hook（trace、audit、metrics）**fail-open**：失败只记录，不影响回答。
+- 每个 hook 返回 `HookResult(action="pass"|"block"|"replace", payload=None, reason="")`。
+
+**respond**
+
+- 输入：`TurnContext` + `Plan`。
+- 动作：
+  1. 调 workflow 的 `render_response`，生成 `RespondMessage`（见 2.1.1）。
+  2. 依次跑 `post_output` hooks。
+  3. 写 `conversation`，写 `pending_question`（如果 `question` 有值）。
+  4. 返回统一的 `rendered_text` / `conversation` / `final_result` / `task_result`。
+- 先做适配器：现有 `output()` 和 `task_output()` 内部调用 `respond`，保证旧测试与前端不变。
+
+**本阶段不做**
+
+- 不改 health_qa 的追问策略。
+- 不删节点。
+- 不引入事件日志。
+
+**验收**
+
+- 735 tests 全绿；输出文本与当前快照一致。
+- 新增 HookBus 单测：顺序、fail-close/fail-open、block 后不执行后续 hook。
+- `respond` 适配器单测：completed / risk / need_more_info / error 四种结果。
+- 开关：`WORKFLOW_CORE=0` 回退旧路径。
+
+**预计**：1–2 天。
+
+---
+
+### Phase 2｜health_qa answer-first + pending_question + department on_request
+
+**目标**：把 health_qa 从“填表式追问”改成“条件化建议 + 一个必要问题”；科室只在用户主动问时出现。
+
+**新增/调整模块**
+
+```text
+backend/app/workflows/health_qa/
+  workflow.py        WorkflowSpec
+  planner.py         skill + action + question
+  responder.py       assessment / advice / warning / question
+  hooks.py           protocol red flags / answer-first policy
+  policy.py          must_ask / ask_if / never_ask
+```
+
+**状态变更**
+
+- 新增：
+  - `pending_question: dict | None`
+  - `department_intent: bool`
+  - `question_policy: dict`（must_ask / ask_if / never_ask 的编译结果）
+  - `disposition: str`（emergency / urgent / routine / self_care / unknown）
+- 删除/弱化：
+  - `MAX_FOLLOWUPS` 强制上限。
+  - `rule_action` 的“有 missing 就 ASK”。
+  - `validate_decision` 的“没调工具不能 FINALIZE”不变量。
+  - `followup` 独立节点；问题并入 `respond`。
+
+**Planner 契约**
+
+```text
+plan = {
+  skill: "headache" | "pediatric_fever" | ...,
+  action: "tool" | "respond",
+  assessment: "...",
+  advice: [{condition, content}],
+  warning: "...",
+  question: {slot, text, why, impact, options} | null,
+  tool_name/tool_args: 仅在 tool 时
+}
+```
+
+规则：
+
+- `question.impact` 只能是 `disposition` / `department`；`impact=none` 不允许生成问题。
+- 每轮最多一个问题；`ask_policy` 决定是否值得问。
+- `department_intent` 由用户消息显式判断（“挂什么科/去哪个科/看什么医生/要不要去医院/怎么挂号”）。
+- `department_route` 只在 `department_intent=true` 或协议明确要求导航时允许调用。
+
+**前端变更**
+
+- 渲染 `RespondMessage`：`blocks` → 建议/条件/安全网；`question` → 气泡内高亮卡；`suggested_replies` → 气泡下方 chips。
+- 只有一个 `message_id`；流式输出不能拆成两条 agent 消息。
+- `pending_question` 存在时，下一轮快捷选项继续展示；回答后清空。
+- 右侧状态栏显示“待确认：{slot}”而不是“追问进度 0/3”。
+
+**删除的旧不变量**
+
+- “required_fields 齐了才能调工具/FINALIZE”。
+- “每次问诊必须给科室”。
+- “问满 3 次才能结束”。
+
+**评测/验收**
+
+- 新 golden transcripts：头痛、儿科发热、腹痛、普通寒暄。
+- `unsolicited_department_rate = 0`。
+- `questions_per_session` 目标 0–2；每个问题必须有 `impact` 且实际改变处置/就医方向。
+- 红旗召回、过度分诊、危险漏诊不下降。
+- 第一条可执行建议出现在第 1 轮。
+- 用户不回答问题时不阻塞；换话题时问题卡保留一轮后过期。
+- 旧 735 tests 更新后全绿。
+
+**开关/回滚**
+
+- `HEALTH_QA_ANSWER_FIRST=0` 回退到当前“固定追问 + 科室”路径。
+- 新旧路径共用同一套 safety hooks，避免安全语义分叉。
+
+**预计**：3–5 天。
+
+---
 
 ### Phase 3｜deep_search / report / drug 变成工作流插件
-- 每个工作流只实现 `plan_schema`、`tools`、`hooks`、`render_*`。
-- 共用 core planner/tool/respond，不复制安全逻辑。
+
+**目标**：三路工作流只实现 WorkflowSpec，共用 core 的 planner/tool/respond/hooks，不再各写一套图。
+
+**新增模块**
+
+```text
+backend/app/workflows/deep_search/
+backend/app/workflows/report/
+backend/app/workflows/drug/
+```
+
+每个工作流只提供：
+
+- `plan_schema` / `system_prompt`
+- `tools`（白名单）
+- `hooks`（该工作流特有的安全/证据/失败策略）
+- `render_*`
+- `eval_set`
+
+**deep_search**
+
+- Plan：`{queries, sources, next: search/synthesize/final}`。
+- Tools：PubMed / ClinicalTrials / MedlinePlus / openFDA。
+- Hooks：引用必须可回溯、无证据明说、不诊断/不处方。
+- 输出：证据简报；不需要病史采集。
+
+**report**
+
+- Plan：`{step: ocr/extract/interpret/need_more_info/final}`。
+- Tools：OCR/VLM、报告 schema、参考范围、危急值规则。
+- Hooks：文件校验、低置信度重拍、不诊断、危急值升级、不补外部参考范围。
+- 先做 mock OCR + 合成报告；再接真实视觉模型。
+
+**drug**
+
+- Plan：`{step: ocr/match/confirm/label/final}`。
+- Tools：OCR、本地 OTC 说明书、openFDA label。
+- Hooks：确认“是这款吗”、不给剂量、处方药遵医嘱、不推荐替代。
+- 先做 19 条 OTC + 合成图片，再接真实 VLM。
+
+**共享契约**
+
+- `ToolSpec` 增加 `activation`：`auto` / `on_request`；`department_route` 是 `on_request`。
+- `respond` 统一输出 `blocks/question/suggested_replies`，前端任务卡复用同一渲染器。
+- 所有工作流的 safety hooks 走同一个 HookBus，不复制四份。
+
+**验收**
+
+- 每个工作流有独立 eval 集与门禁。
+- 报告：字段抽取/异常项召回/危急值召回；低置信度必须 `need_more_info`。
+- 药盒：top-1 识别、确认率、错认率；无剂量建议。
+- 深度搜索：引用可回溯、无编造标识、无证据明说。
+- 735+ tests；新增工作流测试。
+
+**预计**：5–7 天（OCR 是最大外部依赖）。
+
+---
 
 ### Phase 4｜事件日志与分支
-- 双写 event log；增加 `GET /sessions/{id}/events` 和 `POST /sessions/{id}/branch`。
-- 前端历史里支持“从这一步开新分支”。
 
-### Phase 5｜清理与评测
-- 删除旧图节点和重复 safety 尾巴。
-- 每个工作流独立 eval；OSCE/标准病人回归。
+**目标**：把 checkpoint 之外的 append-only 事件树落下来，支持审计和“从某一步开新分支”。
+
+**数据表**
+
+```text
+session_events(
+  event_id TEXT PRIMARY KEY,
+  parent_event_id TEXT,
+  session_id TEXT,
+  branch_id TEXT,
+  turn_id INTEGER,
+  type TEXT,
+  payload JSON,
+  created_at TEXT
+)
+```
+
+事件类型：`user_message` / `plan` / `tool_call` / `tool_result` / `hook_decision` / `assistant_message` / `task_state`。
+
+**写入策略**
+
+- 先**双写**：LangGraph checkpoint 继续做运行时状态；事件日志做审计/分支。
+- `respond` / `tool` / hook block 都写事件；写失败不回滚主流程，但写审计错误。
+- 事件不可修改；分支 = 以某个 event 为 parent 新建 `branch_id`。
+- `pending_question` 是事件的一部分；从更早事件开分支不继承后来的问题。
+
+**API**
+
+- `GET /sessions/{id}/events`：按 branch 返回事件链。
+- `POST /sessions/{id}/branch`：`{parent_event_id, title}` → 新 branch。
+- `GET /sessions/{id}/branches`：分支列表。
+- 前端历史里支持“从这一步开新分支”，展示 branch 标签。
+
+**迁移/验收**
+
+- 事件与 checkpoint 的一致性测试：同一 turn 的用户/工具/回答事件顺序正确。
+- 分支重放测试：从 event N 开分支，后续状态与预期一致。
+- PII 脱敏、TTL、审计不可变。
+- 性能：事件写入不显著增加 p95；单会话事件量可控。
+
+**开关/回滚**
+
+- `EVENT_LOG_ENABLED=0` 关闭双写；checkpoint 仍是唯一状态源。
+- 事件日志故障不影响问诊。
+
+**预计**：3–5 天。
+
+---
+
+### Phase 5｜清理、评测与上线
+
+**目标**：删除旧节点/适配器/重复安全尾巴，完成评测矩阵与上线开关。
+
+**清理**
+
+- 删除 `output` / `task_output` 旧适配器。
+- 删除 `followup` / `answer` / `general_answer` / `critic` 旧节点。
+- 删除旧 `department_route` 默认调用与输出模板尾巴。
+- 统一 safety 尾巴：一个 post_output 链，不再两套 `final_check` + guardrails + critic。
+
+**评测**
+
+- 每个工作流独立 eval；health_qa 加 OSCE/标准病人多轮。
+- 指标：红旗召回、过度分诊、危险漏诊、问题数、问题有效率、首次建议轮次、unsolicited department rate、p95、成本。
+- 旧 33 案例 + 新 golden transcripts 全部过门禁。
+
+**上线**
+
+- 特性开关默认值：`WORKFLOW_CORE=1`、`HEALTH_QA_ANSWER_FIRST=1`、`EVENT_LOG_ENABLED=1`。
+- 灰度：先内部/演示账号，再公开演示。
+- 回滚：任一开关可退回旧路径；事件日志可关闭。
+
+**预计**：2–3 天。
+
+---
+
+### 6.1 跨阶段约束
+
+| 约束 | 说明 |
+|---|---|
+| 安全不复制 | 红旗/PII/输出边界只在一个 HookBus 里；工作流只能追加更严格的 hook |
+| 旧路径可回退 | 每个 Phase 一个开关；默认先 off，验收后 on |
+| 指标先行 | 每个 Phase 先定义“改完哪个数字应该变”，否则不做 |
+| 前端单消息 | respond 永远一个 `message_id`；问题卡不拆气泡 |
+| 数据可审计 | 事件不可改；分支是新事件；PII 脱敏后再落库 |
+| 不做大爆炸 | 每阶段结束都能跑、能演示、能回滚 |
+
+### 6.2 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| answer-first 变成“过早安抚” | 红旗先于建议；条件分支必须包含安全网；critic 检查 false reassurance |
+| 模型不选问题/乱选问题 | 程序校验 `impact` 与 `ask_policy`；`impact=none` 直接拒绝 |
+| 科室路由被误触发 | `department_intent` 显式判断 + 工具 `on_request` + 程序校验 |
+| 事件日志与 checkpoint 不一致 | 双写 + 一致性测试；事件日志故障不影响主流程 |
+| OCR 准确率不足 | 低置信度 `need_more_info`；mock 先跑通；真实图片单独评测 |
+| 重构范围失控 | 每 Phase 只做一个能力；旧路径保留开关 |
+
+### 6.3 Definition of Done
+
+一个 Phase 只有同时满足以下条件才算完成：
+
+1. 该 Phase 的接口/状态/图变化有文档。
+2. 新路径有单测 + 至少一条端到端 transcript。
+3. 旧路径可回退，且回退后测试仍绿。
+4. 指标有基线、有对比、有记录。
+5. 没有新增未脱敏 PII、没有绕过安全 hook 的分支。
+
 
 ---
 
@@ -443,5 +775,5 @@ type, payload, created_at
 
 - 当前架构的主要问题不是“LangGraph 不好”，而是**核心循环里混入了太多医疗业务节点**：intake/risk/followup/answer/general/critic 都应该是 health_qa 的扩展或 hook。
 - pi 给的正确方向是：**核心只保留 plan/tool/respond/event，业务用 WorkflowSpec + hooks 外置**。
-- 不建议一次性重写；按 Phase 1–4 渐进，先合并 respond、抽 HookBus，再把 health_qa 收进子图，最后做事件日志与分支。
+- 不建议一次性重写；按 Phase 1–5 渐进，先合并 respond、抽 HookBus，再把 health_qa 收进子图，然后接其他工作流和事件日志。
 - 四路工作流共用一套 core，不复制四份安全与工具逻辑；差异只在 plan schema、tools、hooks、renderer、protocol。
