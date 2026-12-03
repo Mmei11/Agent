@@ -181,15 +181,16 @@ def _citation_block(state: ConsultationState, answer: str) -> dict | None:
     }
 
 
-def critic(state: ConsultationState) -> dict:
+def run_critic_check(state: ConsultationState) -> dict | None:
+    """执行一次有界输出审查，返回 trace/verdict 字典；不满足运行条件时返回 None。"""
     should_run, skip_reason = _should_run(state)
     if not should_run:
-        return {}
+        return None
 
     answer = state.rendered_text.strip()
     citation_entry = _citation_block(state, answer)
     if citation_entry is not None:
-        return _block(state, entry=citation_entry)
+        return citation_entry
 
     context = {
         "user_message": state.latest_user_message,
@@ -238,10 +239,10 @@ def critic(state: ConsultationState) -> dict:
             record.attributes["critic.confidence"] = verdict.confidence
     except LLMError as exc:
         entry["error"] = f"{type(exc).__name__}: {exc}"
-        return {"trace": [entry]}
+        return entry
     except Exception as exc:
         entry["error"] = f"{type(exc).__name__}: {exc}"
-        return {"trace": [entry]}
+        return entry
 
     entry["confidence"] = float(verdict.confidence)
     entry["reasons"] = list(verdict.reasons)
@@ -251,9 +252,18 @@ def critic(state: ConsultationState) -> dict:
     if verdict.verdict == "block" and verdict.confidence >= _min_confidence():
         entry["verdict"] = "block"
         entry["blocked"] = True
-        return _block(state, entry=entry)
+        return entry
 
     if verdict.verdict == "block":
         # 低置信度否决不生效，只留在 trace 里供回看。
         entry["low_confidence_block"] = True
+    return entry
+
+
+def critic(state: ConsultationState) -> dict:
+    entry = run_critic_check(state)
+    if entry is None:
+        return {}
+    if entry.get("blocked"):
+        return _block(state, entry=entry)
     return {"trace": [entry]}

@@ -1,0 +1,338 @@
+"""R1 单元测试：WorkflowSpec / Plan / HookBus / respond / safety_hooks / 回退开关。"""
+
+from __future__ import annotations
+
+import pytest
+
+from backend.app.agent.entry import task_output
+from backend.app.agent.graph import output
+from backend.app.agent.state import ConsultationState
+from backend.app.core.contracts import (
+    Plan,
+    RespondMessage,
+    TurnContext,
+    WorkflowSpec,
+)
+from backend.app.core.hooks import Hook, HookBus, HookEvent, HookResult
+from backend.app.core.registry import WorkflowRegistry
+from backend.app.core.respond import respond, workflow_core_enabled
+from backend.app.core.safety_hooks import health_qa_post_output_hooks
+
+
+def _ctx(**kwargs) -> TurnContext:
+    defaults = {
+        "session_id": "s-r1",
+        "turn_id": 1,
+        "mode": "health_qa",
+        "user_message": "头痛两天",
+    }
+    defaults.update(kwargs)
+    return TurnContext(**defaults)
+
+
+def test_hook_bus_orders_by_priority_then_registration():
+    seen: list[str] = []
+
+    def _rec(name: str):
+        def _handler(event: HookEvent) -> HookResult:
+            seen.append(name)
+            return HookResult(action="pass")
+
+        return _handler
+
+    bus = HookBus(
+        [
+            Hook(name="p20", stage="post_output", handler=_rec("p20"), priority=20),
+            Hook(name="p10_a", stage="post_output", handler=_rec("p10_a"), priority=10),
+            Hook(name="other_stage", stage="pre_model", handler=_rec("other"), priority=1),
+            Hook(name="p10_b", stage="post_output", handler=_rec("p10_b"), priority=10),
+        ]
+    )
+
+    outcome = bus.run("post_output", _ctx(), payload="hello")
+    assert outcome.blocked is False
+    assert seen == ["p10_a", "p10_b", "p20"]
+    assert [t["hook"] for t in outcome.traces] == ["p10_a", "p10_b", "p20"]
+
+
+def test_hook_bus_block_short_circuits_subsequent_hooks():
+    seen: list[str] = []
+
+    def _block(event: HookEvent) -> HookResult:
+        seen.append("blocker")
+        return HookResult(action="block", reason="unsafe", rule="F001")
+
+    def _after(event: HookEvent) -> HookResult:
+        seen.append("after")
+        return HookResult(action="pass")
+
+    bus = HookBus(
+        [
+            Hook(name="blocker", stage="post_output", handler=_block, priority=10),
+            Hook(name="after", stage="post_output", handler=_after, priority=20),
+        ]
+    )
+
+    outcome = bus.run("post_output", _ctx(), payload="raw")
+    assert outcome.blocked is True
+    assert outcome.blocked_by == "blocker"
+    assert outcome.rule == "F001"
+    assert seen == ["blocker"]
+
+
+def test_hook_bus_replace_propagates_payload():
+    def _add_prefix(event: HookEvent) -> HookResult:
+        return HookResult(action="replace", payload=f"prefix:{event.payload}")
+
+    def _add_suffix(event: HookEvent) -> HookResult:
+        return HookResult(action="replace", payload=f"{event.payload}:suffix")
+
+    bus = HookBus(
+        [
+            Hook(name="prefix", stage="post_output", handler=_add_prefix, priority=10),
+            Hook(name="suffix", stage="post_output", handler=_add_suffix, priority=20),
+        ]
+    )
+
+    outcome = bus.run("post_output", _ctx(), payload="body")
+    assert outcome.blocked is False
+    assert outcome.payload == "prefix:body:suffix"
+
+
+def test_hook_bus_fail_close_blocks_and_stops():
+    seen: list[str] = []
+
+    def _boom(event: HookEvent) -> HookResult:
+        raise RuntimeError("boom")
+
+    def _after(event: HookEvent) -> HookResult:
+        seen.append("after")
+        return HookResult(action="pass")
+
+    bus = HookBus(
+        [
+            Hook(
+                name="safety",
+                stage="post_output",
+                handler=_boom,
+                priority=10,
+                failure_policy="fail_close",
+            ),
+            Hook(name="after", stage="post_output", handler=_after, priority=20),
+        ]
+    )
+
+    outcome = bus.run("post_output", _ctx(), payload="ok")
+    assert outcome.blocked is True
+    assert outcome.blocked_by == "safety"
+    assert outcome.rule == "HOOK_ERROR"
+    assert len(outcome.errors) == 1
+    assert seen == []
+
+
+def test_hook_bus_fail_open_logs_error_and_continues():
+    seen: list[str] = []
+
+    def _boom(event: HookEvent) -> HookResult:
+        raise TimeoutError("metrics timeout")
+
+    def _after(event: HookEvent) -> HookResult:
+        seen.append("after")
+        return HookResult(action="pass")
+
+    bus = HookBus(
+        [
+            Hook(
+                name="metrics",
+                stage="post_output",
+                handler=_boom,
+                priority=10,
+                failure_policy="fail_open",
+            ),
+            Hook(name="after", stage="post_output", handler=_after, priority=20),
+        ]
+    )
+
+    outcome = bus.run("post_output", _ctx(), payload="ok")
+    assert outcome.blocked is False
+    assert outcome.payload == "ok"
+    assert len(outcome.errors) == 1
+    assert seen == ["after"]
+
+
+def test_hook_bus_skips_disabled_hook():
+    bus = HookBus(
+        [
+            Hook(
+                name="disabled",
+                stage="post_output",
+                handler=lambda e: HookResult(action="block", reason="should not run"),
+                enabled=lambda ctx: False,
+            )
+        ]
+    )
+    outcome = bus.run("post_output", _ctx(), payload="ok")
+    assert outcome.blocked is False
+    assert outcome.traces[0]["action"] == "skip"
+
+
+def test_workflow_registry_crud():
+    registry = WorkflowRegistry()
+    spec = WorkflowSpec(name="health_qa", tools=frozenset({"guideline_retrieve"}))
+    registry.register(spec)
+    assert registry.get("health_qa") is spec
+    assert registry.require("health_qa") is spec
+    assert registry.list_names() == ["health_qa"]
+    with pytest.raises(KeyError):
+        registry.require("missing")
+
+
+@pytest.mark.parametrize(
+    ("raw_status", "expected_status"),
+    [
+        ("completed", "completed"),
+        ("risk_route", "risk"),
+        ("need_more_info", "need_more_info"),
+        ("error", "error"),
+    ],
+)
+def test_respond_covers_four_statuses(raw_status: str, expected_status: str):
+    plan = Plan(
+        action="respond",
+        meta={
+            "status": raw_status,
+            "rendered_text": f"status={raw_status}",
+            "final_result": {"status": raw_status, "next_step": "ok"},
+        },
+    )
+    outcome = respond(_ctx(), plan)
+    assert outcome.message.status == expected_status
+    assert outcome.rendered_text == f"status={raw_status}"
+    assert outcome.conversation_entry == {"role": "agent", "text": f"status={raw_status}"}
+
+
+def test_respond_with_question_populates_pending_question_and_replies():
+    plan = Plan(
+        action="respond",
+        assessment="先给你初步判断",
+        question={
+            "slot": "red_flags",
+            "text": "有没有突发剧烈头痛？",
+            "why": "决定是否需要急诊",
+            "impact": "disposition",
+            "options": ["有", "没有", "说不清"],
+            "asked_turn": 1,
+            "expires_turn": 3,
+        },
+    )
+    outcome = respond(_ctx(), plan)
+    assert outcome.pending_question is not None
+    assert outcome.pending_question["slot"] == "red_flags"
+    assert outcome.message.suggested_replies == ["有", "没有", "说不清"]
+
+
+def test_respond_custom_renderer_and_post_output_block_clears_question():
+    def _custom_render(ctx: TurnContext, plan: Plan) -> RespondMessage:
+        return RespondMessage(
+            mode=ctx.mode,
+            status="completed",
+            text="自定义渲染",
+            question={
+                "slot": "red_flags",
+                "text": "有没有发热？",
+                "impact": "disposition",
+                "options": ["有", "没有"],
+            },
+        )
+
+    spec = WorkflowSpec(name="health_qa", render_response=_custom_render)
+    bus = HookBus(
+        [
+            Hook(
+                name="blocker",
+                stage="post_output",
+                handler=lambda e: HookResult(action="block", reason="越界", rule="F003"),
+            )
+        ]
+    )
+    outcome = respond(_ctx(), Plan(action="respond"), spec=spec, bus=bus)
+    assert outcome.blocked is True
+    assert outcome.message.status == "error"
+    assert outcome.pending_question is None
+    assert outcome.message.suggested_replies == []
+
+
+def test_health_qa_safety_hooks_block_diagnosis():
+    state = ConsultationState(
+        session_id="s-safe",
+        turn_id=1,
+        latest_user_message="头痛",
+        tool_results={"department_route": {"department": "神经内科", "hits": []}},
+    )
+    plan = Plan(
+        action="respond",
+        meta={
+            "status": "completed",
+            "rendered_text": "你确诊为偏头痛，建议服用布洛芬 400mg。",
+            "final_result": {
+                "status": "completed",
+                "next_step": "你确诊为偏头痛，建议服用布洛芬 400mg。",
+                "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+            },
+        },
+    )
+    outcome = respond(_ctx(state=state), plan, bus=HookBus(health_qa_post_output_hooks()))
+    assert outcome.final_result["status"] == "error"
+    assert "本系统不提供确诊" in outcome.rendered_text
+
+
+def test_output_and_task_output_match_between_core_and_fallback(monkeypatch):
+    health_state = ConsultationState(
+        session_id="s-compat-1",
+        turn_id=1,
+        latest_user_message="头痛两天",
+        collected_facts={"主要症状": ["头痛"], "持续时间": ["两天"]},
+        missing_fields=["部位"],
+        tool_results={"department_route": {"department": "神经内科", "hits": []}},
+    )
+    monkeypatch.setenv("WORKFLOW_CORE", "1")
+    assert workflow_core_enabled() is True
+    core_out = output(health_state)
+
+    monkeypatch.setenv("WORKFLOW_CORE", "0")
+    assert workflow_core_enabled() is False
+    legacy_out = output(health_state)
+
+    assert core_out["rendered_text"] == legacy_out["rendered_text"]
+    assert core_out["final_result"] == legacy_out["final_result"]
+    assert core_out["conversation"] == legacy_out["conversation"]
+    assert core_out["trace"][0]["via_core"] is True
+
+    task_state = ConsultationState(
+        session_id="s-compat-2",
+        turn_id=1,
+        entry_mode="report",
+        task_status="need_more_info",
+        task_result={
+            "task": "report",
+            "status": "need_more_info",
+            "title": "报告解读",
+            "summary": "请先上传图片或 PDF 文件。",
+            "blocks": [{"type": "text", "content": "请先上传图片或 PDF 文件。"}],
+            "citations": [],
+            "disposition": {"level": "", "department": ""},
+            "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+            "attachments": [],
+        },
+    )
+    monkeypatch.setenv("WORKFLOW_CORE", "1")
+    core_task = task_output(task_state)
+
+    monkeypatch.setenv("WORKFLOW_CORE", "0")
+    legacy_task = task_output(task_state)
+
+    assert core_task["rendered_text"] == legacy_task["rendered_text"]
+    assert core_task["final_result"] == legacy_task["final_result"]
+    assert core_task["task_result"] == legacy_task["task_result"]
+    assert core_task["conversation"] == legacy_task["conversation"]
+    assert core_task["trace"][0]["via_core"] is True

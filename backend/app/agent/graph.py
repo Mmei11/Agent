@@ -46,6 +46,10 @@ from backend.app.agent.semantic_risk import assess as assess_semantic_risk
 from backend.app.agent.skill_route import suggested_skill_name
 from backend.app.clinical import triage as clinical_triage
 from backend.app.clinical.case import case_from_state
+from backend.app.core.contracts import Plan, TurnContext
+from backend.app.core.hooks import HookBus
+from backend.app.core.respond import respond, workflow_core_enabled
+from backend.app.core.safety_hooks import health_qa_post_output_hooks
 from backend.app.observability import current_trace, span, traced_node
 from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
 from backend.app.safety.output_rail import check as check_output
@@ -466,8 +470,52 @@ def output(state: ConsultationState) -> dict:
     # 渲染文案（不含 limitations，先检查核心内容）
     rendered = render_text(structured)
 
-    # 第一道：最终检查只检查系统生成的建议（next_step 和 risk_message），
-    # 不检查用户原话。风险提示会逐字引用症状，因此允许风险词通过 F001。
+    if workflow_core_enabled():
+        ctx = TurnContext(
+            session_id=state.session_id,
+            turn_id=state.turn_id,
+            mode=state.entry_mode or "health_qa",
+            user_message=state.latest_user_message,
+            state=state,
+            attachments=list(state.attachments or []),
+            tool_results=dict(state.tool_results or {}),
+            risk_flags=list(state.risk_flags or []),
+        )
+        plan = Plan(
+            action="respond",
+            meta={
+                "status": structured.get("status", "completed"),
+                "rendered_text": rendered,
+                "final_result": structured,
+            },
+        )
+        outcome = respond(
+            ctx,
+            plan,
+            bus=HookBus(health_qa_post_output_hooks()),
+        )
+        hook_meta: dict = {}
+        for item in outcome.hook_traces:
+            hook_meta.update(item)
+        return {
+            "final_result": outcome.final_result,
+            "rendered_text": outcome.rendered_text,
+            "conversation": [outcome.conversation_entry],
+            "trace": [
+                {
+                    "node": "output",
+                    "via_core": True,
+                    "result_status": outcome.final_result.get("status"),
+                    "boundary_level": hook_meta.get("boundary_level", "safe"),
+                    "boundary_rule": hook_meta.get("boundary_rule"),
+                    "output_passed": hook_meta.get("output_passed", True),
+                    "output_violations": hook_meta.get("output_violations", []),
+                    "trace_id": _trace_id(),
+                }
+            ],
+        }
+
+    # WORKFLOW_CORE=0 回退路径：保留原有内联检查。
     check_text = structured.get("next_step", "") + " " + (structured.get("risk_message") or "")
     boundary = final_check(check_text, allow_risk_words=bool(state.risk_flags))
     if boundary["level"] != "safe":

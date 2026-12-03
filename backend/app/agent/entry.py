@@ -13,6 +13,10 @@ from backend.app.agent.opening import (
     answer_research,
 )
 from backend.app.agent.state import ConsultationState
+from backend.app.core.contracts import Plan, TurnContext
+from backend.app.core.hooks import HookBus
+from backend.app.core.respond import respond, workflow_core_enabled
+from backend.app.core.safety_hooks import task_post_output_hooks
 from backend.app.observability import current_trace
 
 VALID_MODES = {"health_qa", "deep_search", "report", "drug"}
@@ -291,6 +295,45 @@ def task_output(state: ConsultationState) -> dict:
         "limitations": task_result.get("limitations") or "",
     }
     scope = current_trace()
+    mode = state.entry_mode or "health_qa"
+    if workflow_core_enabled():
+        ctx = TurnContext(
+            session_id=state.session_id,
+            turn_id=state.turn_id,
+            mode=mode,
+            user_message=state.latest_user_message,
+            state=state,
+            attachments=list(state.attachments or []),
+            tool_results=dict(state.tool_results or {}),
+        )
+        plan = Plan(
+            action="respond",
+            meta={
+                "status": status,
+                "rendered_text": text,
+                "final_result": final_result,
+                "task_result": task_result,
+                "blocks": list(task_result.get("blocks") or []),
+            },
+        )
+        outcome = respond(ctx, plan, bus=HookBus(task_post_output_hooks()))
+        return {
+            "task_status": status,
+            "task_result": outcome.task_result,
+            "rendered_text": outcome.rendered_text,
+            "final_result": outcome.final_result,
+            "conversation": [outcome.conversation_entry],
+            "trace": [
+                {
+                    "node": "task_output",
+                    "via_core": True,
+                    "task": mode,
+                    "status": status,
+                    "trace_id": scope.trace_id if scope else "",
+                }
+            ],
+        }
+
     return {
         "task_status": status,
         "task_result": task_result,
@@ -300,13 +343,13 @@ def task_output(state: ConsultationState) -> dict:
             {
                 "role": "agent",
                 "text": text,
-                "mode": state.entry_mode or "health_qa",
+                "mode": mode,
             }
         ],
         "trace": [
             {
                 "node": "task_output",
-                "task": state.entry_mode or "health_qa",
+                "task": mode,
                 "status": status,
                 "trace_id": scope.trace_id if scope else "",
             }

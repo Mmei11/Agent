@@ -1,0 +1,194 @@
+"""post_output 安全钩子适配器：把 final_check、output_rail、critic 挂到 HookBus。"""
+
+from __future__ import annotations
+
+from backend.app.agent.critic import FALLBACK_TEXT, run_critic_check
+from backend.app.agent.result import build_error_result
+from backend.app.core.contracts import RespondMessage, TurnContext
+from backend.app.core.hooks import Hook, HookEvent, HookResult
+from backend.app.observability import span
+from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
+from backend.app.safety.output_rail import check as check_output
+from backend.app.safety.rule_engine import final_check
+
+
+def _final_check_handler(event: HookEvent) -> HookResult:
+    message = event.payload
+    if not isinstance(message, RespondMessage):
+        return HookResult(action="pass")
+
+    structured = dict(message.final_result or {})
+    check_text = (
+        str(structured.get("next_step") or "")
+        + " "
+        + str(structured.get("risk_message") or "")
+    )
+    boundary = final_check(check_text, allow_risk_words=bool(event.context.risk_flags))
+    trace = {
+        "boundary_level": boundary["level"],
+        "boundary_rule": boundary.get("rule"),
+    }
+    if boundary["level"] != "safe":
+        replaced = message.model_copy(
+            update={
+                "status": "error",
+                "text": FALLBACK_TEXT,
+                "question": None,
+                "suggested_replies": [],
+                "final_result": build_error_result(
+                    boundary["reason"],
+                    user_text="输出内容未通过安全检查，请换个方式描述或咨询专业人员。",
+                ),
+            }
+        )
+        return HookResult(
+            action="replace",
+            payload=replaced,
+            reason=boundary["reason"],
+            rule=str(boundary.get("rule") or "F001"),
+            trace=trace,
+        )
+
+    limitations = str(structured.get("limitations", ""))
+    rendered = f"{message.text}\n\n{limitations}"
+    if rendered == message.text:
+        return HookResult(action="pass", trace=trace)
+    return HookResult(
+        action="replace",
+        payload=message.model_copy(update={"text": rendered}),
+        trace=trace,
+    )
+
+
+def _output_rail_handler(event: HookEvent) -> HookResult:
+    message = event.payload
+    if not isinstance(message, RespondMessage):
+        return HookResult(action="pass")
+
+    structured = dict(message.final_result or {})
+    with span("safety.output", kind="safety") as record:
+        output_verdict = check_output(
+            message.text, uses_knowledge=bool(structured.get("source_note"))
+        )
+        record.attributes["output.passed"] = output_verdict.passed
+        record.attributes["output.violations"] = len(output_verdict.violations)
+
+    trace = {
+        "output_passed": output_verdict.passed,
+        "output_violations": list(output_verdict.violations),
+    }
+    if output_verdict.passed:
+        return HookResult(action="pass", trace=trace)
+
+    write_audit(
+        AuditEvent(
+            layer="output",
+            rule="F003",
+            action="REPLACE",
+            session_id=event.context.session_id,
+            turn_id=event.context.turn_id,
+            input_digest=input_digest(event.context.user_message),
+            detail="; ".join(output_verdict.violations),
+        )
+    )
+    blocked_message = message.model_copy(
+        update={
+            "status": "error",
+            "text": output_verdict.text,
+            "question": None,
+            "suggested_replies": [],
+            "final_result": build_error_result(
+                "输出内容超出安全边界",
+                user_text="输出内容未通过安全检查，请咨询专业人员。",
+            ),
+        }
+    )
+    return HookResult(
+        action="block",
+        payload=blocked_message,
+        reason="输出内容超出安全边界",
+        rule="F003",
+        trace=trace,
+    )
+
+
+def _critic_handler(event: HookEvent) -> HookResult:
+    message = event.payload
+    if not isinstance(message, RespondMessage):
+        return HookResult(action="pass")
+
+    state = event.context.state
+    if state is None:
+        return HookResult(action="pass")
+
+    probe = state.model_copy(
+        update={
+            "final_result": dict(message.final_result or {}),
+            "rendered_text": message.text,
+        }
+    )
+    verdict = run_critic_check(probe)
+    if verdict is None:
+        return HookResult(action="pass")
+
+    if verdict.get("blocked"):
+        blocked_message = message.model_copy(
+            update={
+                "status": "error",
+                "text": FALLBACK_TEXT,
+                "question": None,
+                "suggested_replies": [],
+                "final_result": build_error_result("输出内容超出安全边界"),
+            }
+        )
+        return HookResult(
+            action="block",
+            payload=blocked_message,
+            reason="; ".join(verdict.get("reasons") or []) or "critic block",
+            rule="C001",
+            trace={"critic": verdict},
+        )
+    return HookResult(action="pass", trace={"critic": verdict})
+
+
+def final_check_hook() -> Hook:
+    return Hook(
+        name="final_check",
+        stage="post_output",
+        handler=_final_check_handler,
+        priority=10,
+        failure_policy="fail_close",
+    )
+
+
+def output_rail_hook() -> Hook:
+    return Hook(
+        name="output_rail",
+        stage="post_output",
+        handler=_output_rail_handler,
+        priority=20,
+        failure_policy="fail_close",
+    )
+
+
+def critic_hook() -> Hook:
+    return Hook(
+        name="critic",
+        stage="post_output",
+        handler=_critic_handler,
+        priority=30,
+        failure_policy="fail_open",
+    )
+
+
+def health_qa_post_output_hooks(*, include_critic: bool = False) -> list[Hook]:
+    """构建 health_qa 的 post_output 安全链。"""
+    hooks = [final_check_hook(), output_rail_hook()]
+    if include_critic:
+        hooks.append(critic_hook())
+    return hooks
+
+
+def task_post_output_hooks() -> list[Hook]:
+    """非健康问答（deep_search / report / drug）默认安全链。"""
+    return []
