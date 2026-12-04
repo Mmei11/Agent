@@ -120,8 +120,9 @@ def test_stream_empty_message_400():
     assert stream(client, sid, "   ").status_code == 400
 
 
-def test_stream_finished_session_accepts_followup():
+def test_stream_finished_session_accepts_followup(monkeypatch):
     """已经出结果后继续发送，流式返回追问回答，结果保持不变。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     sid = client.post(
         "/sessions",
         json={"initial_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史"},

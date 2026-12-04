@@ -278,9 +278,11 @@ def intake(state: ConsultationState) -> dict:
         else:
             missing = compute_missing(collected)
 
-    # R2：用户回答 pending_question 或显式询问科室时，触发重新评估。
-    reassess = continuing and not active_emergency and (
-        material or answered_pending or department_intent
+    # R2：answer-first 模式下，已有结果后的后续提问/补充统一走重评估，直接解决用户当前轮次的问题。
+    reassess = (
+        continuing and not active_emergency
+        if answer_first
+        else continuing and material and not active_emergency
     )
 
     memory = update_memory(

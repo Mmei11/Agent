@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from backend.app.agent.result import ConsultationResult
@@ -14,6 +15,7 @@ from backend.app.core.contracts import (
     TurnContext,
 )
 from backend.app.skills.schema import SkillManifest
+from backend.app.workflows.health_qa.policy import select_answer_first_question
 
 LIMITATIONS_TEXT = "本系统不提供确诊、处方或用药建议，请咨询专业人员。"
 
@@ -33,12 +35,18 @@ def _case_summary(case: ClinicalCase) -> str:
     return "，".join(parts) if parts else "目前的症状描述"
 
 
-def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, str]], str]:
+def _protocol_copy(
+    skill_name: str, summary: str
+) -> tuple[str, list[str], list[dict[str, str]], str]:
     if skill_name == "pediatric_fever":
         assessment = (
             f"结合{summary}，儿童发热评估重点是观察精神反应、饮水尿量与呼吸情况，"
             "优先排除需要尽快就医的危险信号。"
         )
+        possible_causes = [
+            "常见诱因包括普通上呼吸道或肠道病毒感染引起的免疫反应（仅供参考，不能替代医生诊断）。",
+            "环境温度过高、穿盖过多或补液不足也可能引起体温波动。",
+        ]
         advice = [
             {
                 "condition": "如果出现精神差、嗜睡、呼吸急促、抽搐，或年龄小于 3 个月",
@@ -50,13 +58,17 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
             },
         ]
         warning = "若出现持续高热不退、精神萎靡、拒食无泪、抽搐或呼吸困难，请立即就医。"
-        return assessment, advice, warning
+        return assessment, possible_causes, advice, warning
 
     if skill_name == "headache":
         assessment = (
             f"结合{summary}，当前最关键的是先排查突发剧烈头痛、发热伴颈部发硬、"
             "肢体无力或言语不清等紧急信号。"
         )
+        possible_causes = [
+            "若无危险信号，常见诱因多与近期熬夜、精神压力大、长时间低头用眼或颈肩肌肉紧张有关（仅供参考，不能替代医生诊断）。",
+            "也可能与偏头痛发作、受凉感冒或轻度脱水相关；若伴随恶心呕吐且持续不缓解，需由医生进一步排查。",
+        ]
         advice = [
             {
                 "condition": "如果出现上述危险信号或头痛持续快速加重",
@@ -68,13 +80,17 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
             },
         ]
         warning = "出现突发剧烈如炸裂样头痛、发热伴脖子硬、视物模糊、肢体无力或说话含糊，请立即就医。"
-        return assessment, advice, warning
+        return assessment, possible_causes, advice, warning
 
     if skill_name == "abdominal_pain":
         assessment = (
             f"结合{summary}，腹痛评估重点是先排查剧烈疼痛、腹部发硬、持续呕吐、"
             "便血或高热等需要尽快就医的危险信号。"
         )
+        possible_causes = [
+            "常见诱因包括饮食生冷不洁、胃肠功能紊乱或轻度胃肠炎（仅供参考，不能替代医生诊断）。",
+            "若疼痛持续加重或部位固定转移，也可能涉及需要线下检查排除的器质性问题。",
+        ]
         advice = [
             {
                 "condition": "如果出现腹痛剧烈难忍、腹部发硬、便血、黑便或持续呕吐无法进水",
@@ -86,11 +102,15 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
             },
         ]
         warning = "若腹痛逐渐加重、伴高热或持续呕吐，请立即就医。"
-        return assessment, advice, warning
+        return assessment, possible_causes, advice, warning
 
     assessment = (
         f"结合{summary}，首先需要先排除呼吸困难、胸痛、持续高热或意识改变等急症表现。"
     )
+    possible_causes = [
+        "常见诱因可能与近期劳累、作息波动、环境刺激或一般性感染相关（仅供参考，不能替代医生诊断）。",
+        "不同伴随症状对应的可能原因差异较大，若持续不缓解建议结合线下体检确认。",
+    ]
     advice = [
         {
             "condition": "如果症状明显加重或伴随上述危险信号",
@@ -102,7 +122,7 @@ def _protocol_copy(skill_name: str, summary: str) -> tuple[str, list[dict[str, s
         },
     ]
     warning = "如症状持续不缓解、进行性加重或出现新发严重不适，请及时就医。"
-    return assessment, advice, warning
+    return assessment, possible_causes, advice, warning
 
 
 def _format_source_note(hit: dict[str, Any]) -> str:
@@ -142,6 +162,25 @@ def _resolve_department(
     )
 
 
+def _already_asked_text(slot: str, text: str, asked_questions: list[str]) -> bool:
+    joined = " ".join(asked_questions or [])
+    if text and text in joined:
+        return True
+    if slot and f"[{slot}]" in joined:
+        return True
+    return False
+
+
+def _recent_dialogue(conversation: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    items = []
+    for entry in (conversation or [])[-6:]:
+        role = str(entry.get("role") or "")
+        text = str(entry.get("text") or "").strip()
+        if role and text:
+            items.append({"role": role, "text": text[:300]})
+    return items
+
+
 def build_answer_first_plan(
     *,
     skill_name: str,
@@ -151,12 +190,90 @@ def build_answer_first_plan(
     missing_fields: list[str],
     tool_results: dict[str, Any],
     department_intent: bool,
-    question: dict[str, Any] | None,
+    question: dict[str, Any] | None = None,
     disposition: str = "routine",
+    user_message: str = "",
+    conversation: list[dict[str, Any]] | None = None,
+    asked_questions: list[str] | None = None,
+    pending_question: dict[str, Any] | None = None,
+    turn_id: int = 0,
+    use_model: bool | None = None,
 ) -> Plan:
-    """构建 R2 answer-first Plan（含初步判断、条件化建议、安全网、按需科室与最多 1 个问题）。"""
+    """构建 R2 回答 Plan：初步判定 + 可能原因 + 建议方案 + 安全提示 + 潜在风险可选问题。"""
     summary = _case_summary(case)
-    assessment, advice, warning = _protocol_copy(skill_name, summary)
+    assessment, possible_causes, advice, warning = _protocol_copy(skill_name, summary)
+    chosen_question = question
+    chosen_disposition = disposition or "routine"
+    llm_mode = os.getenv("USE_MODEL") == "1" if use_model is None else use_model
+
+    if llm_mode and user_message.strip():
+        try:
+            from backend.app.workflows.health_qa.responder_llm import (
+                generate_answer_plan_with_meta,
+            )
+
+            llm_ctx = {
+                "latest_user_message": user_message,
+                "recent_conversation": _recent_dialogue(conversation),
+                "case_summary": summary,
+                "collected_facts": collected_facts,
+                "skill": skill_name,
+                "department_intent": department_intent,
+                "asked_questions": list(asked_questions or []),
+                "existing_pending_question": pending_question,
+            }
+            llm_plan, _ = generate_answer_plan_with_meta(llm_ctx)
+            assessment = llm_plan.assessment
+            possible_causes = list(llm_plan.possible_causes or [])
+            advice = [
+                {"condition": item.condition, "content": item.content}
+                for item in llm_plan.advice
+            ]
+            warning = llm_plan.warning
+            chosen_disposition = llm_plan.disposition or chosen_disposition
+
+            if pending_question:
+                chosen_question = dict(pending_question)
+            elif llm_plan.need_question and llm_plan.question is not None:
+                q = llm_plan.question
+                if not _already_asked_text(q.slot, q.text, list(asked_questions or [])):
+                    options = list(q.options or ["有", "没有", "说不清"])[:4]
+                    chosen_question = {
+                        "slot": q.slot,
+                        "text": q.text,
+                        "why": q.why,
+                        "impact": q.impact,
+                        "options": options,
+                        "source": f"{skill_name}_llm",
+                        "asked_turn": turn_id,
+                        "expires_turn": turn_id + 2,
+                    }
+                else:
+                    chosen_question = None
+            else:
+                chosen_question = None
+        except Exception:
+            if chosen_question is None and turn_id > 0:
+                chosen_question = select_answer_first_question(
+                    skill_name=skill_name,
+                    manifest=manifest,
+                    case=case,
+                    collected_facts=collected_facts,
+                    asked_questions=list(asked_questions or []),
+                    pending_question=pending_question,
+                    turn_id=turn_id,
+                )
+    elif chosen_question is None and turn_id > 0:
+        chosen_question = select_answer_first_question(
+            skill_name=skill_name,
+            manifest=manifest,
+            case=case,
+            collected_facts=collected_facts,
+            asked_questions=list(asked_questions or []),
+            pending_question=pending_question,
+            turn_id=turn_id,
+        )
+
     dept_name, dept_text = _resolve_department(
         department_intent=department_intent,
         tool_results=tool_results,
@@ -171,7 +288,7 @@ def build_answer_first_plan(
     elif guideline_hits:
         source_note = _format_source_note(guideline_hits[0])
 
-    next_step = dept_text if dept_text else advice[1]["content"]
+    next_step = dept_text if dept_text else (advice[-1]["content"] if advice else assessment)
     final_result = ConsultationResult(
         status="completed",
         known_facts=dict(collected_facts or {}),
@@ -179,7 +296,7 @@ def build_answer_first_plan(
         tools_used=list(tool_results.keys()),
         next_step=next_step,
         source_note=source_note,
-        disposition=disposition or "routine",
+        disposition=chosen_disposition,
         limitations=LIMITATIONS_TEXT,
     ).model_dump()
 
@@ -188,38 +305,67 @@ def build_answer_first_plan(
         assessment=assessment,
         advice=advice,
         warning=warning,
-        question=question,
+        question=chosen_question,
         meta={
             "status": "completed",
+            "possible_causes": possible_causes,
             "department": dept_name,
             "department_text": dept_text,
             "department_intent": department_intent,
-            "disposition": disposition or "routine",
+            "disposition": chosen_disposition,
             "final_result": final_result,
             "extra_meta": {
-                "disposition": disposition or "routine",
+                "disposition": chosen_disposition,
                 "department": dept_name,
-                "pending": question is not None,
+                "pending": chosen_question is not None,
             },
         },
     )
 
 
 def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
-    """把 answer-first Plan 渲染为单条 RespondMessage。"""
+    """把 answer-first Plan 渲染为单条 RespondMessage：初步判定 + 可能原因 + 建议方案 + 可选问题。"""
     blocks: list[ContentBlock] = []
     text_lines: list[str] = []
 
     if plan.assessment:
-        blocks.append(ContentBlock(type="assessment", content=plan.assessment))
-        text_lines.append(f"情况评估：{plan.assessment}")
+        blocks.append(
+            ContentBlock(type="assessment", title="初步判定", content=plan.assessment)
+        )
+        text_lines.append(f"初步判定：{plan.assessment}")
 
-    for item in plan.advice:
+    possible_causes = [
+        str(item).strip()
+        for item in (plan.meta.get("possible_causes") or [])
+        if str(item).strip()
+    ]
+    if possible_causes:
+        blocks.append(
+            ContentBlock(
+                type="list",
+                title="可能原因（仅供参考，不替代医生诊断）",
+                items=possible_causes,
+            )
+        )
+        text_lines.append("可能原因（仅供参考）：")
+        for cause in possible_causes:
+            text_lines.append(f"- {cause}")
+
+    if plan.advice:
+        text_lines.append("建议方案：")
+    for idx, item in enumerate(plan.advice):
         cond = str(item.get("condition") or "").strip()
         content = str(item.get("content") or "").strip()
         if not content:
             continue
-        blocks.append(ContentBlock(type="advice", condition=cond, content=content))
+        blocks.append(
+            ContentBlock(
+                type="advice",
+                title="建议方案" if idx == 0 else "",
+                condition=cond,
+                content=content,
+            )
+        )
         prefix = f"- {cond}：" if cond else "- "
         text_lines.append(f"{prefix}{content}")
 
@@ -229,7 +375,7 @@ def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
         text_lines.append(f"就医方向：{dept_text}")
 
     if plan.warning:
-        blocks.append(ContentBlock(type="warning", content=plan.warning))
+        blocks.append(ContentBlock(type="warning", title="安全提示", content=plan.warning))
         text_lines.append(f"安全提示：{plan.warning}")
 
     question_obj: PendingQuestion | None = None
@@ -237,7 +383,7 @@ def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
     if plan.question:
         question_obj = PendingQuestion.model_validate(plan.question)
         suggested_replies = list(question_obj.options)
-        text_lines.append(f"先确认：{question_obj.text}")
+        text_lines.append(f"需要确认：{question_obj.text}")
 
     final_result = dict(plan.meta.get("final_result") or {})
     source_note = str(final_result.get("source_note") or "").strip()

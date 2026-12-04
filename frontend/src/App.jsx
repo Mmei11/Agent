@@ -879,11 +879,6 @@ export default function App() {
             {error}
           </div>
         )}
-        {hasResult && !hero && (
-          <div className="new-session-note">
-            本轮已结束，可以继续追问；也可以切换上方入口开启新任务。
-          </div>
-        )}
         {needsAttachment && (
           <div
             className="upload-panel"
@@ -1329,17 +1324,31 @@ export default function App() {
                                     key={bIdx}
                                     className={`respond-block respond-block-${block.type || "text"}`}
                                   >
-                                    {block.title && <strong>{block.title}：</strong>}
-                                    {block.condition && (
-                                      <span className="respond-condition">{block.condition}：</span>
+                                    {block.title && (
+                                      <div className="respond-block-title">{block.title}</div>
                                     )}
-                                    <span>{block.content}</span>
+                                    {block.items?.length > 0 ? (
+                                      <ul className="respond-block-list">
+                                        {block.items.map((sub, sIdx) => (
+                                          <li key={sIdx}>{sub}</li>
+                                        ))}
+                                      </ul>
+                                    ) : (
+                                      <div>
+                                        {block.condition && (
+                                          <span className="respond-condition">
+                                            {block.condition}：
+                                          </span>
+                                        )}
+                                        <span>{block.content}</span>
+                                      </div>
+                                    )}
                                   </div>
                                 ))}
                                 {item.question && (
                                   <div className="respond-question-card">
                                     <div className="respond-question-title">
-                                      先确认：{item.question.text}
+                                      需要确认：{item.question.text}
                                     </div>
                                     {item.question.why && (
                                       <div className="respond-question-why">{item.question.why}</div>
@@ -1410,10 +1419,18 @@ export default function App() {
                 {pendingQuestion ? (
                   <div className="progress-block">
                     <div className="progress-title">
-                      <span>待确认</span>
+                      <span>潜在风险待确认</span>
                       <strong>{pendingQuestion.slot}</strong>
                     </div>
                     <p>{pendingQuestion.why || pendingQuestion.text}</p>
+                  </div>
+                ) : state?.respond_message?.blocks?.length > 0 ? (
+                  <div className="progress-block">
+                    <div className="progress-title">
+                      <span>评估状态</span>
+                      <strong>已响应本轮问题</strong>
+                    </div>
+                    <p>可随时补充新症状或询问就医科室。</p>
                   </div>
                 ) : (
                   <div className="progress-block">
@@ -1447,22 +1464,24 @@ export default function App() {
                     <p className="muted">开始演示后，这里会显示已识别的信息。</p>
                   )}
                 </div>
-                <div className="insight-section">
-                  <h3>
-                    尚待确认 <span>{missing.length}</span>
-                  </h3>
-                  {missing.length ? (
-                    <div className="chip-list">
-                      {missing.map((field) => (
-                        <span className="chip" key={field}>
-                          {field}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="muted">暂无待确认字段。</p>
-                  )}
-                </div>
+                {!(state?.respond_message?.blocks?.length > 0) && (
+                  <div className="insight-section">
+                    <h3>
+                      尚待确认 <span>{missing.length}</span>
+                    </h3>
+                    {missing.length ? (
+                      <div className="chip-list">
+                        {missing.map((field) => (
+                          <span className="chip" key={field}>
+                            {field}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="muted">暂无待确认字段。</p>
+                    )}
+                  </div>
+                )}
                   </>
                 )}
                 {mode !== "health_qa" && (

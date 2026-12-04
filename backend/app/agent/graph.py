@@ -54,7 +54,6 @@ from backend.app.observability import current_trace, span, traced_node
 from backend.app.workflows.health_qa.policy import (
     compile_question_policy,
     health_qa_answer_first_enabled,
-    select_answer_first_question,
 )
 from backend.app.workflows.health_qa.responder import build_answer_first_plan
 from backend.app.workflows.health_qa.workflow import HEALTH_QA_WORKFLOW
@@ -505,15 +504,6 @@ def output(state: ConsultationState) -> dict:
             skill = skill_for(state)
             case = case_from_state(state)
             policy = compile_question_policy(skill.manifest.name, skill.manifest, case)
-            question = select_answer_first_question(
-                skill_name=skill.manifest.name,
-                manifest=skill.manifest,
-                case=case,
-                collected_facts=state.collected_facts,
-                asked_questions=state.asked_questions,
-                pending_question=state.pending_question,
-                turn_id=state.turn_id,
-            )
             plan = build_answer_first_plan(
                 skill_name=skill.manifest.name,
                 manifest=skill.manifest,
@@ -522,7 +512,11 @@ def output(state: ConsultationState) -> dict:
                 missing_fields=state.missing_fields,
                 tool_results=state.tool_results,
                 department_intent=state.department_intent,
-                question=question,
+                user_message=state.latest_user_message,
+                conversation=state.conversation,
+                asked_questions=state.asked_questions,
+                pending_question=state.pending_question,
+                turn_id=state.turn_id,
             )
             extra_notes: list[str] = []
             if aux_errors:

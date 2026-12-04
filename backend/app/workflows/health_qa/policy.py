@@ -122,29 +122,23 @@ def compile_question_policy(
     manifest: SkillManifest,
     case: ClinicalCase,
 ) -> dict[str, list[str]]:
-    """把临床协议字段分为 must_ask / ask_if / never_ask。"""
+    """只保留潜在风险排查项；不再按常规缺失字段机械追问。"""
     if skill_name == "pediatric_fever":
         return {
             "must_ask": ["年龄", "精神状态"],
-            "ask_if": ["测量值", "伴随表现"],
-            "never_ask": ["已知背景", "持续时间"],
+            "ask_if": [],
+            "never_ask": ["测量值", "伴随表现", "已知背景", "持续时间"],
         }
-    if skill_name == "headache":
+    if skill_name in {"headache", "abdominal_pain"}:
         return {
             "must_ask": ["red_flags"],
-            "ask_if": ["伴随表现", "持续时间"],
-            "never_ask": ["部位", "程度", "已知背景"],
-        }
-    if skill_name == "abdominal_pain":
-        return {
-            "must_ask": ["red_flags"],
-            "ask_if": ["伴随表现", "持续时间"],
-            "never_ask": ["部位", "程度", "已知背景"],
+            "ask_if": [],
+            "never_ask": ["部位", "程度", "伴随表现", "持续时间", "已知背景"],
         }
     return {
-        "must_ask": [],
-        "ask_if": ["red_flags", "伴随表现", "持续时间"],
-        "never_ask": ["部位", "程度", "已知背景"],
+        "must_ask": ["red_flags"],
+        "ask_if": [],
+        "never_ask": ["部位", "程度", "伴随表现", "持续时间", "已知背景"],
     }
 
 

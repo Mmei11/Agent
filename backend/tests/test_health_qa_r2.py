@@ -96,11 +96,11 @@ def test_golden_headache_answer_first_then_department_on_request(tmp_path):
         assert len(r1["respond_message"]["blocks"]) >= 3
         assert len([m for m in r1["conversation"] if m["role"] == "agent"]) == 1
 
-        # Turn 2: 回答问题“没有” → 旧 red_flags 问题已清空并记录，不再重复追问，仍不主动输出科室
+        # Turn 2: 回答问题“没有” → 旧 red_flags 问题已清空并记录，不再无休止追问其他常规字段
         r2 = app.invoke({"latest_user_message": "没有"}, config=config)
         assert r2["final_result"]["status"] == "completed"
         assert "没有" in r2["collected_facts"].get("red_flags", [])
-        assert not (r2["pending_question"] and r2["pending_question"]["slot"] == "red_flags")
+        assert r2["pending_question"] is None
         assert "神经内科" not in r2["rendered_text"]
 
         # Turn 3: 显式询问科室 → 激活 department_route
@@ -170,3 +170,58 @@ def test_api_returns_r2_respond_fields(tmp_path, monkeypatch):
     assert resp2.status_code == 200
     d2 = resp2.json()
     assert "神经内科" in d2["rendered_text"]
+
+
+def test_llm_responder_controls_optional_risk_question(monkeypatch):
+    from backend.app.clinical.case import ClinicalCase
+    from backend.app.llm.client import LLMResult
+    from backend.app.skills.registry import load_skill
+    from backend.app.workflows.health_qa import responder_llm
+    from backend.app.workflows.health_qa.responder import build_answer_first_plan
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    manifest = load_skill("headache").manifest
+    case = ClinicalCase(chief_complaint="头痛", duration_days=3)
+
+    # 当模型判定无须继续追问潜在风险时，question 必须为空
+    monkeypatch.setattr(
+        responder_llm,
+        "generate_answer_plan_with_meta",
+        lambda ctx: (
+            responder_llm.HealthQAAnswerPlan(
+                assessment="针对你提到的恶心，需要结合头痛持续 3 天一起观察。",
+                possible_causes=["常见诱因包括紧张性头痛或偏头痛发作伴随自主神经反应（仅供参考，不替代医生诊断）。"],
+                advice=[
+                    responder_llm.AdviceItem(condition="如果出现喷射性呕吐或意识改变", content="请立即前往急诊。"),
+                    responder_llm.AdviceItem(condition="如果目前平稳", content="建议清淡补液、避光休息。"),
+                ],
+                warning="若呕吐加重或出现视物模糊，请立即就医。",
+                need_question=False,
+                question=None,
+                disposition="routine",
+            ),
+            LLMResult(
+                content="{}",
+                model="qwen-plus",
+                input_tokens=100,
+                output_tokens=80,
+                latency_ms=300,
+                cost_estimate=0.001,
+            ),
+        ),
+    )
+
+    plan = build_answer_first_plan(
+        skill_name="headache",
+        manifest=manifest,
+        case=case,
+        collected_facts={"主要症状": ["头痛"], "伴随表现": ["恶心"]},
+        missing_fields=["部位"],
+        tool_results={},
+        department_intent=False,
+        user_message="有恶心",
+        turn_id=2,
+    )
+    assert plan.question is None
+    assert len(plan.meta["possible_causes"]) == 1
+    assert "恶心" in plan.assessment

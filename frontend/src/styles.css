@@ -4017,3 +4017,17 @@ footer .build-tag,
   font-size: 0.88em;
   opacity: 0.82;
 }
+
+.respond-block-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+  font-size: 0.95em;
+}
+
+.respond-block-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
