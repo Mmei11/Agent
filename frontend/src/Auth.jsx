@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import BrandLogo from "./BrandLogo.jsx";
 import { ForgotPasswordPanel } from "./AccountSecurity.jsx";
 import PrivacyPanel, { PRIVACY_VERSION } from "./Privacy.jsx";
 
@@ -147,7 +148,9 @@ export default function AuthScreen({ onAuthed }) {
     <div className="auth-shell">
       <aside className="auth-aside">
         <div className="brand auth-brand">
-          <span className="brand-mark">✳</span>
+          <span className="brand-mark">
+            <BrandLogo size={20} />
+          </span>
           <span>
             Consult<span className="brand-light">/Lab</span>
           </span>

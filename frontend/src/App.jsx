@@ -6,6 +6,7 @@ import PrivacyPanel from "./Privacy.jsx";
 import ThinkingTimeline from "./ThinkingTimeline.jsx";
 import DeepSearchBody from "./DeepSearchBody.jsx";
 import CitationDrawer from "./CitationDrawer.jsx";
+import BrandLogo from "./BrandLogo.jsx";
 
 // 后端 SSE 事件里的节点名 → 用户可读的进度文案。
 const NODE_LABELS = {
@@ -453,7 +454,7 @@ export default function App() {
   if (user === undefined) {
     return (
       <div className="auth-splash" role="status">
-        <span className="brand-mark">✳</span>
+                <span className="brand-mark"><BrandLogo size={20} /></span>
         <span>正在确认登录状态…</span>
       </div>
     );
@@ -464,7 +465,7 @@ export default function App() {
     return (
       <div className="privacy-gate-screen">
         <div className="brand">
-          <span className="brand-mark">✳</span>
+                  <span className="brand-mark"><BrandLogo size={20} /></span>
           <span>
             Consult<span className="brand-light">/Lab</span>
           </span>
@@ -1193,7 +1194,7 @@ export default function App() {
           aria-label="Consult/Lab 首页"
         >
           <span className="brand-mark" aria-hidden="true">
-            ✳
+            <BrandLogo size={20} />
           </span>
           <span>
             Consult<span className="brand-light">/Lab</span>
@@ -1276,7 +1277,7 @@ export default function App() {
             }}
           >
             <span className="brand-mark" aria-hidden="true">
-              ✳
+              <BrandLogo size={20} />
             </span>
             <span>
               Consult<span className="brand-light">/Lab</span>
@@ -1325,7 +1326,7 @@ export default function App() {
               <div className="home-copy">
                 <h1 id="home-title" className="home-greeting">
                   <span className="home-star" aria-hidden="true">
-                    ✳
+                    <BrandLogo size={28} />
                   </span>
                   {greeting}，{displayName}
                 </h1>
@@ -1383,7 +1384,9 @@ export default function App() {
                     <div className="empty-chat">正在恢复会话…</div>
                   ) : messages.length === 0 ? (
                     <div className="empty-chat">
-                      <div className="empty-icon">✳</div>
+                      <div className="empty-icon">
+                        <BrandLogo size={28} />
+                      </div>
                       <h3>描述一个虚构病例</h3>
                       <p>在下方输入症状，系统会展示追问、信息整理与风险分流。</p>
                     </div>
@@ -1402,7 +1405,7 @@ export default function App() {
                             (item.role === "user" ? "user-avatar" : "agent-avatar")
                           }
                         >
-                          {item.role === "user" ? "我" : "✳"}
+                          {item.role === "user" ? "我" : <BrandLogo size={18} />}
                         </div>
                         <div className="message-content">
                           {item.role !== "user" && (
@@ -1595,7 +1598,9 @@ export default function App() {
 
                   {loading && (
                     <div className="message-row from-agent">
-                      <div className="avatar agent-avatar">✳</div>
+                      <div className="avatar agent-avatar">
+                        <BrandLogo size={18} />
+                      </div>
                       <div className="message-content">
                         <div className="message-label">
                           {mode !== "health_qa" ? `${MODE_LABELS[mode]} Agent` : "问诊 Agent"}
