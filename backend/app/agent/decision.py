@@ -122,6 +122,13 @@ def validate_skill_choice(
     current = state.skill or ""
     if not current or selected == current:
         return selected
+    if current != DEFAULT_NAME:
+        priorities = {
+            summary.name: summary.priority for summary in list_skill_summaries()
+        }
+        # 已有高优先级专病协议（如 pediatric_fever=1）时，不被伴随症状（如“有咳嗽”）降级切走。
+        if priorities.get(selected, 999) > priorities.get(current, 999):
+            return current
     if state.turn_kind == "reassess":
         return selected
     if selected == suggested or route_rule(state.latest_user_message) == selected:

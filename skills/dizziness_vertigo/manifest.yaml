@@ -1,0 +1,54 @@
+name: dizziness_vertigo
+title: 头晕与眩晕问诊
+description: 头晕、天旋地转或站立不稳的红旗排查与护理建议
+priority: 12
+when_to_use:
+  - 头晕
+  - 眩晕
+  - 天旋地转
+  - 头重脚轻
+  - 晕乎
+required_fields:
+  - 主要症状
+  - 持续时间
+  - 伴随表现
+optional_fields:
+  - 加重缓解因素
+  - 已知背景
+followup_priority:
+  - 主要症状
+  - 伴随表现
+  - 持续时间
+question_templates:
+  主要症状: 请问是觉得周围在转，还是单纯头昏沉？
+  持续时间: 头晕从什么时候开始的，持续多久了？
+  伴随表现: 有没有看东西重影、肢体麻木无力或耳鸣？
+tools:
+  - department_route
+  - red_flag_lookup
+  - guideline_retrieve
+preferred_department: 神经内科
+max_questions: 3
+red_flag_rules:
+  - id: dizziness-stroke
+    flag: R150
+    disposition: emergency
+    symptom_any: [说话含糊, 肢体无力, 一侧麻木, 看东西重影, 站立不稳, 意识模糊]
+must_ask:
+  - red_flags
+risk_question:
+  slot: red_flags
+  text: "头晕时是单纯昏沉，还是伴随站立不稳、看东西重影、手脚麻木或突发耳鸣耳聋？"
+  why: "这决定需要立即急诊排查脑血管问题，还是先按良性体位眩晕或疲劳观察。"
+  options: ["有上述危险表现", "只是昏沉/轻微晃", "说不清"]
+care_guidance:
+  assessment_focus: "结合{summary}，头晕需要先排除脑血管意外或中枢神经系统急症信号，再结合诱因观察。"
+  possible_causes:
+    - "若无神经系统危险信号，常见诱因包括睡眠不足、起立过猛导致的体位性低血压、低血糖或内耳耳石相关眩晕（仅供参考，不能替代医生诊断）。"
+    - "颈椎疲劳或轻度贫血也可能引发头昏感。"
+  urgent_advice: "若出现站立不稳、复视、口齿不清或一侧肢体无力，请立即前往急诊。"
+  home_care: "头晕时先立即坐下或躺下防跌倒，起身动作放慢，适量补充温水或清淡食物并保证休息。"
+  follow_up_prompts:
+    - "起床就头晕是怎么回事？"
+    - "头晕反复发作需要查什么？"
+review_status: source_mapped

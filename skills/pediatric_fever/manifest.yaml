@@ -82,3 +82,17 @@ red_flag_rules:
     disposition: urgent
     symptom_any: [呼吸急促, 喘不上气, 嘴唇发紫]
 review_status: source_mapped
+
+must_ask:
+  - 年龄
+  - 精神状态
+care_guidance:
+  assessment_focus: "结合{summary}，儿童发热评估重点是观察精神反应、饮水尿量与呼吸情况，优先排除需要尽快就医的危险信号。"
+  possible_causes:
+    - "常见诱因包括普通上呼吸道或肠道病毒感染引起的免疫反应（仅供参考，不能替代医生诊断）。"
+    - "环境温度过高、穿盖过多或补液不足也可能引起体温波动。"
+  urgent_advice: "请今天内尽快就医或直接前往急诊，避免延误。"
+  home_care: "可先保证少量多次补液、保持环境舒适，并定时复测体温观察变化。"
+  follow_up_prompts:
+    - "物理降温怎么做更安全？"
+    - "什么情况需要马上去急诊？"

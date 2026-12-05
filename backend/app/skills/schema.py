@@ -33,6 +33,29 @@ class ProtocolRule(BaseModel):
     symptom_any: list[str] = Field(default_factory=list)
 
 
+class RiskQuestionSpec(BaseModel):
+    """协议声明的潜在风险排查问题（最多 1 个）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slot: str = "red_flags"
+    text: str = Field(min_length=1)
+    why: str = ""
+    options: list[str] = Field(default_factory=lambda: ["有", "没有", "说不清"])
+
+
+class CareGuidanceSpec(BaseModel):
+    """协议声明的评估焦点、常见诱因与非药物护理建议。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assessment_focus: str = ""
+    possible_causes: list[str] = Field(default_factory=list)
+    urgent_advice: str = ""
+    home_care: str = ""
+    follow_up_prompts: list[str] = Field(default_factory=list)
+
+
 class SkillManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -61,6 +84,11 @@ class SkillManifest(BaseModel):
     disposition_rules: list[ProtocolRule] = Field(default_factory=list)
     evidence_sources: list[str] = Field(default_factory=list)
     review_status: str = "source_mapped"
+
+    # --- R2+：声明式 answer-first 配置（零代码扩展新协议） ---
+    must_ask: list[str] = Field(default_factory=list)
+    risk_question: RiskQuestionSpec | None = None
+    care_guidance: CareGuidanceSpec | None = None
 
     @model_validator(mode="after")
     def _check_field_coverage(self):

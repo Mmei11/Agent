@@ -1,0 +1,64 @@
+name: respiratory_cough
+title: 咳嗽与气喘问诊
+description: 咳嗽、咳痰或咽喉气道不适的风险排查与居家护理整理
+priority: 15
+when_to_use:
+  - 咳嗽
+  - 干咳
+  - 咳痰
+  - 痰多
+  - 气喘
+  - 喘息
+  - 嗓子痒
+  - 咽痛
+required_fields:
+  - 主要症状
+  - 持续时间
+  - 伴随表现
+optional_fields:
+  - 测量值
+  - 已知背景
+followup_priority:
+  - 主要症状
+  - 伴随表现
+  - 持续时间
+question_templates:
+  主要症状: 请问主要是干咳、有痰还是伴有气喘？
+  持续时间: 咳嗽持续多久了？
+  伴随表现: 有没有发热、胸痛或呼吸费力？
+reply_options:
+  伴随表现: [没有其他不适, 有发烧, 痰比较多]
+tools:
+  - department_route
+  - red_flag_lookup
+  - guideline_retrieve
+preferred_department: 呼吸内科
+max_questions: 3
+red_flag_rules:
+  - id: cough-hemoptysis
+    flag: R130
+    disposition: emergency
+    symptom_any: [咳血, 咯血, 痰中带血, 呼吸困难, 喘不上气]
+  - id: cough-high-fever
+    flag: U130
+    disposition: urgent
+    temperature_min_c: 39.0
+    symptom_any: [胸痛, 气短, 喘]
+must_ask:
+  - red_flags
+risk_question:
+  slot: red_flags
+  text: "咳嗽时有没有伴随高热、胸痛、呼吸费力或痰中带血？"
+  why: "这决定是否需要立即急诊排除肺部感染或气道急症。"
+  options: ["有", "没有", "说不清"]
+care_guidance:
+  assessment_focus: "结合{summary}，咳嗽与呼吸道不适需要先排除呼吸困难、胸痛、高热不退或咳血等急症信号。"
+  possible_causes:
+    - "常见诱因包括普通上呼吸道感染、空气干燥刺激、气道敏感或咽喉炎（仅供参考，不能替代医生诊断）。"
+    - "若持续超过 2 周或夜间明显加重，需线下排查慢性气道炎症。"
+  urgent_advice: "出现呼吸费力、胸痛、持续高热或咳血，请立即前往医院急诊或呼吸内科。"
+  home_care: "可先多喝温水、保持室内适当湿度、避免烟尘与辛辣刺激，观察体温和呼吸变化。"
+  follow_up_prompts:
+    - "咳嗽期间怎么缓解咽喉不适？"
+    - "咳几天需要去医院拍片？"
+review_status: source_mapped

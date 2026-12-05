@@ -70,3 +70,21 @@ red_flag_rules:
     disposition: urgent
     symptom_any: [怀孕, 妊娠, 产后]
 review_status: source_mapped
+
+must_ask:
+  - red_flags
+risk_question:
+  slot: red_flags
+  text: "你现在有没有突发剧烈头痛、发热伴脖子硬、手脚无力或说话含糊？"
+  why: "这决定是否需要立即急诊，而不是居家观察或普通门诊。"
+  options: ["有", "没有", "说不清"]
+care_guidance:
+  assessment_focus: "结合{summary}，当前最关键的是先排查突发剧烈头痛、发热伴颈部发硬、肢体无力或言语不清等紧急信号。"
+  possible_causes:
+    - "若无危险信号，常见诱因多与近期熬夜、精神压力大、长时间低头用眼或颈肩肌肉紧张有关（仅供参考，不能替代医生诊断）。"
+    - "也可能与偏头痛发作、受凉感冒或轻度脱水相关；若伴随恶心呕吐且持续不缓解，需由医生进一步排查。"
+  urgent_advice: "请今天内尽快就医或前往急诊，不要自行观察延误。"
+  home_care: "可先注意休息、补充水分、减少强光与噪声刺激，观察 24–48 小时变化；若持续不缓解请线下就医。"
+  follow_up_prompts:
+    - "头痛怎么先缓解一下？"
+    - "这种情况需要去医院吗？"

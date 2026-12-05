@@ -122,23 +122,17 @@ def compile_question_policy(
     manifest: SkillManifest,
     case: ClinicalCase,
 ) -> dict[str, list[str]]:
-    """只保留潜在风险排查项；不再按常规缺失字段机械追问。"""
-    if skill_name == "pediatric_fever":
-        return {
-            "must_ask": ["年龄", "精神状态"],
-            "ask_if": [],
-            "never_ask": ["测量值", "伴随表现", "已知背景", "持续时间"],
-        }
-    if skill_name in {"headache", "abdominal_pain"}:
-        return {
-            "must_ask": ["red_flags"],
-            "ask_if": [],
-            "never_ask": ["部位", "程度", "伴随表现", "持续时间", "已知背景"],
-        }
+    """从 manifest 声明读取潜在风险排查项；不再硬编码病种分支。"""
+    must_ask = list(manifest.must_ask) if manifest.must_ask else ["red_flags"]
+    never_ask = [
+        field
+        for field in manifest.required_fields
+        if field not in set(must_ask)
+    ]
     return {
-        "must_ask": ["red_flags"],
+        "must_ask": must_ask,
         "ask_if": [],
-        "never_ask": ["部位", "程度", "伴随表现", "持续时间", "已知背景"],
+        "never_ask": never_ask,
     }
 
 
@@ -172,7 +166,16 @@ def select_answer_first_question(
         if slot == "red_flags":
             if "red_flags" in collected_facts:
                 continue
-            template = RED_FLAG_QUESTIONS.get(skill_name, RED_FLAG_QUESTIONS["default"])
+            if manifest.risk_question is not None:
+                template = {
+                    "slot": manifest.risk_question.slot,
+                    "text": manifest.risk_question.text,
+                    "why": manifest.risk_question.why,
+                    "impact": "disposition",
+                    "options": list(manifest.risk_question.options or ["有", "没有", "说不清"]),
+                }
+            else:
+                template = RED_FLAG_QUESTIONS.get(skill_name, RED_FLAG_QUESTIONS["default"])
             if _already_asked("red_flags", template["text"], asked_questions):
                 continue
             return {

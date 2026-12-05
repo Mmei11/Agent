@@ -259,3 +259,49 @@ def test_r2_skips_intake_and_decision_llm_and_supports_fast_model(monkeypatch):
     assert fast_model() is None
     monkeypatch.setenv("FAST_MODEL", "qwen-turbo")
     assert fast_model() == "qwen-turbo"
+
+
+def test_ten_clinical_protocols_loaded_and_routed():
+    from backend.app.skills.registry import list_skill_summaries, load_skill
+    from backend.app.skills.router import route_rule
+    from backend.app.workflows.health_qa.policy import select_answer_first_question
+    from backend.app.clinical.case import ClinicalCase
+
+    names = {summary.name for summary in list_skill_summaries()}
+    expected = {
+        "default",
+        "pediatric_fever",
+        "headache",
+        "abdominal_pain",
+        "respiratory_cough",
+        "chest_discomfort",
+        "dizziness_vertigo",
+        "gi_diarrhea",
+        "skin_rash",
+        "urinary_symptoms",
+    }
+    assert expected.issubset(names)
+
+    cases = [
+        ("咳嗽两天还有痰", "respiratory_cough"),
+        ("最近总觉得胸闷心慌", "chest_discomfort"),
+        ("早上起来天旋地转头晕", "dizziness_vertigo"),
+        ("昨晚吃坏肚子一直拉肚子", "gi_diarrhea"),
+        ("手臂起了一片红疹很痒", "skin_rash"),
+        ("这两天尿频尿痛", "urinary_symptoms"),
+    ]
+    for msg, skill_name in cases:
+        assert route_rule(msg) == skill_name
+        skill = load_skill(skill_name)
+        assert skill.manifest.care_guidance is not None
+        q = select_answer_first_question(
+            skill_name=skill_name,
+            manifest=skill.manifest,
+            case=ClinicalCase(chief_complaint=msg),
+            collected_facts={},
+            asked_questions=[],
+            pending_question=None,
+            turn_id=1,
+        )
+        assert q is not None
+        assert q["slot"] == "red_flags"

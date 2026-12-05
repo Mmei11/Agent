@@ -1,0 +1,54 @@
+name: chest_discomfort
+title: 胸闷与心悸问诊
+description: 胸闷、心慌或心跳异常的风险排查与就医分诊
+priority: 5
+when_to_use:
+  - 胸闷
+  - 心悸
+  - 心慌
+  - 心跳快
+  - 胸口发紧
+  - 漏跳
+required_fields:
+  - 主要症状
+  - 持续时间
+  - 伴随表现
+optional_fields:
+  - 已知背景
+followup_priority:
+  - 主要症状
+  - 伴随表现
+  - 持续时间
+question_templates:
+  主要症状: 请问主要是胸口发闷、心慌还是有疼痛感？
+  持续时间: 这种不适持续多久了，是阵发还是持续？
+  伴随表现: 有没有出冷汗、头晕或放射到左肩背部？
+tools:
+  - department_route
+  - red_flag_lookup
+  - guideline_retrieve
+preferred_department: 心内科
+max_questions: 2
+red_flag_rules:
+  - id: chest-crushing
+    flag: R140
+    disposition: emergency
+    symptom_any: [压榨, 大汗, 出冷汗, 放射痛, 晕倒, 喘不上气]
+must_ask:
+  - red_flags
+risk_question:
+  slot: red_flags
+  text: "胸闷心慌时有没有伴随胸口压榨感、大汗淋漓、左肩背放射痛或呼吸困难？"
+  why: "心血管相关急症时间窗口很短，必须优先排除。"
+  options: ["有", "没有", "说不清"]
+care_guidance:
+  assessment_focus: "结合{summary}，胸部不适与心悸首要任务是排除急性心肌缺血或严重心律失常等高危情况。"
+  possible_causes:
+    - "若无危险信号，常见诱因可能与近期熬夜、情绪焦虑、浓茶咖啡摄入过多或过度劳累有关（仅供参考，不能替代医生诊断）。"
+    - "也可能与心律不齐、胃食管反流或胸壁肌肉紧张有关，必要时建议线下做心电图检查。"
+  urgent_advice: "一旦出现压榨样胸痛、冒冷汗、呼吸困难或晕厥，请立即拨打急救电话或前往急诊。"
+  home_care: "目前先立即停止剧烈活动、静坐休息、保持呼吸平稳，避免再喝咖啡或浓茶，并尽快安排线下心电图评估。"
+  follow_up_prompts:
+    - "心慌时做哪些检查能查清？"
+    - "熬夜后胸闷需要去医院吗？"
+review_status: source_mapped

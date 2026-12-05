@@ -72,3 +72,21 @@ red_flag_rules:
     disposition: urgent
     symptom_any: [晕倒, 晕过去, 出冷汗, 脸色苍白]
 review_status: source_mapped
+
+must_ask:
+  - red_flags
+risk_question:
+  slot: red_flags
+  text: "你现在有没有剧烈腹痛伴腹肌发硬、持续呕吐、便血或高热？"
+  why: "这决定是否需要急诊排查急腹症，而不是先观察。"
+  options: ["有", "没有", "说不清"]
+care_guidance:
+  assessment_focus: "结合{summary}，腹痛评估重点是先排查剧烈疼痛、腹部发硬、持续呕吐、便血或高热等需要尽快就医的危险信号。"
+  possible_causes:
+    - "常见诱因包括饮食生冷不洁、胃肠功能紊乱或轻度胃肠炎（仅供参考，不能替代医生诊断）。"
+    - "若疼痛持续加重或部位固定转移，也可能涉及需要线下检查排除的器质性问题。"
+  urgent_advice: "请今天内尽快就医或直接前往急诊。"
+  home_care: "可先清淡饮食、少量饮水休息，观察疼痛是否持续或加重。"
+  follow_up_prompts:
+    - "腹痛期间饮食要注意什么？"
+    - "什么表现需要立刻就医？"

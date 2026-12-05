@@ -1,0 +1,57 @@
+name: skin_rash
+title: 皮疹与过敏问诊
+description: 皮疹、红疹、风团瘙痒的过敏急症排查与皮肤护理
+priority: 22
+when_to_use:
+  - 皮疹
+  - 红疹
+  - 疹子
+  - 瘙痒
+  - 皮肤痒
+  - 荨麻疹
+  - 过敏
+  - 风团
+required_fields:
+  - 主要症状
+  - 持续时间
+  - 伴随表现
+optional_fields:
+  - 部位
+  - 已知背景
+followup_priority:
+  - 主要症状
+  - 伴随表现
+  - 持续时间
+question_templates:
+  主要症状: 请问皮疹大概是什么样子，是红斑、风团还是小水疱？
+  持续时间: 出现多久了，有没有越扩越大？
+  伴随表现: 有没有嘴唇眼皮肿胀、喉咙发紧或高烧？
+tools:
+  - department_route
+  - red_flag_lookup
+  - guideline_retrieve
+preferred_department: 皮肤科
+max_questions: 3
+red_flag_rules:
+  - id: skin-anaphylaxis
+    flag: R170
+    disposition: emergency
+    symptom_any: [喉咙肿, 喉咙发紧, 喘不上气, 呼吸困难, 嘴唇肿, 眼睑水肿, 胸闷]
+must_ask:
+  - red_flags
+risk_question:
+  slot: red_flags
+  text: "皮疹瘙痒的同时，有没有嘴唇或眼皮肿胀、喉咙发紧、胸闷喘不上气或高烧？"
+  why: "严重急性过敏可能累及呼吸道，需要立即急诊处理。"
+  options: ["有", "没有", "说不清"]
+care_guidance:
+  assessment_focus: "结合{summary}，皮疹与过敏反应首要关注是否累及呼吸系统或出现全身性急症表现。"
+  possible_causes:
+    - "常见诱因包括接触新护肤品/洗涤剂、食物或药物过敏、虫咬或环境温湿度变化（仅供参考，不能替代医生诊断）。"
+    - "感染或压力波动也可能诱发荨麻疹样皮疹。"
+  urgent_advice: "如出现嘴唇喉咙肿胀、呼吸费力、头晕或大片水疱伴高热，请立即急诊。"
+  home_care: "避免用力抓挠和热水烫洗，可先穿宽松纯棉衣物并停用可疑新接触物品，局部凉敷有助于缓解瘙痒。"
+  follow_up_prompts:
+    - "身上起疹子怎么止痒更安全？"
+    - "皮疹多久不消需要看医生？"
+review_status: source_mapped

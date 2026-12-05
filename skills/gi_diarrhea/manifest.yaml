@@ -1,0 +1,55 @@
+name: gi_diarrhea
+title: 恶心呕吐与腹泻问诊
+description: 腹泻、拉肚子、恶心呕吐的脱水风险排查与饮食护理
+priority: 18
+when_to_use:
+  - 腹泻
+  - 拉肚子
+  - 稀便
+  - 水样便
+  - 呕吐
+  - 反胃
+  - 吃坏肚子
+required_fields:
+  - 主要症状
+  - 持续时间
+  - 伴随表现
+optional_fields:
+  - 已知背景
+followup_priority:
+  - 主要症状
+  - 伴随表现
+  - 持续时间
+question_templates:
+  主要症状: 请问主要是拉肚子、呕吐还是两者都有？
+  持续时间: 这种情况持续多久了，大概一天几次？
+  伴随表现: 有没有高烧、剧烈腹痛或尿量明显减少？
+tools:
+  - department_route
+  - red_flag_lookup
+  - guideline_retrieve
+preferred_department: 消化内科
+max_questions: 3
+red_flag_rules:
+  - id: gi-bleeding-dehydration
+    flag: R160
+    disposition: emergency
+    symptom_any: [便血, 血便, 黑便, 呕血, 无法进水, 尿量明显减少, 无尿]
+must_ask:
+  - red_flags
+risk_question:
+  slot: red_flags
+  text: "有没有出现便血/黑便、持续呕吐完全喝不进水，或者明显口干尿少？"
+  why: "这决定是否存在消化道出血或重度脱水风险，需要立即急诊补液。"
+  options: ["有", "没有", "说不清"]
+care_guidance:
+  assessment_focus: "结合{summary}，呕吐与腹泻重点是预防脱水并排除消化道出血或严重感染信号。"
+  possible_causes:
+    - "常见诱因包括饮食不洁、生冷刺激引发的急性胃肠炎或胃肠功能紊乱（仅供参考，不能替代医生诊断）。"
+    - "部分病毒性胃肠炎也会同时引起轻度恶心、腹泻和乏力。"
+  urgent_advice: "如出现血便、剧烈腹痛、持续高热或完全无法进食进水，请立即前往急诊。"
+  home_care: "可少量多次补充温盐水或口服补液盐，饮食选择米汤、稀粥、馒头等清淡易消化食物，暂避奶制品、油腻和咖啡。"
+  follow_up_prompts:
+    - "拉肚子怎么补水最合适？"
+    - "恶心腹泻期间能吃什么？"
+review_status: source_mapped

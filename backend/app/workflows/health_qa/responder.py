@@ -36,73 +36,25 @@ def _case_summary(case: ClinicalCase) -> str:
 
 
 def _protocol_copy(
-    skill_name: str, summary: str
+    manifest: SkillManifest, summary: str
 ) -> tuple[str, list[str], list[dict[str, str]], str]:
-    if skill_name == "pediatric_fever":
-        assessment = (
-            f"结合{summary}，儿童发热评估重点是观察精神反应、饮水尿量与呼吸情况，"
-            "优先排除需要尽快就医的危险信号。"
-        )
-        possible_causes = [
-            "常见诱因包括普通上呼吸道或肠道病毒感染引起的免疫反应（仅供参考，不能替代医生诊断）。",
-            "环境温度过高、穿盖过多或补液不足也可能引起体温波动。",
-        ]
+    guidance = manifest.care_guidance
+    if guidance is not None and guidance.assessment_focus:
+        assessment = guidance.assessment_focus.replace("{summary}", summary)
+        possible_causes = list(guidance.possible_causes or [])
         advice = [
             {
-                "condition": "如果出现精神差、嗜睡、呼吸急促、抽搐，或年龄小于 3 个月",
-                "content": "请今天内尽快就医或直接前往急诊，避免延误。",
+                "condition": "如果出现上述危险信号或症状明显加重",
+                "content": guidance.urgent_advice
+                or "请今天内尽快就医或直接前往急诊，避免延误。",
             },
             {
-                "condition": "如果孩子精神尚可、能正常饮水且无上述危险信号",
-                "content": "可先保证少量多次补液、保持环境舒适，并定时复测体温观察变化。",
+                "condition": "如果整体平稳且无上述危险信号",
+                "content": guidance.home_care
+                or "可先注意休息、规律饮水并密切观察 24–48 小时的变化。",
             },
         ]
-        warning = "若出现持续高热不退、精神萎靡、拒食无泪、抽搐或呼吸困难，请立即就医。"
-        return assessment, possible_causes, advice, warning
-
-    if skill_name == "headache":
-        assessment = (
-            f"结合{summary}，当前最关键的是先排查突发剧烈头痛、发热伴颈部发硬、"
-            "肢体无力或言语不清等紧急信号。"
-        )
-        possible_causes = [
-            "若无危险信号，常见诱因多与近期熬夜、精神压力大、长时间低头用眼或颈肩肌肉紧张有关（仅供参考，不能替代医生诊断）。",
-            "也可能与偏头痛发作、受凉感冒或轻度脱水相关；若伴随恶心呕吐且持续不缓解，需由医生进一步排查。",
-        ]
-        advice = [
-            {
-                "condition": "如果出现上述危险信号或头痛持续快速加重",
-                "content": "请今天内尽快就医或前往急诊，不要自行观察延误。",
-            },
-            {
-                "condition": "如果没有上述危险信号",
-                "content": "可先注意休息、补充水分、减少强光与噪声刺激，观察 24–48 小时变化；若持续不缓解请线下就医。",
-            },
-        ]
-        warning = "出现突发剧烈如炸裂样头痛、发热伴脖子硬、视物模糊、肢体无力或说话含糊，请立即就医。"
-        return assessment, possible_causes, advice, warning
-
-    if skill_name == "abdominal_pain":
-        assessment = (
-            f"结合{summary}，腹痛评估重点是先排查剧烈疼痛、腹部发硬、持续呕吐、"
-            "便血或高热等需要尽快就医的危险信号。"
-        )
-        possible_causes = [
-            "常见诱因包括饮食生冷不洁、胃肠功能紊乱或轻度胃肠炎（仅供参考，不能替代医生诊断）。",
-            "若疼痛持续加重或部位固定转移，也可能涉及需要线下检查排除的器质性问题。",
-        ]
-        advice = [
-            {
-                "condition": "如果出现腹痛剧烈难忍、腹部发硬、便血、黑便或持续呕吐无法进水",
-                "content": "请今天内尽快就医或直接前往急诊。",
-            },
-            {
-                "condition": "如果没有上述危险信号",
-                "content": "可先清淡饮食、少量饮水休息，观察疼痛是否持续或加重。",
-            },
-        ]
-        warning = "若腹痛逐渐加重、伴高热或持续呕吐，请立即就医。"
-        return assessment, possible_causes, advice, warning
+        return assessment, possible_causes, advice, ""
 
     assessment = (
         f"结合{summary}，首先需要先排除呼吸困难、胸痛、持续高热或意识改变等急症表现。"
@@ -121,19 +73,13 @@ def _protocol_copy(
             "content": "可先注意休息、规律饮水并密切观察 24–48 小时的变化。",
         },
     ]
-    warning = "如症状持续不缓解、进行性加重或出现新发严重不适，请及时就医。"
-    return assessment, possible_causes, advice, warning
+    return assessment, possible_causes, advice, ""
 
 
-def _default_follow_up_prompts(skill_name: str, case: ClinicalCase) -> list[str]:
-    if skill_name == "pediatric_fever":
-        return ["物理降温怎么做更安全？", "什么情况需要马上去急诊？"]
-    if skill_name == "headache":
-        if case.associated:
-            return ["头痛伴症状怎么缓解？", "这种情况需要去医院吗？"]
-        return ["头痛怎么先缓解一下？", "头痛需要去医院吗？"]
-    if skill_name == "abdominal_pain":
-        return ["腹痛期间饮食要注意什么？", "什么表现需要立刻就医？"]
+def _default_follow_up_prompts(manifest: SkillManifest, case: ClinicalCase) -> list[str]:
+    guidance = manifest.care_guidance
+    if guidance is not None and guidance.follow_up_prompts:
+        return list(guidance.follow_up_prompts[:2])
     return ["平时怎么护理缓解？", "什么情况需要去医院？"]
 
 
@@ -245,8 +191,8 @@ def build_answer_first_plan(
 ) -> Plan:
     """构建 R2 回答 Plan：初步判定 + 可能原因 + 建议方案 + 安全提示 + 潜在风险可选问题。"""
     summary = _case_summary(case)
-    assessment, possible_causes, advice, warning = _protocol_copy(skill_name, summary)
-    follow_up_prompts = _default_follow_up_prompts(skill_name, case)
+    assessment, possible_causes, advice, warning = _protocol_copy(manifest, summary)
+    follow_up_prompts = _default_follow_up_prompts(manifest, case)
     chosen_question = question
     chosen_disposition = disposition or "routine"
     llm_usage: dict[str, Any] = {}
@@ -264,6 +210,11 @@ def build_answer_first_plan(
                 "case_summary": summary,
                 "collected_facts": collected_facts,
                 "skill": skill_name,
+                "protocol_guidance": (
+                    manifest.care_guidance.model_dump()
+                    if manifest.care_guidance is not None
+                    else {}
+                ),
                 "department_intent": department_intent,
                 "asked_questions": list(asked_questions or []),
                 "existing_pending_question": pending_question,

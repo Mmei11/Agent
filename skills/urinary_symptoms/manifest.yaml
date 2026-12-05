@@ -1,0 +1,54 @@
+name: urinary_symptoms
+title: 尿频尿急尿痛问诊
+description: 排尿不适、尿频尿急尿痛的风险排查与生活护理
+priority: 25
+when_to_use:
+  - 尿频
+  - 尿急
+  - 尿痛
+  - 小便疼
+  - 血尿
+  - 尿道灼热
+required_fields:
+  - 主要症状
+  - 持续时间
+  - 伴随表现
+optional_fields:
+  - 已知背景
+followup_priority:
+  - 主要症状
+  - 伴随表现
+  - 持续时间
+question_templates:
+  主要症状: 请问主要是尿频尿急，还是小便时有刺痛灼热感？
+  持续时间: 这种排尿不适持续几天了？
+  伴随表现: 有没有发烧打寒战、腰部剧痛或肉眼血尿？
+tools:
+  - department_route
+  - red_flag_lookup
+  - guideline_retrieve
+preferred_department: 泌尿外科
+max_questions: 3
+red_flag_rules:
+  - id: urinary-pyelonephritis
+    flag: U180
+    disposition: urgent
+    symptom_any: [血尿, 高热, 寒战, 剧烈腰痛, 腰疼]
+must_ask:
+  - red_flags
+risk_question:
+  slot: red_flags
+  text: "排尿不适时有没有伴随高烧打寒战、一侧腰部剧烈疼痛或肉眼看到血尿？"
+  why: "这决定是否提示上尿路感染或泌尿结石等需要尽快就医的情况。"
+  options: ["有", "没有", "说不清"]
+care_guidance:
+  assessment_focus: "结合{summary}，排尿刺激症状需要先排除上尿路感染（高热腰痛）或肉眼血尿等需要及时就医的情况。"
+  possible_causes:
+    - "常见诱因包括饮水偏少、憋尿、劳累引起的下尿路刺激或轻度尿路感染（仅供参考，不能替代医生诊断）。"
+    - "若伴随明显腰腹放射痛，也可能与泌尿系结石有关。"
+  urgent_advice: "如出现高热寒战、剧烈腰痛或明显血尿，请今天内尽快前往医院泌尿外科或急诊。"
+  home_care: "目前可多喝温白开水增加排尿冲刷、切忌憋尿、注意局部清洁透气，并尽快线下做尿常规排查。"
+  follow_up_prompts:
+    - "尿路不适去医院一般查什么？"
+    - "多喝水能自己缓解吗？"
+review_status: source_mapped
