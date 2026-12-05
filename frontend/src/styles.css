@@ -4111,186 +4111,78 @@ footer .build-tag,
   justify-content: center;
 }
 
-/* Agent 思考过程时间线卡片 */
-.thinking-panel {
-  margin-bottom: 10px;
-  border-radius: 14px;
-  border: 1px solid rgba(180, 130, 80, 0.22);
-  background: linear-gradient(180deg, rgba(255, 252, 247, 0.94), rgba(248, 242, 233, 0.88));
-  box-shadow: 0 2px 10px rgba(68, 52, 34, 0.04);
-  overflow: hidden;
-  transition: border-color 0.2s ease, background 0.2s ease;
-}
-
-.thinking-panel.is-settled {
-  background: rgba(246, 241, 232, 0.72);
-  border-color: rgba(120, 113, 108, 0.16);
-  box-shadow: none;
-}
-
-.thinking-header {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  background: transparent;
-  border: none;
-  text-align: left;
-  color: #443b31;
+/* 极简 Claude 风格 Thinking... 折叠条 */
+.claude-thinking {
+  margin-bottom: 6px;
   font-size: 13px;
+  color: #8c8277;
+}
+
+.claude-thinking-shimmer {
+  display: inline-block;
+  font-style: italic;
+  letter-spacing: 0.01em;
+  color: #7d7368;
+  animation: claude-pulse 1.6s ease-in-out infinite;
+}
+
+.claude-thinking-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: #8c8277;
+  font-size: 12.5px;
   font-weight: 500;
-}
-
-.thinking-panel.is-settled .thinking-header {
-  padding: 7px 12px;
   cursor: pointer;
+  transition: color 0.15s ease;
 }
 
-.thinking-panel.is-settled .thinking-header:hover {
-  background: rgba(180, 130, 80, 0.06);
+.claude-thinking-toggle:hover {
+  color: #4a4036;
 }
 
-.thinking-title-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+.claude-thinking-caret {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 1;
+  transition: transform 0.16s ease;
 }
 
-.thinking-orb {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  font-size: 11px;
-  flex-shrink: 0;
+.claude-thinking-caret.open {
+  transform: rotate(90deg);
 }
 
-.thinking-orb.spinning {
-  background: rgba(184, 92, 56, 0.14);
-  color: #b85c38;
-  animation: thinking-spin 2.4s linear infinite;
-}
-
-.thinking-orb.settled {
-  background: rgba(32, 119, 94, 0.12);
-  color: #20775e;
-  font-weight: 700;
-}
-
-.thinking-title {
-  color: #362e26;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.thinking-meta-pill {
-  font-size: 11px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: rgba(120, 113, 108, 0.1);
-  color: #6b6156;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.thinking-chevron {
-  font-size: 12px;
-  color: #78716c;
-  transition: transform 0.2s ease;
-}
-
-.thinking-chevron.open {
-  transform: rotate(180deg);
-}
-
-.thinking-timeline {
-  list-style: none;
-  margin: 0;
-  padding: 4px 14px 12px 22px;
-  position: relative;
-}
-
-.thinking-step {
-  position: relative;
-  padding-left: 16px;
-  padding-bottom: 10px;
-  border-left: 1px solid rgba(180, 130, 80, 0.25);
-}
-
-.thinking-step:last-child {
-  padding-bottom: 0;
-  border-left-color: transparent;
-}
-
-.thinking-dot {
-  position: absolute;
-  left: -5px;
-  top: 5px;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: #d6c8b6;
-  border: 2px solid #faf6ef;
-}
-
-.thinking-step.status-running .thinking-dot {
-  background: #b85c38;
-  box-shadow: 0 0 0 4px rgba(184, 92, 56, 0.16);
-  animation: thinking-pulse 1.5s ease-in-out infinite;
-}
-
-.thinking-step.status-done .thinking-dot {
-  background: #20775e;
-}
-
-.thinking-step.status-error .thinking-dot {
-  background: #c2410c;
-}
-
-.thinking-step-body {
+.claude-thinking-body {
+  margin-top: 4px;
+  margin-bottom: 6px;
+  padding-left: 10px;
+  border-left: 1.5px solid rgba(120, 113, 108, 0.24);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
-.thinking-step-row {
+.claude-thinking-line {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-}
-
-.thinking-step-label {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #3d342b;
-}
-
-.thinking-step-time {
-  font-size: 11px;
-  color: #8c8277;
-  font-variant-numeric: tabular-nums;
-}
-
-.thinking-step-detail {
+  gap: 12px;
   font-size: 12px;
-  line-height: 1.45;
-  color: #70665c;
+  line-height: 1.5;
+  color: #786e64;
 }
 
-@keyframes thinking-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+.claude-thinking-dur {
+  font-size: 11px;
+  color: #a69d92;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
-@keyframes thinking-pulse {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.22); opacity: 0.78; }
+@keyframes claude-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }

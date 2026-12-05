@@ -60,9 +60,9 @@ def _enabled() -> bool:
 
 def _min_confidence() -> float:
     try:
-        return float(os.getenv("CRITIC_MIN_CONFIDENCE", "0.6"))
+        return float(os.getenv("CRITIC_MIN_CONFIDENCE", "0.85"))
     except ValueError:
-        return 0.6
+        return 0.85
 
 
 def _citation_set(text: str) -> set[str]:
