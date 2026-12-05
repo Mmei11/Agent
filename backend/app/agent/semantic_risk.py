@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.llm.client import LLMError, LLMResult, chat_structured
+from backend.app.llm.client import LLMError, LLMResult, chat_structured, fast_model
 from backend.app.observability import span
 from backend.app.prompts import load_prompt
 
@@ -188,6 +188,7 @@ def assess(
                     },
                 ],
                 SemanticRiskVerdict,
+                model=fast_model(),
                 max_tokens=200,
                 temperature=0.0,
                 timeout=8.0,

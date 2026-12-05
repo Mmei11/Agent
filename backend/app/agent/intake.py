@@ -123,7 +123,7 @@ def extract_facts_auto(message: str, meta: dict | None = None) -> tuple[dict, di
     intake 是解析器，只解析本轮原话；多轮指代交给 decision / answer 处理。
     meta 收集本次用了哪个抽取器和用量，由调用方写进 trace。
     """
-    if os.getenv("USE_MODEL") == "1":
+    if os.getenv("USE_MODEL") == "1" and not health_qa_answer_first_enabled():
         try:
             from backend.app.agent.intake_llm import extract_facts_with_meta
 
@@ -156,8 +156,13 @@ def extract_facts_auto(message: str, meta: dict | None = None) -> tuple[dict, di
                     }
                 )
     elif meta is not None:
-        meta["extractor"] = "keyword"
-    return extract_facts(message), {}
+        meta["extractor"] = (
+            "rule_r2" if health_qa_answer_first_enabled() else "keyword"
+        )
+    facts = extract_facts(message)
+    _merge_absence_fact(facts, {}, message)
+    _merge_background_absence_fact(facts, {}, message)
+    return facts, {}
 
 
 def intake(state: ConsultationState) -> dict:

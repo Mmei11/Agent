@@ -249,6 +249,7 @@ def build_answer_first_plan(
     follow_up_prompts = _default_follow_up_prompts(skill_name, case)
     chosen_question = question
     chosen_disposition = disposition or "routine"
+    llm_usage: dict[str, Any] = {}
     llm_mode = os.getenv("USE_MODEL") == "1" if use_model is None else use_model
 
     if llm_mode and user_message.strip():
@@ -267,7 +268,14 @@ def build_answer_first_plan(
                 "asked_questions": list(asked_questions or []),
                 "existing_pending_question": pending_question,
             }
-            llm_plan, _ = generate_answer_plan_with_meta(llm_ctx)
+            llm_plan, usage = generate_answer_plan_with_meta(llm_ctx)
+            llm_usage = {
+                "model": usage.model,
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+                "latency_ms": usage.latency_ms,
+                "cost_estimate": usage.cost_estimate,
+            }
             assessment = llm_plan.assessment
             possible_causes = list(llm_plan.possible_causes or [])
             advice = [
@@ -367,6 +375,7 @@ def build_answer_first_plan(
             "department_text": dept_text,
             "department_intent": department_intent,
             "disposition": chosen_disposition,
+            "llm_usage": llm_usage,
             "final_result": final_result,
             "extra_meta": {
                 "disposition": chosen_disposition,

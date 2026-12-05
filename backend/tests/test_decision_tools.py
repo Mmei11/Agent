@@ -156,6 +156,7 @@ def test_intake_resets_tool_scheduling():
 
 def test_graph_executes_model_selected_tool(monkeypatch):
     """模型选 guideline_retrieve 时，图里真的执行它，而不是写死 department_route。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "1")
     import backend.app.agent.decision_llm as decision_llm
     import backend.app.agent.graph as graph_module

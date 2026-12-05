@@ -187,6 +187,7 @@ def test_choose_auto_uses_rule_in_mock_mode(monkeypatch):
 
 def test_choose_auto_returns_model_reason_and_usage(monkeypatch):
     """模型路径把动作、依据、置信度和用量一起带回来。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "1")
     import backend.app.agent.decision_llm as decision_llm
 

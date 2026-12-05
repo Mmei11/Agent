@@ -238,3 +238,24 @@ def test_llm_responder_controls_optional_risk_question(monkeypatch):
     assert plan.meta["follow_up_prompts"] == ["头痛伴恶心怎么缓解？", "这种情况需要去医院吗？"]
     assert len(plan.meta["citations"]) == 1
     assert plan.meta["citations"][0]["title"] == "头痛就诊准备"
+
+
+def test_r2_skips_intake_and_decision_llm_and_supports_fast_model(monkeypatch):
+    from backend.app.agent.decision import choose_auto
+    from backend.app.agent.intake import extract_facts_auto
+    from backend.app.llm.client import fast_model
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "1")
+
+    meta: dict = {}
+    facts, _ = extract_facts_auto("我头痛三天了，无病史", meta)
+    assert meta["extractor"] == "rule_r2"
+    assert "头痛" in facts.get("主要症状", [])
+
+    dec = choose_auto(ConsultationState(latest_user_message="我头痛三天了"), max_followups=3)
+    assert dec.usage["mode"] == "deterministic_r2"
+
+    assert fast_model() is None
+    monkeypatch.setenv("FAST_MODEL", "qwen-turbo")
+    assert fast_model() == "qwen-turbo"

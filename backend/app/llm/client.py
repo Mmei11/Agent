@@ -17,6 +17,12 @@ from backend.app.observability import span
 
 DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 DEFAULT_MODEL = "qwen-plus"
+
+
+def fast_model() -> str | None:
+    """轻量判别任务（如语义分诊、critic）的可选快模型，未配置时回退默认模型。"""
+    value = os.getenv("FAST_MODEL", "").strip()
+    return value or None
 DEFAULT_TIMEOUT = 10.0  # 单次尝试的超时，不是整次调用的预算
 DEFAULT_MAX_RETRIES = 1  # 运输层重试交给 SDK，内容层修复留给 instructor
 

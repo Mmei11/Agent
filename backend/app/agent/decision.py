@@ -284,7 +284,12 @@ def rule_decision(
 def choose_auto(
     state: ConsultationState, max_followups: int, suggested_skill: str = ""
 ) -> Decision:
-    """USE_MODEL=1 时问模型，未启用或模型失败时回退规则。"""
+    """R2 health_qa 走确定性路由；其他场景 USE_MODEL=1 时问模型，失败回退规则。"""
+    if health_qa_answer_first_enabled() and (state.entry_mode or "health_qa") == "health_qa":
+        return replace(
+            rule_decision(state, max_followups, suggested_skill),
+            usage={"mode": "deterministic_r2"},
+        )
     if os.getenv("USE_MODEL") != "1":
         return replace(
             rule_decision(state, max_followups, suggested_skill), usage={"mode": "mock"}

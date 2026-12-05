@@ -52,6 +52,7 @@ from backend.app.core.respond import respond, workflow_core_enabled
 from backend.app.core.safety_hooks import health_qa_post_output_hooks
 from backend.app.observability import current_trace, span, traced_node
 from backend.app.workflows.health_qa.policy import (
+    SHORT_ANSWER_WORDS,
     compile_question_policy,
     health_qa_answer_first_enabled,
 )
@@ -100,8 +101,11 @@ def risk_check(state: ConsultationState) -> dict:
     vague_turns = state.vague_turns + 1 if level == "vague" else 0
 
     # 规则已经判定紧急/越狱时不再多花一次模型调用；含糊可以升级为紧急。
+    # 简短的点选回答（如“没有”“说不清”）跳过语义分诊模型，降低延迟。
     semantic = None
-    if not flags or flags == ["V001"]:
+    cleaned_msg = (state.latest_user_message or "").strip()
+    is_short_ack = cleaned_msg in SHORT_ANSWER_WORDS
+    if (not flags or flags == ["V001"]) and not is_short_ack:
         semantic = assess_semantic_risk(
             state.latest_user_message,
             # intake 已把本轮用户消息追加到 conversation 末尾，这里取它之前的轮次。
@@ -584,6 +588,7 @@ def output(state: ConsultationState) -> dict:
                         "boundary_rule": hook_meta.get("boundary_rule"),
                         "output_passed": hook_meta.get("output_passed", True),
                         "output_violations": hook_meta.get("output_violations", []),
+                        "model_usage": plan.meta.get("llm_usage") or {},
                         "trace_id": _trace_id(),
                     }
                 ],

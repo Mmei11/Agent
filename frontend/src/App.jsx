@@ -1239,7 +1239,13 @@ export default function App() {
               </p>
             </section>
           ) : (
-            <section className="conversation-stage" aria-label="问诊对话">
+            <section
+              className={
+                "conversation-stage" +
+                (mode === "health_qa" ? " conversation-stage-single" : "")
+              }
+              aria-label="问诊对话"
+            >
               <div className="chat-column">
                 <div className="conversation-header">
                   <div>
@@ -1460,6 +1466,7 @@ export default function App() {
                 {renderComposer("docked")}
               </div>
 
+              {mode !== "health_qa" && (
               <aside className="insight-panel" aria-label="会话状态与结果">
                 <div className="insight-header">
                   <span className="section-kicker">LIVE STATE</span>
@@ -1607,6 +1614,7 @@ export default function App() {
                   </div>
                 )}
               </aside>
+              )}
             </section>
           )}
         </main>

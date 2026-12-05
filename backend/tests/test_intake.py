@@ -84,6 +84,7 @@ def test_positive_associated_wins_over_blanket_negation():
 
 def test_llm_path_restores_blanket_negation(monkeypatch):
     """模型把否定表达丢掉后，抽取层仍要把"暂无其他不适"补回伴随表现。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     from backend.app.agent import intake_llm
 
     usage = SimpleNamespace(
@@ -154,6 +155,7 @@ def test_dedup_same_field():
 def test_auto_uses_keyword_in_mock_mode(monkeypatch):
     """未启用模型时走关键词，trace 标记 keyword。"""
     meta = {}
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     facts, evidence = extract_facts_auto("头部不适", meta)
 
     assert facts["主要症状"] == ["头部不适"]
@@ -163,6 +165,7 @@ def test_auto_uses_keyword_in_mock_mode(monkeypatch):
 
 def test_auto_uses_llm_when_enabled(monkeypatch):
     """USE_MODEL=1 时走模型，并把用量写进 meta。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "1")
     import backend.app.agent.intake_llm as intake_llm
 
@@ -190,6 +193,7 @@ def test_auto_uses_llm_when_enabled(monkeypatch):
 
 def test_auto_fills_negative_background_when_model_misses_it(monkeypatch):
     """模型漏掉“无病史”时，用原文补回已知背景。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "1")
     import backend.app.agent.intake_llm as intake_llm
 
@@ -214,6 +218,7 @@ def test_auto_fills_negative_background_when_model_misses_it(monkeypatch):
 
 def test_auto_falls_back_on_llm_error(monkeypatch):
     """模型层报错时回退关键词，并把原因留在 meta。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "1")
     import backend.app.agent.intake_llm as intake_llm
 
@@ -223,6 +228,7 @@ def test_auto_falls_back_on_llm_error(monkeypatch):
     monkeypatch.setattr(intake_llm, "extract_facts_with_meta", boom)
 
     meta = {}
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     facts, evidence = extract_facts_auto("头部不适", meta)
 
     assert facts["主要症状"] == ["头部不适"]

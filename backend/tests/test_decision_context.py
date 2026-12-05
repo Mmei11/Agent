@@ -39,6 +39,7 @@ def test_evidence_dict_skips_empty_evidence():
 
 def test_intake_merges_evidence_across_turns(monkeypatch):
     """证据和字段值一样跨轮合并，重复证据只留一份。"""
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "1")
     import backend.app.agent.intake_llm as intake_llm
 

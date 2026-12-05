@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.agent.result import build_error_result
 from backend.app.agent.state import CONVERSATION_REPLACE_LAST, ConsultationState
-from backend.app.llm.client import LLMError, LLMResult, chat_structured
+from backend.app.llm.client import LLMError, LLMResult, chat_structured, fast_model
 from backend.app.observability import current_trace, span
 from backend.app.prompts import load_prompt
 from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
@@ -232,6 +232,7 @@ def run_critic_check(state: ConsultationState) -> dict | None:
                     },
                 ],
                 CriticVerdict,
+                model=fast_model(),
                 max_tokens=250,
                 temperature=0.0,
                 timeout=8.0,
