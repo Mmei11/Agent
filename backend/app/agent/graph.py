@@ -554,6 +554,10 @@ def output(state: ConsultationState) -> dict:
 
             conv_entry = dict(outcome.conversation_entry)
             conv_entry["blocks"] = [b.model_dump() for b in outcome.message.blocks]
+            if outcome.message.citations:
+                conv_entry["citations"] = list(outcome.message.citations)
+            if outcome.message.follow_up_prompts:
+                conv_entry["follow_up_prompts"] = list(outcome.message.follow_up_prompts)
             if outcome.pending_question:
                 conv_entry["question"] = outcome.pending_question
             if outcome.message.suggested_replies:

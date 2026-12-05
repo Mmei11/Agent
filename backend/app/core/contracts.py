@@ -51,6 +51,8 @@ class RespondMessage(BaseModel):
     blocks: list[ContentBlock] = Field(default_factory=list)
     question: PendingQuestion | None = None
     suggested_replies: list[str] = Field(default_factory=list)
+    follow_up_prompts: list[str] = Field(default_factory=list)
+    citations: list[dict[str, Any]] = Field(default_factory=list)
     final_result: dict[str, Any] = Field(default_factory=dict)
     task_result: dict[str, Any] = Field(default_factory=dict)
     meta: dict[str, Any] = Field(default_factory=dict)

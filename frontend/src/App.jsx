@@ -317,6 +317,7 @@ export default function App() {
   // 流式期间的当前节点，以及刚收到、需要做打字机效果的消息下标。
   const [currentNode, setCurrentNode] = useState("");
   const [animatedIndex, setAnimatedIndex] = useState(-1);
+  const [expandedCitations, setExpandedCitations] = useState({});
   // 反馈提交状态："" → submitting → done / error
   const [feedbackStatus, setFeedbackStatus] = useState("");
   // 记忆弹层：打开时才请求，避免每轮都拉一次。
@@ -470,6 +471,9 @@ export default function App() {
   const missing = state?.missing_fields || [];
   const pendingQuestion = state?.pending_question || null;
   const suggestedReplies = state?.suggested_replies || [];
+  const lastAgentMessage = [...messages].reverse().find((m) => m.role === "agent");
+  const followUpPrompts =
+    state?.respond_message?.follow_up_prompts || lastAgentMessage?.follow_up_prompts || [];
   // 追问上限由当前临床协议决定；默认 3，儿科/头痛/腹痛为 4。
   const maxFollowups = state?.max_followups || 3;
   const followupCount = Math.min(state?.followup_count || 0, maxFollowups);
@@ -1319,32 +1323,69 @@ export default function App() {
                           >
                             {item.role === "agent" && item.blocks?.length > 0 ? (
                               <div className="respond-blocks">
-                                {item.blocks.map((block, bIdx) => (
-                                  <div
-                                    key={bIdx}
-                                    className={`respond-block respond-block-${block.type || "text"}`}
-                                  >
-                                    {block.title && (
-                                      <div className="respond-block-title">{block.title}</div>
-                                    )}
-                                    {block.items?.length > 0 ? (
-                                      <ul className="respond-block-list">
-                                        {block.items.map((sub, sIdx) => (
-                                          <li key={sIdx}>{sub}</li>
-                                        ))}
-                                      </ul>
-                                    ) : (
-                                      <div>
-                                        {block.condition && (
-                                          <span className="respond-condition">
-                                            {block.condition}：
+                                {item.citations?.length > 0 && (
+                                  <div className="citation-card">
+                                    <div className="citation-header">
+                                      <span>参考 {item.citations.length} 篇资料</span>
+                                      <button
+                                        type="button"
+                                        className="citation-toggle"
+                                        onClick={() =>
+                                          setExpandedCitations((prev) => ({
+                                            ...prev,
+                                            [index]: !prev[index],
+                                          }))
+                                        }
+                                      >
+                                        {expandedCitations[index] ? "收起资料" : "展开全部"}
+                                      </button>
+                                    </div>
+                                    <ul className="citation-list">
+                                      {(expandedCitations[index]
+                                        ? item.citations
+                                        : item.citations.slice(0, 2)
+                                      ).map((cit, cIdx) => (
+                                        <li key={cIdx} className="citation-item">
+                                          <span className="citation-idx">{cIdx + 1}.</span>
+                                          <span className="citation-title">
+                                            {cit.title || cit.source_title}
                                           </span>
-                                        )}
-                                        <span>{block.content}</span>
-                                      </div>
-                                    )}
+                                          <span className="citation-tag">
+                                            {cit.verified ? "已核对" : "待审核"}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
                                   </div>
-                                ))}
+                                )}
+                                {item.blocks
+                                  .filter((block) => block.type !== "citation")
+                                  .map((block, bIdx) => (
+                                    <div
+                                      key={bIdx}
+                                      className={`respond-block respond-block-${block.type || "text"}`}
+                                    >
+                                      {block.title && (
+                                        <div className="respond-block-title">{block.title}</div>
+                                      )}
+                                      {block.items?.length > 0 ? (
+                                        <ul className="respond-block-list">
+                                          {block.items.map((sub, sIdx) => (
+                                            <li key={sIdx}>{sub}</li>
+                                          ))}
+                                        </ul>
+                                      ) : (
+                                        <div>
+                                          {block.condition && (
+                                            <span className="respond-condition">
+                                              {block.condition}：
+                                            </span>
+                                          )}
+                                          <span>{block.content}</span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
                                 {item.question && (
                                   <div className="respond-question-card">
                                     <div className="respond-question-title">
@@ -1355,6 +1396,9 @@ export default function App() {
                                     )}
                                   </div>
                                 )}
+                                <div className="respond-disclaimer">
+                                  内容由 AI 生成仅供参考，持续不适请及时就医
+                                </div>
                               </div>
                             ) : (
                               <AgentText
@@ -1379,6 +1423,21 @@ export default function App() {
                           disabled={loading || restoring}
                         >
                           {reply}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {!loading && !pendingQuestion && mode === "health_qa" && followUpPrompts.length > 0 && (
+                    <div className="reply-chips followup-prompt-chips">
+                      {followUpPrompts.map((prompt) => (
+                        <button
+                          key={prompt}
+                          className="reply-chip followup-prompt-chip"
+                          onClick={() => handleSend(prompt)}
+                          disabled={loading || restoring}
+                        >
+                          {prompt}
                         </button>
                       ))}
                     </div>

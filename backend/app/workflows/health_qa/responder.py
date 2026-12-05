@@ -125,6 +125,50 @@ def _protocol_copy(
     return assessment, possible_causes, advice, warning
 
 
+def _default_follow_up_prompts(skill_name: str, case: ClinicalCase) -> list[str]:
+    if skill_name == "pediatric_fever":
+        return ["物理降温怎么做更安全？", "什么情况需要马上去急诊？"]
+    if skill_name == "headache":
+        if case.associated:
+            return ["头痛伴症状怎么缓解？", "这种情况需要去医院吗？"]
+        return ["头痛怎么先缓解一下？", "头痛需要去医院吗？"]
+    if skill_name == "abdominal_pain":
+        return ["腹痛期间饮食要注意什么？", "什么表现需要立刻就医？"]
+    return ["平时怎么护理缓解？", "什么情况需要去医院？"]
+
+
+def _extract_citations(
+    tool_results: dict[str, Any], *, department_intent: bool
+) -> list[dict[str, Any]]:
+    citations: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    tool_order = ["guideline_retrieve"]
+    if department_intent:
+        tool_order.insert(0, "department_route")
+    for name in tool_order:
+        hits = (tool_results.get(name) or {}).get("hits") or []
+        for hit in hits:
+            source = hit.get("source") or {}
+            title = str(hit.get("title") or source.get("title") or "").strip()
+            source_title = str(source.get("title") or "").strip()
+            key = f"{title}|{source_title}"
+            if not title or key in seen:
+                continue
+            seen.add(key)
+            citations.append(
+                {
+                    "title": title,
+                    "source_title": source_title,
+                    "url": str(source.get("url") or ""),
+                    "verified": bool(source.get("verified")),
+                    "review_status": str(source.get("review_status") or "pending"),
+                }
+            )
+            if len(citations) >= 5:
+                return citations
+    return citations
+
+
 def _format_source_note(hit: dict[str, Any]) -> str:
     source = hit.get("source") or {}
     title = source.get("title") or source.get("id") or hit.get("title") or ""
@@ -202,6 +246,7 @@ def build_answer_first_plan(
     """构建 R2 回答 Plan：初步判定 + 可能原因 + 建议方案 + 安全提示 + 潜在风险可选问题。"""
     summary = _case_summary(case)
     assessment, possible_causes, advice, warning = _protocol_copy(skill_name, summary)
+    follow_up_prompts = _default_follow_up_prompts(skill_name, case)
     chosen_question = question
     chosen_disposition = disposition or "routine"
     llm_mode = os.getenv("USE_MODEL") == "1" if use_model is None else use_model
@@ -231,6 +276,12 @@ def build_answer_first_plan(
             ]
             warning = llm_plan.warning
             chosen_disposition = llm_plan.disposition or chosen_disposition
+            if llm_plan.follow_up_prompts:
+                follow_up_prompts = [
+                    str(item).strip()
+                    for item in llm_plan.follow_up_prompts
+                    if str(item).strip()
+                ][:2]
 
             if pending_question:
                 chosen_question = dict(pending_question)
@@ -288,6 +339,7 @@ def build_answer_first_plan(
     elif guideline_hits:
         source_note = _format_source_note(guideline_hits[0])
 
+    citations = _extract_citations(tool_results, department_intent=department_intent)
     next_step = dept_text if dept_text else (advice[-1]["content"] if advice else assessment)
     final_result = ConsultationResult(
         status="completed",
@@ -309,6 +361,8 @@ def build_answer_first_plan(
         meta={
             "status": "completed",
             "possible_causes": possible_causes,
+            "follow_up_prompts": follow_up_prompts,
+            "citations": citations,
             "department": dept_name,
             "department_text": dept_text,
             "department_intent": department_intent,
@@ -398,6 +452,8 @@ def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
         blocks=blocks,
         question=question_obj,
         suggested_replies=suggested_replies,
+        follow_up_prompts=list(plan.meta.get("follow_up_prompts") or []),
+        citations=list(plan.meta.get("citations") or []),
         final_result=final_result,
         meta=dict(plan.meta.get("extra_meta") or {}),
     )

@@ -53,6 +53,10 @@ class HealthQAAnswerPlan(BaseModel):
         default=None,
         description="need_question=true 时给出的最多 1 个风险排查问题",
     )
+    follow_up_prompts: list[str] = Field(
+        default_factory=list,
+        description="2 个基于多轮完整上下文的用户视角后续提问胶囊",
+    )
     disposition: Literal["routine", "self_care", "urgent", "unknown"] = "routine"
 
 

@@ -198,6 +198,7 @@ def test_llm_responder_controls_optional_risk_question(monkeypatch):
                 warning="若呕吐加重或出现视物模糊，请立即就医。",
                 need_question=False,
                 question=None,
+                follow_up_prompts=["头痛伴恶心怎么缓解？", "这种情况需要去医院吗？"],
                 disposition="routine",
             ),
             LLMResult(
@@ -217,7 +218,16 @@ def test_llm_responder_controls_optional_risk_question(monkeypatch):
         case=case,
         collected_facts={"主要症状": ["头痛"], "伴随表现": ["恶心"]},
         missing_fields=["部位"],
-        tool_results={},
+        tool_results={
+            "guideline_retrieve": {
+                "hits": [
+                    {
+                        "title": "头痛就诊准备",
+                        "source": {"title": "项目归纳的分诊原则", "verified": True, "review_status": "source_mapped"},
+                    }
+                ]
+            }
+        },
         department_intent=False,
         user_message="有恶心",
         turn_id=2,
@@ -225,3 +235,6 @@ def test_llm_responder_controls_optional_risk_question(monkeypatch):
     assert plan.question is None
     assert len(plan.meta["possible_causes"]) == 1
     assert "恶心" in plan.assessment
+    assert plan.meta["follow_up_prompts"] == ["头痛伴恶心怎么缓解？", "这种情况需要去医院吗？"]
+    assert len(plan.meta["citations"]) == 1
+    assert plan.meta["citations"][0]["title"] == "头痛就诊准备"
