@@ -35,6 +35,8 @@ dependencies = [
     "sse-starlette==3.6.0",
     # FastAPI 接收 multipart 上传（报告/药盒文件）。
     "python-multipart==0.0.33",
+    "pypdf>=7.2.0",
+    "python-docx>=1.2.0",
 ]
 
 # 开发和测试时使用的依赖组，不属于上面的核心运行依赖。

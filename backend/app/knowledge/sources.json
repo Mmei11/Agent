@@ -58,5 +58,29 @@
     "url": "https://www.who.int/publications/i/item/9789241548373",
     "retrieved_at": "2026-11-16",
     "verified_by": "项目组·公开文件核对"
+  },
+  {
+    "id": "src-nhc-health-guide-2025",
+    "title": "常见症状科学认知与分层就医科普指南",
+    "issuer": "国家卫生健康委员会 / 国家疾病预防控制局公开科普汇总",
+    "year": 2025,
+    "note": "发热、呼吸道感染、腹痛腹泻、皮疹、胸闷等常见症状的科普认知、居家安全护理与分级就医指征；不构成具体用药或诊断建议。",
+    "verified": true,
+    "review_status": "source_mapped",
+    "url": "https://www.nhc.gov.cn/",
+    "retrieved_at": "2026-12-05",
+    "verified_by": "项目组·公开文件核对"
+  },
+  {
+    "id": "src-cma-patient-guide-2025",
+    "title": "常见急慢性症状患者科普与院前护理建议",
+    "issuer": "中华医学会公开健康科普与急诊分诊原则汇总",
+    "year": 2025,
+    "note": "头痛、头晕眩晕、腹痛、尿路感染、胸闷等症状的院前自我观察、护理注意事项与就诊前准备；具体诊疗以线下医师面诊为准。",
+    "verified": true,
+    "review_status": "source_mapped",
+    "url": "https://www.cma.org.cn/",
+    "retrieved_at": "2026-12-05",
+    "verified_by": "项目组·公开文件核对"
   }
 ]
