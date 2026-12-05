@@ -41,6 +41,49 @@ function formatDuration(ms) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+const ACTION_LABELS = {
+  call_tool: "调用知识工具",
+  answer: "直接组织答复",
+  followup: "补充关键追问",
+  general: "通用健康回复",
+};
+
+const TOOL_LABELS = {
+  guideline_retrieve: "医学指南检索",
+  department_route: "科室分诊匹配",
+  red_flag_check: "红旗急症核查",
+};
+
+function formatSummary(summary, fallbackHint = "") {
+  if (!summary) return fallbackHint;
+  if (typeof summary === "string") return summary.trim() || fallbackHint;
+  if (typeof summary !== "object") return String(summary);
+
+  const parts = [];
+  if (summary.risk_level) {
+    parts.push(`初筛结果：${summary.risk_level === "safe" ? "未见急症红旗" : summary.risk_level}`);
+  }
+  if (summary.skill) {
+    parts.push(`匹配协议：${summary.skill}`);
+  }
+  if (summary.final_action) {
+    parts.push(`策略：${ACTION_LABELS[summary.final_action] || summary.final_action}`);
+  }
+  if (summary.called) {
+    const toolName = Array.isArray(summary.called)
+      ? summary.called.map((t) => TOOL_LABELS[t] || t).join("、")
+      : TOOL_LABELS[summary.called] || String(summary.called);
+    parts.push(`工具：${toolName}`);
+  }
+  if (summary.boundary_level) {
+    parts.push(`安全核验：${summary.boundary_level === "safe" ? "通过" : summary.boundary_level}`);
+  }
+  if (summary.result_status && !summary.boundary_level) {
+    parts.push(`状态：${summary.result_status}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : fallbackHint;
+}
+
 /**
  * Agent 思考过程时间线卡片：
  * - isLive=true 时默认展开，展示实时呼吸动效与当前步态；
@@ -93,8 +136,8 @@ export default function ThinkingTimeline({ steps, isLive = false, totalMs = 0 })
         <ol className="thinking-timeline">
           {steps.map((step, idx) => {
             const meta = THINKING_NODE_META[step.node] || {};
-            const label = meta.label || step.label || step.node;
-            const detail = step.summary || meta.hint || "";
+            const label = String(meta.label || step.label || step.node || "");
+            const detail = formatSummary(step.summary, meta.hint || "");
             const stepDuration = formatDuration(step.durationMs);
 
             return (
