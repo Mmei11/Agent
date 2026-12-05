@@ -125,6 +125,10 @@ def _run_single_source(
             )
         evidences: list[EvidenceItem] = []
         for hit in outcome.data.get("hits") or []:
+            # 过滤掉纯二元组擦边误召回的低相关性指南（如 0.35 分的无关条目）
+            score = hit.get("score")
+            if score is not None and float(score) < 0.55:
+                continue
             src = hit.get("source") or {}
             raw_title = str(hit.get("title") or "指南条目")
             # 去掉长标题前缀中的 "1 章节 - " 重复层级，保留清晰可读部分

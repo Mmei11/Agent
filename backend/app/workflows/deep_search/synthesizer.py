@@ -52,15 +52,23 @@ def _sync_citations_with_body(
     body_text: str,
 ) -> tuple[str, list[dict]]:
     """只保留正文中实际引用到的证据，并按首次出现顺序重编号为 [1]..[N]。"""
+_META_BRACKET_RE = re.compile(r"\s*\[[^\]]*[\u4e00-\u9fff]+[^\]]*\]")
+
+
+def _sync_citations_with_body(
+    candidates: list[EvidenceItem],
+    body_text: str,
+) -> tuple[str, list[dict]]:
+    """只保留正文中实际引用到的证据，并按首次出现顺序重编号为 [1]..[N]。
+
+    如果正文认为候选资料均不相关、没有引用任何编号，则返回空 citations，绝不强行硬塞。
+    """
+    cleaned_body = _META_BRACKET_RE.sub("", body_text or "")
     seen_old: list[int] = []
-    for m in _BRACKET_CITE_RE.finditer(body_text or ""):
+    for m in _BRACKET_CITE_RE.finditer(cleaned_body):
         num = int(m.group(1))
         if 1 <= num <= len(candidates) and num not in seen_old:
             seen_old.append(num)
-
-    # 若模型漏写角标，兜底关联前 min(3, len) 篇并在末段附角标
-    if not seen_old and candidates:
-        seen_old = list(range(1, min(3, len(candidates)) + 1))
 
     old_to_new = {old: new for new, old in enumerate(seen_old, start=1)}
 
@@ -69,7 +77,7 @@ def _sync_citations_with_body(
         new = old_to_new.get(old)
         return f"[{new}]" if new is not None else ""
 
-    synced_text = _BRACKET_CITE_RE.sub(_replace, body_text or "")
+    synced_text = _BRACKET_CITE_RE.sub(_replace, cleaned_body)
     synced_text = re.sub(r"[ \t]+\n", "\n", synced_text).strip()
 
     citations: list[dict] = []
@@ -134,7 +142,7 @@ def synthesize_brief(
 
     candidates = _select_diverse_evidences(all_evidences, limit=_MAX_CITED_DOCS)
 
-    if not candidates or os.getenv("USE_MODEL", "0") != "1":
+    if os.getenv("USE_MODEL", "0") != "1":
         raw_text = _format_rule_brief(user_message, candidates, failed_sources)
         synced_text, citations = _sync_citations_with_body(candidates, raw_text)
         return {
@@ -151,17 +159,21 @@ def synthesize_brief(
             },
         }
 
-    evidence_context = "\n".join(
-        f"[{idx}] ({_source_tag(item)}·{item.source}) {item.title} | 标识:{', '.join(item.identifiers) or '无'} | 要点:{item.snippet}"
-        for idx, item in enumerate(candidates, start=1)
+    evidence_context = (
+        "\n".join(
+            f"[{idx}] ({_source_tag(item)}·{item.source}) {item.title} | 标识:{', '.join(item.identifiers) or '无'} | 要点:{item.snippet}"
+            for idx, item in enumerate(candidates, start=1)
+        )
+        if candidates
+        else "（本次未检索到高度匹配的外部或本地文献，请直接基于权威医学/营养学共识解答，勿标注任何数字角标。）"
     )
     system_prompt = (
-        "你是专业、自然且有温度的医疗循证助手（深度搜索模式）。请严格依据下方 `[1]..[N]` 编号资料撰写简短干练的中文研究要点。\n"
+        "你是专业、自然且有温度的医疗循证助手（深度搜索模式）。请撰写简短干练的中文研究要点。\n"
         "硬性要求：\n"
         "1. **自然切入开头**（1-2句话）：**严禁使用“你好”、“你好呀”、“您好”等固定寒暄开头**，也不要说“基于检索式”等机器腔；请直接针对用户问题给出核心结论或温和共情引入，句式随问题自然变化。\n"
-        "2. **精简干练正文**：总字数控制在 **350-550 字**！只分 **2-3 个小节**（使用 `### 一、...`、`### 二、...`），每节用 `- **重点词**：简短说明 [编号]` 分点提炼，直击要害，**绝不照抄原文长段**。\n"
-        "3. **严格引用**：只能引用下方提供的 `[1]`..`[N]` 编号，**禁止编造编号或 PMID/DOI/NCT**，**禁止在正文末尾列“参考文献”清单**（右侧抽屉会自动展示）。\n"
-        "4. **安全边界**：结尾用一句贴心提醒收尾（不构成确诊或处方，不适及时线下就医）。"
+        "2. **精简干练正文**：总字数控制在 **350-550 字**！只分 **2-3 个小节**（使用 `### 一、...`、`### 二、...`），每节用 `- **重点词**：简短说明` 分点提炼，直击要害，**绝不照抄原文长段**。\n"
+        "3. **相关性与严格引用**：下方资料仅作参考。**只有当某条资料与用户问题直接相关时，才在对应句末标注 `[1]`..`[N]`**；如果资料与问题主题无关，**请直接忽略，绝对不要强行引用，也绝对不要输出 `[未直接编号...]`、`[常识]` 等任何中文说明型方括号**！方括号内只能是纯数字或完全不写。\n"
+        "4. **禁止文末参考文献**与**安全边界**：不要在正文末尾列参考文献清单；结尾用一句贴心提醒收尾（不构成确诊或处方，不适及时线下就医）。"
     )
     user_prompt = f"用户问题：{user_message}\n\n可引用资料：\n{evidence_context}"
 

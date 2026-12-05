@@ -162,3 +162,18 @@ def test_sync_citations_matches_body_and_caps_at_five():
     assert synced_text == "核心结论见 [1]，另一点见 [2]。"
     assert [c["title"] for c in citations] == ["Doc 3", "Doc 1"]
     assert [c["index"] for c in citations] == [1, 2]
+
+
+def test_sync_citations_returns_empty_when_body_cites_nothing_and_strips_meta_brackets():
+    from backend.app.workflows.deep_search.executor import EvidenceItem
+    from backend.app.workflows.deep_search.synthesizer import _sync_citations_with_body
+
+    candidates = [
+        EvidenceItem(source="MedlinePlus", title="High Blood Pressure", snippet="s", identifiers=[])
+    ]
+    synced_text, citations = _sync_citations_with_body(
+        candidates,
+        "优质蛋白打底 [未直接编号，但属营养学共识基础]。",
+    )
+    assert synced_text == "优质蛋白打底。"
+    assert citations == []

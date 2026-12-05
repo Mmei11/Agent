@@ -3,6 +3,7 @@ import React from "react";
 function cleanResidualMarkup(text) {
   return String(text || "")
     .replace(/<[^>]+>/g, "")
+    .replace(/\s*\[[^\]]*[\u4e00-\u9fff]+[^\]]*\]/g, "")
     .replace(/\[\s*\]/g, "")
     .replace(/[,，]\s*(?=[。：:;；])/g, "");
 }

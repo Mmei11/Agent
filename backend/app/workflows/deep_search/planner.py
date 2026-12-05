@@ -41,6 +41,12 @@ _TERM_MAP = (
     ("腹泻", "diarrhea"),
     ("皮疹", "skin rash"),
     ("尿路感染", "urinary tract infection"),
+    ("早餐", "healthy breakfast nutrition"),
+    ("怎么吃", "healthy diet nutrition"),
+    ("饮食", "healthy diet nutrition"),
+    ("营养", "nutrition balanced diet"),
+    ("失眠", "insomnia sleep hygiene"),
+    ("睡眠", "sleep health"),
 )
 
 
@@ -144,7 +150,7 @@ def plan_search(user_message: str) -> SearchPlan:
         "- drug_name: 若涉及具体药品，填英文通用名（如 metformin），否则 null。"
     )
     try:
-        result = chat_structured(
+        plan, _ = chat_structured(
             [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_message},
@@ -153,7 +159,6 @@ def plan_search(user_message: str) -> SearchPlan:
             model=fast_model(),
             temperature=0.0,
         )
-        plan = result.parsed
         if not plan.sources:
             plan.sources = fallback.sources
         return plan
