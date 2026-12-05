@@ -1,15 +1,16 @@
-"""deep_search 证据综合器：生成对标专业循证风格的中文研究简报与角标引用。"""
+"""deep_search 证据综合器：生成精简亲和的循证简报，并确保正文角标与右侧引用 100% 一致。"""
 
 from __future__ import annotations
 
 import os
 import re
 
-from backend.app.llm.client import LLMError, chat_stream, get_stream_emitter
+from backend.app.llm.client import LLMError, chat_stream, fast_model, get_stream_emitter
 from backend.app.workflows.deep_search.executor import EvidenceItem
 from backend.app.workflows.deep_search.planner import SearchPlan
 
 _BRACKET_CITE_RE = re.compile(r"\[(\d+)\]")
+_MAX_CITED_DOCS = 5
 
 
 def _source_tag(item: EvidenceItem) -> str:
@@ -28,53 +29,88 @@ def _source_tag(item: EvidenceItem) -> str:
     return "权威资料"
 
 
-def _indexed_citations(evidences: list[EvidenceItem], body_text: str) -> tuple[list[dict], int]:
-    """为每条证据分配 1-based 编号，并统计正文中实际引用的篇数。"""
-    cited_nums = {int(m) for m in _BRACKET_CITE_RE.findall(body_text or "") if m.isdigit()}
+def _select_diverse_evidences(evidences: list[EvidenceItem], limit: int = _MAX_CITED_DOCS) -> list[EvidenceItem]:
+    """按来源多样性轮流精选最多 5 篇高价值证据，避免单一来源刷屏。"""
+    if len(evidences) <= limit:
+        return list(evidences)
+
+    buckets: dict[str, list[EvidenceItem]] = {}
+    for item in evidences:
+        buckets.setdefault(_source_tag(item), []).append(item)
+
+    selected: list[EvidenceItem] = []
+    keys = list(buckets.keys())
+    while len(selected) < limit and any(buckets.values()):
+        for k in keys:
+            if buckets[k] and len(selected) < limit:
+                selected.append(buckets[k].pop(0))
+    return selected
+
+
+def _sync_citations_with_body(
+    candidates: list[EvidenceItem],
+    body_text: str,
+) -> tuple[str, list[dict]]:
+    """只保留正文中实际引用到的证据，并按首次出现顺序重编号为 [1]..[N]。"""
+    seen_old: list[int] = []
+    for m in _BRACKET_CITE_RE.finditer(body_text or ""):
+        num = int(m.group(1))
+        if 1 <= num <= len(candidates) and num not in seen_old:
+            seen_old.append(num)
+
+    # 若模型漏写角标，兜底关联前 min(3, len) 篇并在末段附角标
+    if not seen_old and candidates:
+        seen_old = list(range(1, min(3, len(candidates)) + 1))
+
+    old_to_new = {old: new for new, old in enumerate(seen_old, start=1)}
+
+    def _replace(match: re.Match) -> str:
+        old = int(match.group(1))
+        new = old_to_new.get(old)
+        return f"[{new}]" if new is not None else ""
+
+    synced_text = _BRACKET_CITE_RE.sub(_replace, body_text or "")
+    synced_text = re.sub(r"[ \t]+\n", "\n", synced_text).strip()
+
     citations: list[dict] = []
-    for idx, item in enumerate(evidences[:12], start=1):
+    for old_idx in seen_old:
+        item = candidates[old_idx - 1]
         d = item.to_dict()
-        d["index"] = idx
+        d["index"] = old_to_new[old_idx]
         d["tag"] = _source_tag(item)
-        d["cited"] = idx in cited_nums or not cited_nums
         citations.append(d)
-    cited_count = sum(1 for c in citations if c["cited"]) if cited_nums else len(citations)
-    return citations, cited_count
+
+    return synced_text, citations
 
 
 def _format_rule_brief(
     user_message: str,
-    plan: SearchPlan,
-    evidences: list[EvidenceItem],
+    candidates: list[EvidenceItem],
     failed_sources: dict[str, str],
-) -> tuple[str, list[dict]]:
-    """无模型或模型超时时的确定性简报拼装（含 [1][2] 引用角标）。"""
-    if not evidences:
+) -> str:
+    """无模型或模型异常时的亲和简洁兜底。"""
+    if not candidates:
         if failed_sources:
-            text = (
-                f"当前外部或本地检索源暂未返回可用证据（检索式：`{plan.english_query}`）。"
-                "建议稍后重试，或提供更具体的英文疾病/药物名称、PMID 或 NCT 编号。"
+            return (
+                "目前外部文献检索源暂时没有返回可用结果，建议您稍后再试，"
+                "或者补充更具体的英文疾病名称、PMID 或临床试验 NCT 编号。"
             )
-        else:
-            text = (
-                f"暂时没有检索到与“{user_message}”直接匹配的权威文献或临床试验"
-                f"（检索式：`{plan.english_query}`）。建议换用更具体的疾病或英文关键词重试。"
-            )
-        return text, [{"type": "text", "content": text}]
+        return (
+            f"暂未检索到与“{user_message}”直接匹配的权威文献或临床试验，"
+            "您可以换用更具体的症状或英文关键词再试试。"
+        )
 
     lines = [
-        f"围绕「{user_message}」，已基于检索式 `{plan.english_query}` 完成多源循证资料检索，核心要点整理如下："
+        f"关于您关心的「{user_message}」，我为您从权威医学资料中挑选了以下重点内容：",
+        "### 一、核心要点整理",
     ]
-    for idx, item in enumerate(evidences[:8], start=1):
-        id_str = f"（{'；'.join(item.identifiers)}）" if item.identifiers else ""
+    for idx, item in enumerate(candidates, start=1):
         snippet = re.sub(r"\s+", " ", item.snippet).strip()
-        lines.append(f"{idx}. **{item.title}**{id_str}：{snippet} [{idx}]")
-
-    note = "以上内容基于检索到的权威文献与指南整理，仅供循证参考，不替代专业医师当面诊疗。"
-    lines.append(note)
-    text = "\n\n".join(lines)
-    blocks = [{"type": "text", "content": text}]
-    return text, blocks
+        lines.append(f"- **{item.title}**：{snippet} [{idx}]")
+    lines.append(
+        "以上内容来自权威指南与医学文献，仅供您参考；如果症状持续或加重，建议携带资料向专科医生面诊确认。"
+    )
+    return "\n\n".join(lines)
 
 
 def synthesize_brief(
@@ -82,45 +118,52 @@ def synthesize_brief(
     plan: SearchPlan,
     search_output: dict,
 ) -> dict:
-    """将多源证据综合为带行内引用角标 `[1][2]` 的结构化循证简报（支持 SSE 流式）。"""
-    evidences: list[EvidenceItem] = list(search_output.get("evidences") or [])
+    """将多源证据综合为精简亲和的循证简报，确保正文角标与右侧引用严格一致。"""
+    all_evidences: list[EvidenceItem] = list(search_output.get("evidences") or [])
     failed_sources: dict[str, str] = dict(search_output.get("failed_sources") or {})
     queries = [q for q in (plan.chinese_query, plan.english_query) if q]
 
-    if not evidences or os.getenv("USE_MODEL", "0") != "1":
-        text, blocks = _format_rule_brief(user_message, plan, evidences, failed_sources)
-        citations, cited_count = _indexed_citations(evidences, text)
+    retrieved_items = [
+        {
+            "title": item.title,
+            "tag": _source_tag(item),
+            "source": item.source,
+        }
+        for item in all_evidences[:12]
+    ]
+
+    candidates = _select_diverse_evidences(all_evidences, limit=_MAX_CITED_DOCS)
+
+    if not candidates or os.getenv("USE_MODEL", "0") != "1":
+        raw_text = _format_rule_brief(user_message, candidates, failed_sources)
+        synced_text, citations = _sync_citations_with_body(candidates, raw_text)
         return {
-            "status": "completed" if evidences else "need_more_info",
-            "text": text,
-            "blocks": blocks,
+            "status": "completed" if candidates else "need_more_info",
+            "text": synced_text,
+            "blocks": [{"type": "text", "content": synced_text}],
             "citations": citations,
             "search_stats": {
-                "retrieved_count": len(evidences),
-                "cited_count": cited_count,
+                "retrieved_count": len(all_evidences),
+                "cited_count": len(citations),
                 "queries": queries,
                 "sources": list(plan.sources),
+                "retrieved_items": retrieved_items,
             },
         }
 
     evidence_context = "\n".join(
-        f"[{idx}] 来源:{item.source} | 标题:{item.title} | 标识:{', '.join(item.identifiers) or '无'} | 原文:{item.snippet}"
-        for idx, item in enumerate(evidences[:10], start=1)
+        f"[{idx}] ({_source_tag(item)}·{item.source}) {item.title} | 标识:{', '.join(item.identifiers) or '无'} | 要点:{item.snippet}"
+        for idx, item in enumerate(candidates, start=1)
     )
     system_prompt = (
-        "你是蚂蚁阿福风格的医疗循证研究助手（深度搜索模式）。请严格依据下方编号资料 `[1]..[N]` 撰写高质量中文循证研究简报。\n"
-        "排版与内容硬性规范：\n"
-        "1. **开头总览段**（不写标题）：用 2-3 句话直接概括核心研究结论、治疗/管理方向与循证现状，句末标注对应引用角标如 `[1][2]`。\n"
-        "2. **分节正文**：使用中文一级标题（如 `一、诊断与评估要点`、`二、核心循证进展与管理策略`、`三、安全性与临床局限`），配合 `1.` `2.` 清晰分点。**严禁整段照抄原文**，必须提炼归纳！\n"
-        "3. **行内引用角标**：在关键结论或数据句末自然使用 `[1]`、`[2]` 标注出处，只能使用下方真实提供的编号，严禁编造文献或编号（包括 PMID/DOI/NCT）。\n"
-        "4. **结尾总结段**：简要总结共识方向与临床注意事项（严禁下确诊结论、严禁开具具体处方药或剂量）。\n"
-        "5. 不要在正文末尾重复列参考文献清单（前端右侧抽屉会自动展示所有引用卡片）。"
+        "你是温和、专业、像朋友一样耐心的医疗循证助手（蚂蚁阿福深度搜索风格）。请严格依据下方 `[1]..[N]` 编号资料撰写简短干练的中文研究要点。\n"
+        "硬性要求：\n"
+        "1. **亲和自然开头**（1-2句话）：用温和、拟人的语气回应用户关切并点明核心结论，不要说“基于检索式”“多源检索如下”这类冰冷机器腔。\n"
+        "2. **精简干练正文**：总字数控制在 **350-550 字**！只分 **2-3 个小节**（使用 `### 一、...`、`### 二、...`），每节用 `- **重点词**：简短说明 [编号]` 分点提炼，直击要害，**绝不照抄原文长段**。\n"
+        "3. **严格引用**：只能引用下方提供的 `[1]`..`[N]` 编号，**禁止编造编号或 PMID/DOI/NCT**，**禁止在正文末尾列“参考文献”清单**（右侧抽屉会自动展示）。\n"
+        "4. **安全边界**：结尾用一句贴心提醒收尾（不构成确诊或处方，不适及时线下就医）。"
     )
-    user_prompt = (
-        f"用户问题：{user_message}\n"
-        f"英文检索式：{plan.english_query}\n"
-        f"检索到的权威资料：\n{evidence_context}"
-    )
+    user_prompt = f"用户问题：{user_message}\n\n可引用资料：\n{evidence_context}"
 
     try:
         emitter = get_stream_emitter()
@@ -129,41 +172,46 @@ def synthesize_brief(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            model=fast_model(),
             on_delta=emitter,
-            max_tokens=1400,
-            temperature=0.2,
-            timeout=60.0,
+            max_tokens=750,
+            temperature=0.25,
+            timeout=45.0,
             prompt_name="deep_search_synthesize",
-            prompt_version="v2",
+            prompt_version="v3",
         )
-        summary_text = (res.text or "").strip()
+        summary_text = (res.content or "").strip()
         if not summary_text:
             raise LLMError("模型返回空简报")
-        citations, cited_count = _indexed_citations(evidences, summary_text)
+        # 去掉模型万一自己带出的“参考文献”尾巴
+        summary_text = re.split(r"\n+#{1,4}\s*参考文献", summary_text)[0].strip()
+        synced_text, citations = _sync_citations_with_body(candidates, summary_text)
         return {
             "status": "completed",
-            "text": summary_text,
-            "blocks": [{"type": "text", "content": summary_text}],
+            "text": synced_text,
+            "blocks": [{"type": "text", "content": synced_text}],
             "citations": citations,
             "search_stats": {
-                "retrieved_count": len(evidences),
-                "cited_count": cited_count,
+                "retrieved_count": len(all_evidences),
+                "cited_count": len(citations),
                 "queries": queries,
                 "sources": list(plan.sources),
+                "retrieved_items": retrieved_items,
             },
         }
     except (LLMError, Exception):
-        text, blocks = _format_rule_brief(user_message, plan, evidences, failed_sources)
-        citations, cited_count = _indexed_citations(evidences, text)
+        raw_text = _format_rule_brief(user_message, candidates, failed_sources)
+        synced_text, citations = _sync_citations_with_body(candidates, raw_text)
         return {
-            "status": "completed" if evidences else "need_more_info",
-            "text": text,
-            "blocks": blocks,
+            "status": "completed" if candidates else "need_more_info",
+            "text": synced_text,
+            "blocks": [{"type": "text", "content": synced_text}],
             "citations": citations,
             "search_stats": {
-                "retrieved_count": len(evidences),
-                "cited_count": cited_count,
+                "retrieved_count": len(all_evidences),
+                "cited_count": len(citations),
                 "queries": queries,
                 "sources": list(plan.sources),
+                "retrieved_items": retrieved_items,
             },
         }

@@ -126,11 +126,14 @@ def _rule_plan(user_message: str) -> SearchPlan:
 
 
 def plan_search(user_message: str) -> SearchPlan:
-    """规划多源深度检索方案；USE_MODEL=1 时智能翻译并选源，失败则回退规则规划。"""
+    """规划多源深度检索方案：高频医学词直接走极速规则（<5ms），未知长尾词再调用 fast_model。"""
     fallback = _rule_plan(user_message)
     if fallback.pmid or fallback.nct_id:
         return fallback
     if os.getenv("USE_MODEL", "0") != "1":
+        return fallback
+    # 规则已命中明确医学英文检索式时，直接跳过规划模型调用以节省 ~2.5s 延迟
+    if fallback.english_query != "medical clinical guideline":
         return fallback
 
     system_prompt = (

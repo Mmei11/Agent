@@ -59,13 +59,121 @@ function formatSummary(summary) {
 }
 
 /**
- * 极简 Claude 风格 Thinking... 组件：
- * - 进行中：只展示一行柔和脉冲的 `Thinking...`；
- * - 完成后：默认收起为一行浅灰 `Thought for Xs ›`，点击可展开查看简洁文本列表。
+ * 思考过程展示组件：
+ * - `mode === "deep_search"`：1:1 对标蚂蚁阿福「已深度思考（用时Xs）」折叠时间线（含检索关键词胶囊 + 检索文献列表）；
+ * - 其他模式（如 `health_qa`）：保持极简 Claude 风格 `Thinking...` / `Thought for Xs ›`。
  */
-export default function ThinkingTimeline({ steps, isLive = false, totalMs = 0 }) {
+export default function ThinkingTimeline({
+  steps,
+  isLive = false,
+  totalMs = 0,
+  mode = "health_qa",
+  searchStats = null,
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [showAllDocs, setShowAllDocs] = useState(false);
 
+  const computedTotal =
+    totalMs ||
+    (steps || []).reduce((acc, item) => acc + (Number(item.durationMs) || 0), 0);
+  const durationLabel = formatDuration(computedTotal);
+
+  // 1. 深度搜索模式：蚂蚁阿福风格高级思维链
+  if (mode === "deep_search") {
+    if (isLive) {
+      const runningStep = [...(steps || [])].reverse().find((s) => s.status === "running");
+      const liveText = runningStep
+        ? THINKING_NODE_META[runningStep.node] || runningStep.label
+        : "正在检索多源权威医学文献";
+      return (
+        <div className="af-thinking is-live">
+          <div className="af-thinking-head">
+            <span className="af-atom-icon spinning">⚛</span>
+            <span>正在深度思考（{liveText}…）</span>
+          </div>
+        </div>
+      );
+    }
+
+    const queries = searchStats?.queries || [];
+    const retrievedItems = searchStats?.retrieved_items || [];
+    const retrievedCount = searchStats?.retrieved_count ?? retrievedItems.length;
+    const visibleDocs = showAllDocs ? retrievedItems : retrievedItems.slice(0, 4);
+
+    if (!steps?.length && !retrievedItems.length) return null;
+
+    return (
+      <div className="af-thinking is-settled">
+        <button
+          type="button"
+          className="af-thinking-head af-thinking-btn"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+        >
+          <span className="af-thinking-head-left">
+            <span className="af-atom-icon">⚛</span>
+            <span>
+              已深度思考{durationLabel ? `（用时 ${durationLabel}）` : ""}
+            </span>
+          </span>
+          <span className={`af-chevron ${expanded ? "open" : ""}`}>▾</span>
+        </button>
+
+        {expanded && (
+          <div className="af-timeline">
+            {queries.length > 0 && (
+              <div className="af-tl-node">
+                <span className="af-tl-icon">🔍</span>
+                <div className="af-tl-content">
+                  <div className="af-tl-title">智能搜索已完成</div>
+                  <div className="af-query-pills">
+                    {queries.map((q, qIdx) => (
+                      <span key={qIdx} className="af-query-pill">
+                        {q}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {retrievedItems.length > 0 && (
+              <div className="af-tl-node">
+                <span className="af-tl-icon">🎓</span>
+                <div className="af-tl-content">
+                  <div className="af-tl-title">
+                    检索到 {retrievedCount} 篇相关权威内容，已完成交叉提炼
+                  </div>
+                  <ul className="af-doc-list">
+                    {visibleDocs.map((doc, dIdx) => (
+                      <li key={dIdx} className="af-doc-item">
+                        <span className="af-doc-link-icon">🔗</span>
+                        <span className="af-doc-title">{doc.title}</span>
+                        {doc.tag && <span className="af-doc-tag">{doc.tag}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                  {retrievedItems.length > 4 && (
+                    <button
+                      type="button"
+                      className="af-expand-docs"
+                      onClick={() => setShowAllDocs((prev) => !prev)}
+                    >
+                      {showAllDocs
+                        ? "收起文献列表 ▴"
+                        : `展开全部 ${retrievedItems.length} 篇资料 ▾`}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 2. 其他模式（health_qa 等）：极简 Claude 风格 Thinking...
   if (!steps || steps.length === 0) {
     return isLive ? (
       <div className="claude-thinking is-live">
@@ -75,10 +183,6 @@ export default function ThinkingTimeline({ steps, isLive = false, totalMs = 0 })
   }
 
   const runningStep = [...steps].reverse().find((s) => s.status === "running");
-  const computedTotal =
-    totalMs ||
-    steps.reduce((acc, item) => acc + (Number(item.durationMs) || 0), 0);
-  const durationLabel = formatDuration(computedTotal);
 
   if (isLive) {
     const liveLabel = runningStep

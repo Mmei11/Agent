@@ -1403,13 +1403,16 @@ export default function App() {
                                 : "问诊 Agent"}
                             </div>
                           )}
-                          {item.role === "agent" && thinkingHistory[index] && (
-                            <ThinkingTimeline
-                              steps={thinkingHistory[index].steps}
-                              totalMs={thinkingHistory[index].totalMs}
-                              isLive={false}
-                            />
-                          )}
+                          {item.role === "agent" &&
+                            item.mode !== "deep_search" &&
+                            thinkingHistory[index] && (
+                              <ThinkingTimeline
+                                steps={thinkingHistory[index].steps}
+                                totalMs={thinkingHistory[index].totalMs}
+                                mode={item.mode || "health_qa"}
+                                isLive={false}
+                              />
+                            )}
                           {item.attachments?.length > 0 && (
                             <div className="message-files">
                               {item.attachments.map((file) => (
@@ -1473,6 +1476,15 @@ export default function App() {
                                             深度搜索 · 基于权威文献与指南的综合分析
                                           </div>
                                         </button>
+                                      )}
+                                      {(thinkingHistory[index] || msgStats) && (
+                                        <ThinkingTimeline
+                                          steps={thinkingHistory[index]?.steps || []}
+                                          totalMs={thinkingHistory[index]?.totalMs || 0}
+                                          mode="deep_search"
+                                          searchStats={msgStats}
+                                          isLive={false}
+                                        />
                                       )}
                                       <DeepSearchBody
                                         text={item.text}
@@ -1576,13 +1588,19 @@ export default function App() {
                     <div className="message-row from-agent">
                       <div className="avatar agent-avatar">✳</div>
                       <div className="message-content">
-                        <div className="message-label">问诊 Agent</div>
-                        <ThinkingTimeline steps={thinkingSteps} isLive={true} />
+                        <div className="message-label">
+                          {mode !== "health_qa" ? `${MODE_LABELS[mode]} Agent` : "问诊 Agent"}
+                        </div>
+                        <ThinkingTimeline steps={thinkingSteps} isLive={true} mode={mode} />
                         {streamingText && (
                           <div className="message-bubble">
-                            <div className="respond-blocks" style={{ whiteSpace: "pre-wrap" }}>
-                              {streamingText.replace(/^###\s*/gm, "")}
-                            </div>
+                            {mode === "deep_search" ? (
+                              <DeepSearchBody text={streamingText} />
+                            ) : (
+                              <div className="respond-blocks" style={{ whiteSpace: "pre-wrap" }}>
+                                {streamingText.replace(/^###\s*/gm, "")}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>

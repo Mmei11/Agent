@@ -1,9 +1,10 @@
-"""deep_search 多源检索并发执行器与证据提取。"""
+"""deep_search 多源检索并发执行器与证据提取（含 HTML/噪声清洗与并发超时保护）。"""
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
+import html
 import re
 
 from backend.app.tools.catalog import DEFAULT_CATALOG
@@ -18,8 +19,39 @@ from backend.app.tools.registry import call_tool
 from backend.app.workflows.deep_search.planner import SearchPlan
 
 _PMID_RE = re.compile(r"\bPMID\s*[:：]?\s*(\d{6,9})\b", re.IGNORECASE)
-_DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s，。；、)）]+)")
+_DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s，。；、)）\"'\\]+)")
 _NCT_RE = re.compile(r"\b(NCT\d{8})\b", re.IGNORECASE)
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_EMPTY_CITE_RE = re.compile(r"(?:\[\d+\]\s*\[\s*\]|\[\s*\])")
+_MD_HEADING_PREFIX_RE = re.compile(r"^#{1,6}\s*")
+_IGNORE_PUBMED_TITLES = {
+    "pubmed search results",
+    "summaries",
+    "search results",
+    "results",
+    "abstract",
+}
+_SEARCH_TIMEOUT_S = 12.0
+
+
+def clean_evidence_text(text: str) -> str:
+    """清洗外部与本地文献中的 HTML 标签、Markdown 井号与空引用角标噪声。"""
+    if not text:
+        return ""
+    cleaned = html.unescape(str(text))
+    cleaned = _HTML_TAG_RE.sub("", cleaned)
+    cleaned = _EMPTY_CITE_RE.sub("", cleaned)
+    cleaned = re.sub(r"[,，]\s*(?=[。：:;；])", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def clean_evidence_title(title: str) -> str:
+    """规范化资料标题，去除 Markdown 井号、HTML 标签与冗余前后缀。"""
+    cleaned = clean_evidence_text(title)
+    cleaned = _MD_HEADING_PREFIX_RE.sub("", cleaned).strip("* ：:")
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -46,45 +78,62 @@ def _extract_pubmed_evidences(raw_text: str) -> list[EvidenceItem]:
     items: list[EvidenceItem] = []
     if not raw_text.strip():
         return items
-    # 按编号条目或双换行拆出文献块
-    blocks = re.split(r"\n(?=\d+\.\s+|###\s+)", raw_text.strip())
-    for block in blocks[:4]:
+
+    # 先按编号条目（1. xxx / 2. xxx）切分；跳过容器级标题如 "## PubMed Search Results" / "Summaries"
+    blocks = re.split(r"\n(?=\d+\.\s+)", raw_text.strip())
+    for block in blocks:
         lines = [line.strip() for line in block.splitlines() if line.strip()]
         if not lines:
             continue
-        title = re.sub(r"^(?:\d+\.\s+|###\s+)", "", lines[0]).strip("* ")
+        first_line = re.sub(r"^(?:\d+\.\s+|#{1,6}\s+)", "", lines[0]).strip("* ")
+        title = clean_evidence_title(first_line)
+        if not title or title.lower() in _IGNORE_PUBMED_TITLES:
+            continue
+
         pmids = [f"PMID:{m}" for m in _PMID_RE.findall(block)]
         dois = [f"DOI:{m}" for m in _DOI_RE.findall(block)]
         identifiers = [*dict.fromkeys([*pmids, *dois])]
-        snippet = " ".join(lines[1:])[:360] if len(lines) > 1 else block[:360]
-        if title or identifiers:
-            items.append(
-                EvidenceItem(
-                    source="PubMed",
-                    title=title or "PubMed 文献",
-                    snippet=snippet,
-                    identifiers=identifiers,
-                )
+        body = " ".join(lines[1:]) if len(lines) > 1 else block
+        snippet = clean_evidence_text(body)[:320]
+        items.append(
+            EvidenceItem(
+                source="PubMed",
+                title=title,
+                snippet=snippet,
+                identifiers=identifiers,
             )
+        )
+        if len(items) >= 4:
+            break
     return items
 
 
-def _run_single_source(source: str, plan: SearchPlan) -> tuple[str, dict | None, list[EvidenceItem], str | None]:
+def _run_single_source(
+    source: str, plan: SearchPlan
+) -> tuple[str, dict | None, list[EvidenceItem], str | None]:
     """执行单个数据源的检索并归一化证据，永不向外抛异常。"""
     if source == "guideline":
         if DEFAULT_CATALOG.get("guideline_retrieve") is None:
             return "guideline_retrieve", None, [], "guideline_retrieve 未注册"
         outcome = call_tool("guideline_retrieve", {"query": plan.chinese_query, "top_k": 3})
         if not outcome.ok or not isinstance(outcome.data, dict):
-            return "guideline_retrieve", outcome.data if isinstance(outcome.data, dict) else None, [], outcome.error or "检索失败"
+            return (
+                "guideline_retrieve",
+                outcome.data if isinstance(outcome.data, dict) else None,
+                [],
+                outcome.error or "检索失败",
+            )
         evidences: list[EvidenceItem] = []
         for hit in outcome.data.get("hits") or []:
             src = hit.get("source") or {}
+            raw_title = str(hit.get("title") or "指南条目")
+            # 去掉长标题前缀中的 "1 章节 - " 重复层级，保留清晰可读部分
+            short_title = raw_title.split(" - ")[-1] if " - " in raw_title else raw_title
             evidences.append(
                 EvidenceItem(
-                    source=src.get("title") or "本地权威指南",
-                    title=str(hit.get("title") or "指南条目"),
-                    snippet=str(hit.get("content") or "")[:360],
+                    source=clean_evidence_title(src.get("title") or "本地权威指南"),
+                    title=clean_evidence_title(short_title),
+                    snippet=clean_evidence_text(str(hit.get("content") or ""))[:320],
                     identifiers=[],
                     url=str(src.get("url") or ""),
                 )
@@ -93,7 +142,9 @@ def _run_single_source(source: str, plan: SearchPlan) -> tuple[str, dict | None,
 
     if source == "pubmed":
         if plan.pmid and DEFAULT_CATALOG.get("pubmed_fetch_articles") is not None:
-            outcome = call_tool("pubmed_fetch_articles", {"pmids": [plan.pmid], "includeMesh": False})
+            outcome = call_tool(
+                "pubmed_fetch_articles", {"pmids": [plan.pmid], "includeMesh": False}
+            )
             tool_name = "pubmed_fetch_articles"
         elif DEFAULT_CATALOG.get("pubmed_search_articles") is not None:
             outcome = call_tool(
@@ -107,7 +158,12 @@ def _run_single_source(source: str, plan: SearchPlan) -> tuple[str, dict | None,
         if not outcome.ok:
             return tool_name, None, [], outcome.error or "PubMed 调用失败"
         text = markdown_text(outcome.data)
-        return tool_name, outcome.data if isinstance(outcome.data, dict) else {"text": text}, _extract_pubmed_evidences(text), None
+        return (
+            tool_name,
+            outcome.data if isinstance(outcome.data, dict) else {"text": text},
+            _extract_pubmed_evidences(text),
+            None,
+        )
 
     if source == "clinicaltrials":
         if plan.nct_id and DEFAULT_CATALOG.get("clinicaltrials_get_study_record") is not None:
@@ -128,19 +184,25 @@ def _run_single_source(source: str, plan: SearchPlan) -> tuple[str, dict | None,
             return tool_name, None, [], outcome.error or "ClinicalTrials 调用失败"
         raw = markdown_text(outcome.data) or summary
         ncts = [f"NCT:{m.upper()}" for m in _NCT_RE.findall(raw)]
+        clean_sum = clean_evidence_text(summary or raw)
         evidences = (
             [
                 EvidenceItem(
                     source="ClinicalTrials.gov",
-                    title=f"临床试验检索（{plan.nct_id or plan.english_query}）",
-                    snippet=(summary or raw)[:380],
-                    identifiers=list(dict.fromkeys(ncts)),
+                    title=f"临床试验进展（{plan.nct_id or plan.english_query}）",
+                    snippet=clean_sum[:320],
+                    identifiers=list(dict.fromkeys(ncts))[:4],
                 )
             ]
-            if (summary or raw).strip()
+            if clean_sum
             else []
         )
-        return tool_name, outcome.data if isinstance(outcome.data, dict) else {"text": raw}, evidences, None
+        return (
+            tool_name,
+            outcome.data if isinstance(outcome.data, dict) else {"text": raw},
+            evidences,
+            None,
+        )
 
     if source == "medlineplus":
         if DEFAULT_CATALOG.get("medlineplus_search") is None:
@@ -150,19 +212,27 @@ def _run_single_source(source: str, plan: SearchPlan) -> tuple[str, dict | None,
             return "medlineplus_search", None, [], outcome.error or "MedlinePlus 调用失败"
         payload = medlineplus_payload(outcome.data)
         evidences: list[EvidenceItem] = []
-        for item in (payload.get("results") or payload.get("topics") or [])[:3]:
+        for item in (payload.get("results") or payload.get("topics") or [])[:2]:
             if not isinstance(item, dict):
                 continue
-            evidences.append(
-                EvidenceItem(
-                    source="MedlinePlus",
-                    title=str(item.get("title") or item.get("name") or "健康主题"),
-                    snippet=str(item.get("summary") or item.get("snippet") or "")[:360],
-                    identifiers=[],
-                    url=str(item.get("url") or ""),
+            title = clean_evidence_title(item.get("title") or item.get("name") or "健康主题")
+            snippet = clean_evidence_text(item.get("summary") or item.get("snippet") or "")[:320]
+            if title:
+                evidences.append(
+                    EvidenceItem(
+                        source="MedlinePlus",
+                        title=title,
+                        snippet=snippet,
+                        identifiers=[],
+                        url=str(item.get("url") or ""),
+                    )
                 )
-            )
-        return "medlineplus_search", outcome.data if isinstance(outcome.data, dict) else payload, evidences, None
+        return (
+            "medlineplus_search",
+            outcome.data if isinstance(outcome.data, dict) else payload,
+            evidences,
+            None,
+        )
 
     if source == "openfda":
         if DEFAULT_CATALOG.get("openfda_get_drug_label") is None:
@@ -174,26 +244,31 @@ def _run_single_source(source: str, plan: SearchPlan) -> tuple[str, dict | None,
         )
         if not outcome.ok:
             return "openfda_get_drug_label", None, [], outcome.error or "openFDA 调用失败"
-        summary = summarize_openfda_label(outcome.data)
+        summary = clean_evidence_text(summarize_openfda_label(outcome.data))
         evidences = (
             [
                 EvidenceItem(
                     source="openFDA",
-                    title=f"药品说明书摘要（{drug_query}）",
-                    snippet=summary[:380],
+                    title=f"FDA 药品说明书摘要（{drug_query}）",
+                    snippet=summary[:320],
                     identifiers=[],
                 )
             ]
-            if summary.strip()
+            if summary
             else []
         )
-        return "openfda_get_drug_label", outcome.data if isinstance(outcome.data, dict) else {"text": summary}, evidences, None
+        return (
+            "openfda_get_drug_label",
+            outcome.data if isinstance(outcome.data, dict) else {"text": summary},
+            evidences,
+            None,
+        )
 
     return source, None, [], f"未知源：{source}"
 
 
 def execute_search(plan: SearchPlan) -> dict:
-    """并发检索所有已规划数据源，汇总 tool_results、evidences 与失败源信息。"""
+    """并发检索所有已规划数据源（总等待上限 12s），汇总 tool_results、evidences 与失败源。"""
     tool_results: dict = {}
     evidences: list[EvidenceItem] = []
     failed_sources: dict[str, str] = {}
@@ -201,16 +276,29 @@ def execute_search(plan: SearchPlan) -> dict:
     if not plan.sources:
         return {"tool_results": tool_results, "evidences": evidences, "failed_sources": failed_sources}
 
-    with ThreadPoolExecutor(max_workers=min(4, len(plan.sources))) as pool:
-        futures = [pool.submit(_run_single_source, source, plan) for source in plan.sources]
-        for fut in as_completed(futures):
-            tool_name, data, items, err = fut.result()
-            if data is not None:
-                tool_results[tool_name] = data
-            if items:
-                evidences.extend(items)
-            if err:
-                failed_sources[tool_name] = err
+    pool = ThreadPoolExecutor(max_workers=min(4, len(plan.sources)))
+    futures = {pool.submit(_run_single_source, source, plan): source for source in plan.sources}
+    try:
+        from concurrent.futures import as_completed
+
+        for fut in as_completed(futures, timeout=_SEARCH_TIMEOUT_S):
+            try:
+                tool_name, data, items, err = fut.result()
+                if data is not None:
+                    tool_results[tool_name] = data
+                if items:
+                    evidences.extend(items)
+                if err:
+                    failed_sources[tool_name] = err
+            except Exception as exc:
+                src = futures[fut]
+                failed_sources[src] = str(exc)
+    except FuturesTimeoutError:
+        for fut, src in futures.items():
+            if not fut.done():
+                failed_sources[src] = "检索超时"
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     return {
         "tool_results": tool_results,

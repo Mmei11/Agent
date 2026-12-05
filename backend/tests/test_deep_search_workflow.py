@@ -126,3 +126,39 @@ def test_boundary_check_hook_blocks_prescription():
     bad_msg = RespondMessage(mode="deep_search", status="completed", text="确诊偏头痛，每天剂量 400mg。")
     res = _boundary_check_handler(HookEvent(stage="post_output", context=ctx, payload=bad_msg))
     assert res.action == "block"
+
+
+def test_clean_evidence_strips_html_and_ignores_container_headers():
+    from backend.app.workflows.deep_search.executor import (
+        _extract_pubmed_evidences,
+        clean_evidence_text,
+        clean_evidence_title,
+    )
+
+    assert clean_evidence_title('<span class="qt0">Migraine</span>') == "Migraine"
+    assert "[27]" not in clean_evidence_text("偏头痛伴发抑郁[27][],[28][]。")
+
+    raw_pubmed = (
+        "## PubMed Search Results\n\n### Summaries\n\n"
+        "1. Real Migraine Study\nPMID: 40000999\nSummary text."
+    )
+    items = _extract_pubmed_evidences(raw_pubmed)
+    assert len(items) == 1
+    assert items[0].title == "Real Migraine Study"
+
+
+def test_sync_citations_matches_body_and_caps_at_five():
+    from backend.app.workflows.deep_search.executor import EvidenceItem
+    from backend.app.workflows.deep_search.synthesizer import _sync_citations_with_body
+
+    candidates = [
+        EvidenceItem(source="PubMed", title=f"Doc {i}", snippet="s", identifiers=[])
+        for i in range(1, 6)
+    ]
+    synced_text, citations = _sync_citations_with_body(
+        candidates,
+        "核心结论见 [3]，另一点见 [1]。",
+    )
+    assert synced_text == "核心结论见 [1]，另一点见 [2]。"
+    assert [c["title"] for c in citations] == ["Doc 3", "Doc 1"]
+    assert [c["index"] for c in citations] == [1, 2]
