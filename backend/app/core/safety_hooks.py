@@ -192,3 +192,60 @@ def health_qa_post_output_hooks(*, include_critic: bool = False) -> list[Hook]:
 def task_post_output_hooks() -> list[Hook]:
     """非健康问答（deep_search / report / drug）默认安全链。"""
     return []
+
+
+def workflow_tool_allowlist_hook(allowed_tools: frozenset[str] | set[str]) -> Hook:
+    """通用 pre_tool 钩子：限制工具名必须在当前工作流白名单内。"""
+    allowed = frozenset(allowed_tools)
+
+    def _handler(event: HookEvent) -> HookResult:
+        from backend.app.core.tool_executor import ToolExecRequest
+
+        req = event.payload
+        if not isinstance(req, ToolExecRequest):
+            return HookResult(action="pass")
+        if req.tool_name not in allowed:
+            return HookResult(
+                action="block",
+                reason=f"工具 {req.tool_name} 不在当前工作流白名单内",
+                rule="TOOL_ALLOWLIST",
+            )
+        return HookResult(action="pass")
+
+    return Hook(
+        name="workflow_tool_allowlist",
+        stage="pre_tool",
+        handler=_handler,
+        priority=10,
+        failure_policy="fail_close",
+    )
+
+
+def on_request_tool_hook() -> Hook:
+    """通用 pre_tool 钩子：activation=on_request 的工具仅在显式授权时允许执行。"""
+
+    def _handler(event: HookEvent) -> HookResult:
+        from backend.app.core.tool_executor import ToolExecRequest
+        from backend.app.tools.catalog import DEFAULT_CATALOG
+
+        req = event.payload
+        if not isinstance(req, ToolExecRequest):
+            return HookResult(action="pass")
+        spec = DEFAULT_CATALOG.get(req.tool_name)
+        if spec is not None and spec.activation == "on_request":
+            allowed = bool(event.context.metadata.get("on_request_allowed"))
+            if not allowed:
+                return HookResult(
+                    action="block",
+                    reason=f"工具 {req.tool_name} 仅在用户显式请求时激活",
+                    rule="TOOL_ON_REQUEST",
+                )
+        return HookResult(action="pass")
+
+    return Hook(
+        name="on_request_tool",
+        stage="pre_tool",
+        handler=_handler,
+        priority=20,
+        failure_policy="fail_close",
+    )

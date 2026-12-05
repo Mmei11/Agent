@@ -27,6 +27,11 @@ from backend.app.core.respond import (
     respond,
     workflow_core_enabled,
 )
+from backend.app.core.tool_executor import (
+    ToolExecOutcome,
+    ToolExecRequest,
+    execute_tool,
+)
 
 __all__ = [
     "ContentBlock",
@@ -44,10 +49,13 @@ __all__ = [
     "RespondMessage",
     "RespondOutcome",
     "RespondStatus",
+    "ToolExecOutcome",
+    "ToolExecRequest",
     "TurnContext",
     "WorkflowRegistry",
     "WorkflowSpec",
     "default_render_response",
+    "execute_tool",
     "normalize_respond_status",
     "respond",
     "workflow_core_enabled",

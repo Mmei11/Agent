@@ -50,7 +50,10 @@ from backend.app.core.contracts import Plan, TurnContext
 from backend.app.core.hooks import HookBus
 from backend.app.core.respond import respond, workflow_core_enabled
 from backend.app.core.safety_hooks import health_qa_post_output_hooks
+from backend.app.core.tool_executor import execute_tool
 from backend.app.observability import current_trace, span, traced_node
+from backend.app.skills.context import allowed_tools, skill_for
+from backend.app.workflows.health_qa.hooks import health_qa_tool_hooks
 from backend.app.workflows.health_qa.policy import (
     SHORT_ANSWER_WORDS,
     compile_question_policy,
@@ -62,7 +65,6 @@ from backend.app.safety.audit import AuditEvent, input_digest, write as write_au
 from backend.app.safety.output_rail import check as check_output
 from backend.app.safety.policy import decide as decide_policy
 from backend.app.safety.rule_engine import final_check  # 最终输出检查
-from backend.app.skills.context import skill_for
 from backend.app.tools.catalog import DEFAULT_CATALOG
 from backend.app.tools.knowledge_tools import DEPARTMENT_ROUTE
 from backend.app.tools.registry import call_tool
@@ -329,6 +331,86 @@ def tool(state: ConsultationState) -> dict:
             or state.latest_user_message.strip()
             or "就医咨询"
         )
+
+    if workflow_core_enabled():
+        answer_first = health_qa_answer_first_enabled()
+        ctx = TurnContext(
+            session_id=state.session_id,
+            turn_id=state.turn_id,
+            mode=state.entry_mode or "health_qa",
+            user_message=state.latest_user_message,
+            state=state,
+            attachments=list(state.attachments or []),
+            tool_results=dict(state.tool_results or {}),
+            risk_flags=list(state.risk_flags or []),
+            metadata={
+                "on_request_allowed": (
+                    bool(state.department_intent) if answer_first else True
+                )
+            },
+        )
+        external_names = {
+            item.name for item in DEFAULT_CATALOG.all() if item.scope == "external"
+        }
+        bus = HookBus(
+            health_qa_tool_hooks(frozenset(allowed_tools(state)) | external_names)
+        )
+        exec_outcome = execute_tool(
+            ctx,
+            tool_name,
+            args,
+            bus=bus,
+            catalog=DEFAULT_CATALOG,
+            caller=call_tool,
+        )
+        call_count = state.tool_call_count + 1
+        if not exec_outcome.ok:
+            results[tool_name] = {
+                "error": exec_outcome.error,
+                "error_kind": exec_outcome.error_kind,
+                "scope": exec_outcome.scope,
+            }
+            return {
+                "tool_results": results,
+                "tool_call_count": call_count,
+                "next_tool": "",
+                "next_tool_args": {},
+                "trace": [
+                    {
+                        "node": "tool",
+                        "via_core": True,
+                        "called": tool_name,
+                        "args_keys": sorted(args),
+                        "ok": False,
+                        "error_type": exec_outcome.error_kind,
+                        "blocked": exec_outcome.blocked,
+                        "trace_id": trace_id,
+                    }
+                ],
+            }
+
+        results[tool_name] = exec_outcome.data
+        trace_entry = {
+            "node": "tool",
+            "via_core": True,
+            "called": tool_name,
+            "args_keys": sorted(args),
+            "ok": True,
+            "source": exec_outcome.source,
+            "latency_ms": exec_outcome.latency_ms,
+            "trace_id": trace_id,
+        }
+        if exec_outcome.data.get("department"):
+            trace_entry["department"] = exec_outcome.data["department"]
+        return {
+            "tool_results": results,
+            "tool_call_count": call_count,
+            "next_tool": "",
+            "next_tool_args": {},
+            "trace": [trace_entry],
+        }
+
+    # WORKFLOW_CORE=0 回退路径：保留旧内联逻辑。
 
     # 规则优先：儿童发热这类协议有明确科室方向时，不把“是否儿童”
     # 交给检索碰运气（关键词路会把“发烧+咳嗽”匹配到成人呼吸内科）。
