@@ -320,7 +320,6 @@ export default function App() {
   const [currentNode, setCurrentNode] = useState("");
   const [animatedIndex, setAnimatedIndex] = useState(-1);
   const [streamingText, setStreamingText] = useState("");
-  const [expandedCitations, setExpandedCitations] = useState({});
   // 反馈提交状态："" → submitting → done / error
   const [feedbackStatus, setFeedbackStatus] = useState("");
   // 记忆弹层：打开时才请求，避免每轮都拉一次。
@@ -1347,41 +1346,6 @@ export default function App() {
                           >
                             {item.role === "agent" && item.blocks?.length > 0 ? (
                               <div className="respond-blocks">
-                                {item.citations?.length > 0 && (
-                                  <div className="citation-card">
-                                    <div className="citation-header">
-                                      <span>参考 {item.citations.length} 篇资料</span>
-                                      <button
-                                        type="button"
-                                        className="citation-toggle"
-                                        onClick={() =>
-                                          setExpandedCitations((prev) => ({
-                                            ...prev,
-                                            [index]: !prev[index],
-                                          }))
-                                        }
-                                      >
-                                        {expandedCitations[index] ? "收起资料" : "展开全部"}
-                                      </button>
-                                    </div>
-                                    <ul className="citation-list">
-                                      {(expandedCitations[index]
-                                        ? item.citations
-                                        : item.citations.slice(0, 2)
-                                      ).map((cit, cIdx) => (
-                                        <li key={cIdx} className="citation-item">
-                                          <span className="citation-idx">{cIdx + 1}.</span>
-                                          <span className="citation-title">
-                                            {cit.title || cit.source_title}
-                                          </span>
-                                          <span className="citation-tag">
-                                            {cit.verified ? "已核对" : "待审核"}
-                                          </span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
                                 {item.blocks
                                   .filter((block) => block.type !== "citation")
                                   .map((block, bIdx) => (
