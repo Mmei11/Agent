@@ -4639,3 +4639,52 @@ footer .build-tag,
   background: rgba(120, 113, 108, 0.1);
   font-size: 0.9em;
 }
+
+/* 蚂蚁阿福深度搜索 SVG 图标与实时状态微调 */
+.af-atom-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #4f46e5;
+}
+
+.af-svg-icon.spinning {
+  animation: thinking-spin 2.4s linear infinite;
+}
+
+.af-icon-search {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #574f47;
+  margin-top: 2px;
+}
+
+.af-icon-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #2563eb;
+  margin-top: 2px;
+}
+
+.af-doc-link-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #8c8277;
+  flex-shrink: 0;
+}
+
+.af-thinking.is-live {
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(120, 113, 108, 0.16);
+  background: rgba(255, 252, 247, 0.92);
+  margin-bottom: 10px;
+}
+
+@keyframes thinking-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

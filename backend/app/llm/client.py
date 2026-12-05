@@ -304,6 +304,9 @@ def chat(
 _stream_emitter: contextvars.ContextVar[Callable[[str], None] | None] = (
     contextvars.ContextVar("llm_stream_emitter", default=None)
 )
+_thinking_emitter: contextvars.ContextVar[Callable[[dict], None] | None] = (
+    contextvars.ContextVar("llm_thinking_emitter", default=None)
+)
 
 
 @contextmanager
@@ -318,6 +321,22 @@ def use_stream_emitter(emitter: Callable[[str], None] | None):
 
 def get_stream_emitter() -> Callable[[str], None] | None:
     return _stream_emitter.get()
+
+
+@contextmanager
+def use_thinking_emitter(emitter: Callable[[dict], None] | None):
+    """在当前执行上下文绑定思维链阶段发射器，用于 SSE 实时推送检索进展。"""
+    token = _thinking_emitter.set(emitter)
+    try:
+        yield
+    finally:
+        _thinking_emitter.reset(token)
+
+
+def emit_thinking_event(payload: dict) -> None:
+    emitter = _thinking_emitter.get()
+    if emitter is not None:
+        emitter(payload)
 
 
 def chat_stream(

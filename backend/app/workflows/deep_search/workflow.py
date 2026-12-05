@@ -7,11 +7,12 @@ from backend.app.core.contracts import Plan, RespondMessage, TurnContext, Workfl
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
 from backend.app.core.respond import respond
+from backend.app.llm.client import emit_thinking_event
 from backend.app.observability import current_trace
 from backend.app.workflows.deep_search.executor import execute_search
 from backend.app.workflows.deep_search.hooks import deep_search_post_output_hooks
 from backend.app.workflows.deep_search.planner import plan_search
-from backend.app.workflows.deep_search.synthesizer import synthesize_brief
+from backend.app.workflows.deep_search.synthesizer import _source_tag, synthesize_brief
 
 _TOOLS = frozenset(
     {
@@ -56,7 +57,33 @@ def run_deep_search(state: ConsultationState) -> dict:
     query = (state.latest_user_message or "").strip()
 
     plan = plan_search(query)
+    queries = [q for q in (plan.chinese_query, plan.english_query) if q]
+    emit_thinking_event(
+        {
+            "stage": "searching",
+            "queries": queries,
+            "sources": list(plan.sources),
+        }
+    )
+
     search_output = execute_search(plan)
+    all_evidences = list(search_output.get("evidences") or [])
+    emit_thinking_event(
+        {
+            "stage": "retrieved",
+            "queries": queries,
+            "retrieved_count": len(all_evidences),
+            "retrieved_items": [
+                {
+                    "title": item.title,
+                    "tag": _source_tag(item),
+                    "source": item.source,
+                }
+                for item in all_evidences[:12]
+            ],
+        }
+    )
+
     brief = synthesize_brief(query, plan, search_output)
 
     probe_state = state.model_copy(

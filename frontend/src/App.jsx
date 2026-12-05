@@ -277,6 +277,8 @@ async function streamMessage(sessionId, message, onNode, options = {}) {
         if (!frame) continue;
         if (frame.event === "node") {
           onNode?.(frame.data);
+        } else if (frame.event === "thinking") {
+          options.onThinking?.(frame.data);
         } else if (frame.event === "chunk") {
           options.onChunk?.(frame.data?.delta || "");
         } else if (frame.event === "result") {
@@ -323,6 +325,7 @@ export default function App() {
   const [currentNode, setCurrentNode] = useState("");
   const [thinkingSteps, setThinkingSteps] = useState([]);
   const [thinkingHistory, setThinkingHistory] = useState({});
+  const [liveThinking, setLiveThinking] = useState(null);
   const [drawerCitations, setDrawerCitations] = useState(null);
   const [activeCiteIndex, setActiveCiteIndex] = useState(null);
   const [animatedIndex, setAnimatedIndex] = useState(-1);
@@ -719,8 +722,13 @@ export default function App() {
     };
     let receivedStreamChunk = false;
     setStreamingText("");
+    setLiveThinking(null);
     const streamWithChunk = {
       ...streamOptions,
+      onThinking: (payload) => {
+        setLiveThinking((prev) => ({ ...(prev || {}), ...payload }));
+        scrollChat("auto");
+      },
       onChunk: (delta) => {
         if (!delta) return;
         receivedStreamChunk = true;
@@ -811,6 +819,7 @@ export default function App() {
       setLoading(false);
       setCurrentNode("");
       setThinkingSteps([]);
+      setLiveThinking(null);
       setStreamingText("");
     }
   }
@@ -1591,7 +1600,12 @@ export default function App() {
                         <div className="message-label">
                           {mode !== "health_qa" ? `${MODE_LABELS[mode]} Agent` : "问诊 Agent"}
                         </div>
-                        <ThinkingTimeline steps={thinkingSteps} isLive={true} mode={mode} />
+                        <ThinkingTimeline
+                          steps={thinkingSteps}
+                          isLive={true}
+                          mode={mode}
+                          liveThinking={liveThinking}
+                        />
                         {streamingText && (
                           <div className="message-bubble">
                             {mode === "deep_search" ? (

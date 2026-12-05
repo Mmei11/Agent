@@ -30,7 +30,7 @@ from backend.app.agent.graph import build_graph  # 组装 LangGraph 状态图
 from backend.app.accounts import security  # 账号密码校验
 from backend.app.accounts import store as account_store  # Phase 7：会话归属
 from backend.app.api import inflight  # Phase 6 L3.3：会话在途与流计数
-from backend.app.llm.client import use_stream_emitter
+from backend.app.llm.client import use_stream_emitter, use_thinking_emitter
 from backend.app.api.accounts import (  # Phase 7：账号
     COOKIE_NAME,
     current_user,
@@ -687,7 +687,10 @@ async def _stream_turn(
                     "entry_mode": mode,
                     "attachments": attachments or [],
                 }
-                with use_stream_emitter(lambda delta: push("chunk", {"delta": delta})):
+                with (
+                    use_stream_emitter(lambda delta: push("chunk", {"delta": delta})),
+                    use_thinking_emitter(lambda payload: push("thinking", payload)),
+                ):
                     for chunk in graph.stream(payload, config=config, stream_mode="debug"):
                         kind = chunk.get("type")
                         body = chunk.get("payload") or {}
