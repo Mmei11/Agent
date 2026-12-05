@@ -59,15 +59,21 @@ def test_every_entry_carries_scope_and_version():
 
 
 def test_sources_are_public_and_have_evidence():
-    """Phase F：不再保留项目自造来源，每个 verified 来源必须有 URL 与核对人。"""
+    """Phase F：不再保留项目自造来源；已核实来源必须有 URL 与核对人。
+
+    用户提供的本地文档可以暂未核实，但必须显式标成 pending，
+    不能借用 verified 假装已核对公开出处。
+    """
     sources = load_sources()
 
     assert "src-project-derived" not in sources
     for source in sources.values():
-        assert source.verified
-        assert source.url
-        assert source.retrieved_at
-        assert source.verified_by
+        if source.verified:
+            assert source.url
+            assert source.retrieved_at
+            assert source.verified_by
+        else:
+            assert source.review_status == "pending", source.id
 
 
 def test_entry_referencing_missing_source_is_rejected():

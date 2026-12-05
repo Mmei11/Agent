@@ -82,5 +82,41 @@
     "url": "https://www.cma.org.cn/",
     "retrieved_at": "2026-12-05",
     "verified_by": "项目组·公开文件核对"
+  },
+  {
+    "id": "src-neuro-depression-consensus",
+    "title": "神经系统疾病伴发抑郁焦虑障碍的诊断治疗专家共识（更新版）",
+    "issuer": "神经系统疾病伴发抑郁焦虑障碍的诊治专家共识组",
+    "year": 2011,
+    "note": "《中华内科杂志》2011 年第 50 卷第 9 期 799–805 页；DOI 10.3760/cma.j.issn.0578-1426.2011.09.034；用户提供全文，公开期刊页面已核对题录。",
+    "verified": true,
+    "review_status": "source_mapped",
+    "url": "https://cs.medjournals.cn/article/doi/full/10.3760/cma.j.issn.0578-1426.2011.09.034",
+    "retrieved_at": "2026-12-05",
+    "verified_by": "项目组·公开期刊题录核对（用户提供原始文档）"
+  },
+  {
+    "id": "src-influenza-plan-2025",
+    "title": "流行性感冒诊疗方案（2025 年版）",
+    "issuer": "国家卫生健康委办公厅 / 国家中医药局综合司",
+    "year": 2025,
+    "note": "国卫办医急函〔2025〕26 号，2025-01-20 印发；用户提供 18 页 PDF，公开通知页已核对题录。",
+    "verified": true,
+    "review_status": "source_mapped",
+    "url": "https://www.gov.cn/zhengce/zhengceku/202501/content_7000939.htm",
+    "retrieved_at": "2026-12-05",
+    "verified_by": "项目组·公开政府文件核对（用户提供原始文档）"
+  },
+  {
+    "id": "src-icf-template-2025",
+    "title": "知情同意书模板（北京大学肿瘤医院/北京肿瘤医院伦理委员会）",
+    "issuer": "北京大学肿瘤医院（北京肿瘤医院）伦理委员会",
+    "year": 2025,
+    "note": "用户提供的本地 Word 模板，与医院伦理委员会下载专区公开模板同源；为填写模板而非患者科普，仅作就医沟通与流程参考。",
+    "verified": true,
+    "review_status": "source_mapped",
+    "url": "https://www.bjcancer.org.cn/Html/News/Columns/712/1.html",
+    "retrieved_at": "2026-12-05",
+    "verified_by": "项目组·公开下载专区核对（用户提供原始文档）"
   }
 ]
