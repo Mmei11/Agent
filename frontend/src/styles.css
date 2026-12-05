@@ -4359,7 +4359,7 @@ footer .build-tag,
 }
 
 .ds-drawer-card {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: 14px;
   border: 1px solid rgba(120, 113, 108, 0.14);
   background: #ffffff;
@@ -4372,43 +4372,47 @@ footer .build-tag,
 }
 
 .ds-drawer-card-title {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 6px;
+  display: block;
   font-size: 13.5px;
   font-weight: 600;
   color: #241e18;
-  line-height: 1.45;
+  line-height: 1.55;
+  word-break: break-word;
 }
 
 .ds-drawer-num {
-  color: #6b6156;
+  display: inline-block;
+  margin-right: 6px;
+  color: #574f47;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .ds-drawer-tag {
-  display: inline-block;
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+  padding: 1px 7px;
   border-radius: 6px;
   background: rgba(99, 102, 241, 0.1);
   color: #4f46e5;
   font-size: 11px;
   font-weight: 600;
-  flex-shrink: 0;
+  vertical-align: 1px;
 }
 
 .ds-drawer-name {
-  flex: 1;
-  min-width: 140px;
+  display: inline;
 }
 
 .ds-drawer-meta {
   margin-top: 6px;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
+  line-height: 1.45;
   color: #8c8277;
 }
 
