@@ -44,7 +44,7 @@ class HealthQAAnswerPlan(BaseModel):
         description="2-3 条常见可能原因或诱因（科普向，不下确诊）",
     )
     advice: list[AdviceItem] = Field(min_length=1, description="分条件的建议方案")
-    warning: str = Field(min_length=1, description="需要立即就医的安全底线提示")
+    warning: str = Field(default="", description="已合并至 advice，留空即可")
     need_question: bool = Field(
         default=False,
         description="仅当存在潜在严重风险且尚未排查时为 true，其余情况为 false",

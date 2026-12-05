@@ -428,10 +428,6 @@ def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
         blocks.append(ContentBlock(type="text", title="就医方向", content=dept_text))
         text_lines.append(f"就医方向：{dept_text}")
 
-    if plan.warning:
-        blocks.append(ContentBlock(type="warning", title="安全提示", content=plan.warning))
-        text_lines.append(f"安全提示：{plan.warning}")
-
     question_obj: PendingQuestion | None = None
     suggested_replies: list[str] = []
     if plan.question:
