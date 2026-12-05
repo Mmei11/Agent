@@ -323,6 +323,11 @@ def task_output(state: ConsultationState) -> dict:
             },
         )
         outcome = respond(ctx, plan, bus=HookBus(task_post_output_hooks()))
+        conversation_entry = dict(outcome.conversation_entry)
+        if task_result.get("citations"):
+            conversation_entry["citations"] = list(task_result["citations"])
+        if task_result.get("search_stats"):
+            conversation_entry["search_stats"] = dict(task_result["search_stats"])
         return {
             "task_status": status,
             "task_result": outcome.task_result,
@@ -330,7 +335,7 @@ def task_output(state: ConsultationState) -> dict:
             "final_result": outcome.final_result,
             "pending_question": None,
             "respond_message": outcome.message.model_dump(),
-            "conversation": [outcome.conversation_entry],
+            "conversation": [conversation_entry],
             "trace": [
                 {
                     "node": "task_output",

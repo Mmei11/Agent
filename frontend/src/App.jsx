@@ -4,6 +4,8 @@ import { EmailVerifyPanel } from "./AccountSecurity.jsx";
 import HistoryDrawer from "./HistoryDrawer.jsx";
 import PrivacyPanel from "./Privacy.jsx";
 import ThinkingTimeline from "./ThinkingTimeline.jsx";
+import DeepSearchBody from "./DeepSearchBody.jsx";
+import CitationDrawer from "./CitationDrawer.jsx";
 
 // 后端 SSE 事件里的节点名 → 用户可读的进度文案。
 const NODE_LABELS = {
@@ -321,6 +323,8 @@ export default function App() {
   const [currentNode, setCurrentNode] = useState("");
   const [thinkingSteps, setThinkingSteps] = useState([]);
   const [thinkingHistory, setThinkingHistory] = useState({});
+  const [drawerCitations, setDrawerCitations] = useState(null);
+  const [activeCiteIndex, setActiveCiteIndex] = useState(null);
   const [animatedIndex, setAnimatedIndex] = useState(-1);
   const [streamingText, setStreamingText] = useState("");
   // 反馈提交状态："" → submitting → done / error
@@ -755,6 +759,8 @@ export default function App() {
       setMode(data.entry_mode || mode);
       if (startNew) {
         setThinkingHistory({});
+        setDrawerCitations(null);
+        setActiveCiteIndex(null);
       }
       // 用后端返回的完整记录替换刚才临时显示的消息，保持前后端一致。
       const nextConversation = data.conversation || [];
@@ -1330,7 +1336,9 @@ export default function App() {
             <section
               className={
                 "conversation-stage" +
-                (mode === "health_qa" ? " conversation-stage-single" : "")
+                (mode === "health_qa" || (mode === "deep_search" && !drawerCitations)
+                  ? " conversation-stage-single"
+                  : "")
               }
               aria-label="问诊对话"
             >
@@ -1422,7 +1430,62 @@ export default function App() {
                                 : "")
                             }
                           >
-                            {item.role === "agent" && item.blocks?.length > 0 ? (
+                            {item.role === "agent" && item.mode === "deep_search" ? (
+                              <div className="ds-card">
+                                {(() => {
+                                  const msgCitations =
+                                    item.citations?.length > 0
+                                      ? item.citations
+                                      : index === messages.length - 1
+                                        ? state?.task_result?.citations || []
+                                        : [];
+                                  const msgStats =
+                                    item.search_stats ||
+                                    (index === messages.length - 1
+                                      ? state?.task_result?.search_stats
+                                      : null);
+                                  const retrieved =
+                                    msgStats?.retrieved_count ?? msgCitations.length;
+                                  const cited =
+                                    msgStats?.cited_count ?? msgCitations.length;
+                                  const openDrawer = (citeNum = null) => {
+                                    if (!msgCitations.length) return;
+                                    setDrawerCitations(msgCitations);
+                                    setActiveCiteIndex(citeNum);
+                                  };
+                                  return (
+                                    <>
+                                      {msgCitations.length > 0 && (
+                                        <button
+                                          type="button"
+                                          className="ds-summary-bar"
+                                          onClick={() => openDrawer(null)}
+                                        >
+                                          <div className="ds-summary-main">
+                                            <span className="ds-summary-icon">✦</span>
+                                            <span>
+                                              总计检索 <strong>{retrieved}</strong> 篇专业资料，引用{" "}
+                                              <strong>{cited}</strong> 篇
+                                            </span>
+                                            <span className="ds-summary-arrow">›</span>
+                                          </div>
+                                          <div className="ds-summary-sub">
+                                            深度搜索 · 基于权威文献与指南的综合分析
+                                          </div>
+                                        </button>
+                                      )}
+                                      <DeepSearchBody
+                                        text={item.text}
+                                        onCiteClick={(num) => openDrawer(num)}
+                                      />
+                                      <div className="respond-disclaimer">
+                                        内容由 AI 生成仅供参考，不替代专业医师诊疗
+                                      </div>
+                                    </>
+                                  );
+                                })()}
+                              </div>
+                            ) : item.role === "agent" && item.blocks?.length > 0 ? (
                               <div className="respond-blocks">
                                 {item.blocks
                                   .filter((block) => block.type !== "citation")
@@ -1531,7 +1594,16 @@ export default function App() {
                 {renderComposer("docked")}
               </div>
 
-              {mode !== "health_qa" && (
+              {mode === "deep_search" && drawerCitations ? (
+                <CitationDrawer
+                  citations={drawerCitations}
+                  activeIndex={activeCiteIndex}
+                  onClose={() => {
+                    setDrawerCitations(null);
+                    setActiveCiteIndex(null);
+                  }}
+                />
+              ) : mode !== "health_qa" && mode !== "deep_search" && (
               <aside className="insight-panel" aria-label="会话状态与结果">
                 <div className="insight-header">
                   <span className="section-kicker">LIVE STATE</span>

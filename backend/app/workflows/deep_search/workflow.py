@@ -82,6 +82,7 @@ def run_deep_search(state: ConsultationState) -> dict:
                 "summary": brief["text"],
                 "blocks": brief["blocks"],
                 "citations": brief["citations"],
+                "search_stats": brief.get("search_stats") or {},
                 "disposition": {"level": "", "department": ""},
                 "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
                 "attachments": list(state.attachments or []),
@@ -107,6 +108,7 @@ def run_deep_search(state: ConsultationState) -> dict:
         "blocks": [b if isinstance(b, dict) else b.model_dump() for b in outcome.message.blocks]
         or [{"type": "text", "content": outcome.rendered_text}],
         "citations": brief["citations"],
+        "search_stats": brief.get("search_stats") or {},
         "disposition": {"level": "", "department": ""},
         "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
         "attachments": list(state.attachments or []),
