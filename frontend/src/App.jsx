@@ -1318,13 +1318,13 @@ export default function App() {
                           {item.role === "user" ? "我" : "✳"}
                         </div>
                         <div className="message-content">
-                          <div className="message-label">
-                            {item.role === "user"
-                              ? "模拟用户"
-                              : item.mode && item.mode !== "health_qa"
+                          {item.role !== "user" && (
+                            <div className="message-label">
+                              {item.mode && item.mode !== "health_qa"
                                 ? `${MODE_LABELS[item.mode]} Agent`
                                 : "问诊 Agent"}
-                          </div>
+                            </div>
+                          )}
                           {item.attachments?.length > 0 && (
                             <div className="message-files">
                               {item.attachments.map((file) => (
