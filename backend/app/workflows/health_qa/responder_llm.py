@@ -3,16 +3,26 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.llm.client import LLMResult, chat_structured
+from backend.app.llm.client import (
+    LLMResult,
+    chat_stream,
+    chat_structured,
+    get_stream_emitter,
+)
 from backend.app.observability import span
 from backend.app.prompts import load_prompt
 
 PROMPT_NAME = "health_qa.respond"
 PROMPT_VERSION = "v1"
+STREAM_PROMPT_NAME = "health_qa.respond_stream"
+STREAM_PROMPT_VERSION = "v1"
+
+_META_RE = re.compile(r"<!--\s*META:(.*?)\s*-->", re.DOTALL)
 
 
 class AdviceItem(BaseModel):
@@ -60,10 +70,139 @@ class HealthQAAnswerPlan(BaseModel):
     disposition: Literal["routine", "self_care", "urgent", "unknown"] = "routine"
 
 
+def parse_streamed_answer(raw_text: str) -> HealthQAAnswerPlan:
+    """把流式分段正文 + 末尾 <!-- META:{...} --> 解析为 HealthQAAnswerPlan。"""
+    meta: dict[str, Any] = {}
+    body = raw_text or ""
+    match = _META_RE.search(body)
+    if match:
+        try:
+            meta = json.loads(match.group(1))
+        except Exception:
+            meta = {}
+        body = body[: match.start()].strip()
+
+    sections: dict[str, list[str]] = {}
+    current = "初步判定"
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("### "):
+            current = stripped[4:].strip()
+            sections.setdefault(current, [])
+            continue
+        if stripped:
+            sections.setdefault(current, []).append(stripped)
+
+    assessment = " ".join(sections.get("初步判定") or []).strip()
+    if not assessment:
+        assessment = body.strip() or "已收到你的描述，建议结合症状变化注意观察。"
+
+    possible_causes = [
+        line.lstrip("-•* ").strip()
+        for line in (sections.get("可能原因") or [])
+        if line.lstrip("-•* ").strip()
+    ]
+
+    advice: list[AdviceItem] = []
+    for line in sections.get("建议方案") or []:
+        cleaned = line.lstrip("-•* ").strip()
+        if not cleaned:
+            continue
+        if "：" in cleaned:
+            cond, _, content = cleaned.partition("：")
+            advice.append(AdviceItem(condition=cond.strip(), content=content.strip()))
+        elif ":" in cleaned:
+            cond, _, content = cleaned.partition(":")
+            advice.append(AdviceItem(condition=cond.strip(), content=content.strip()))
+        else:
+            advice.append(AdviceItem(condition="", content=cleaned))
+    if not advice:
+        advice = [
+            AdviceItem(
+                condition="如果症状持续加重或出现明显不适",
+                content="请及时前往医院线下就诊评估。",
+            )
+        ]
+
+    question = None
+    if meta.get("need_question") and isinstance(meta.get("question"), dict):
+        try:
+            question = OptionalRiskQuestion.model_validate(meta["question"])
+        except Exception:
+            question = None
+
+    follow_up_prompts = [
+        str(item).strip()
+        for item in (meta.get("follow_up_prompts") or [])
+        if str(item).strip()
+    ][:2]
+    disposition = str(meta.get("disposition") or "routine")
+    if disposition not in {"routine", "self_care", "urgent", "unknown"}:
+        disposition = "routine"
+
+    return HealthQAAnswerPlan(
+        assessment=assessment,
+        possible_causes=possible_causes,
+        advice=advice,
+        warning="",
+        need_question=bool(question),
+        question=question,
+        follow_up_prompts=follow_up_prompts,
+        disposition=disposition,
+    )
+
+
 def generate_answer_plan_with_meta(
     context: dict[str, Any],
 ) -> tuple[HealthQAAnswerPlan, LLMResult]:
-    """调用模型根据当前轮次问题生成结构化回答计划。"""
+    """调用模型根据当前轮次问题生成结构化回答计划；流式上下文时边生成边推送。"""
+    emitter = get_stream_emitter()
+    if emitter is not None:
+        stream_prompt = load_prompt(STREAM_PROMPT_NAME, STREAM_PROMPT_VERSION)
+        with span("health_qa.respond_llm_stream", kind="internal") as record:
+            buffer = ""
+            sent_len = 0
+            meta_started = False
+
+            def _on_delta(delta: str) -> None:
+                nonlocal buffer, sent_len, meta_started
+                if meta_started:
+                    return
+                buffer += delta
+                marker_idx = buffer.find("<!--")
+                if marker_idx >= 0:
+                    meta_started = True
+                    safe_part = buffer[sent_len:marker_idx].rstrip()
+                    if safe_part:
+                        emitter(safe_part)
+                        sent_len = marker_idx
+                    return
+                # 留出 4 个字符缓冲，防止 '<!--' 被拆在两个 chunk 里漏出
+                safe_end = max(sent_len, len(buffer) - 4)
+                if safe_end > sent_len:
+                    emitter(buffer[sent_len:safe_end])
+                    sent_len = safe_end
+
+            usage = chat_stream(
+                [
+                    {"role": "system", "content": stream_prompt},
+                    {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
+                ],
+                max_tokens=700,
+                temperature=0.2,
+                on_delta=_on_delta,
+                prompt_name=STREAM_PROMPT_NAME,
+                prompt_version=STREAM_PROMPT_VERSION,
+            )
+            if not meta_started and len(buffer) > sent_len:
+                tail = buffer[sent_len:].rstrip()
+                if tail:
+                    emitter(tail)
+            plan = parse_streamed_answer(usage.content)
+            record.attributes["health_qa.need_question"] = plan.need_question
+            record.attributes["health_qa.disposition"] = plan.disposition
+        return plan, usage
+
     system_prompt = load_prompt(PROMPT_NAME, PROMPT_VERSION)
     with span("health_qa.respond_llm", kind="internal") as record:
         plan, usage = chat_structured(

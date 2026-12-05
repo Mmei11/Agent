@@ -274,6 +274,8 @@ async function streamMessage(sessionId, message, onNode, options = {}) {
         if (!frame) continue;
         if (frame.event === "node") {
           onNode?.(frame.data);
+        } else if (frame.event === "chunk") {
+          options.onChunk?.(frame.data?.delta || "");
         } else if (frame.event === "result") {
           result = frame.data;
         } else if (frame.event === "error") {
@@ -317,6 +319,7 @@ export default function App() {
   // 流式期间的当前节点，以及刚收到、需要做打字机效果的消息下标。
   const [currentNode, setCurrentNode] = useState("");
   const [animatedIndex, setAnimatedIndex] = useState(-1);
+  const [streamingText, setStreamingText] = useState("");
   const [expandedCitations, setExpandedCitations] = useState({});
   // 反馈提交状态："" → submitting → done / error
   const [feedbackStatus, setFeedbackStatus] = useState("");
@@ -658,6 +661,17 @@ export default function App() {
     const onNode = (event) => {
       if (event.phase === "start") setCurrentNode(event.node);
     };
+    let receivedStreamChunk = false;
+    setStreamingText("");
+    const streamWithChunk = {
+      ...streamOptions,
+      onChunk: (delta) => {
+        if (!delta) return;
+        receivedStreamChunk = true;
+        setStreamingText((prev) => prev + delta);
+        scrollChat("auto");
+      },
+    };
 
     let activeId = startNew ? null : sessionId;
     try {
@@ -667,10 +681,10 @@ export default function App() {
         activeId = (await createEmptySession()).session_id;
         setSessionId(activeId);
         saveSession(activeId);
-        data = await streamMessage(activeId, message, onNode, streamOptions);
+        data = await streamMessage(activeId, message, onNode, streamWithChunk);
       } else {
         try {
-          data = await streamMessage(activeId, message, onNode, streamOptions);
+          data = await streamMessage(activeId, message, onNode, streamWithChunk);
         } catch (requestError) {
           // 本地缓存对应的会话已不存在或已结束时，以当前输入创建新会话。
           if (requestError.status !== 404 && requestError.status !== 409)
@@ -679,16 +693,19 @@ export default function App() {
           activeId = (await createEmptySession()).session_id;
           setSessionId(activeId);
           saveSession(activeId);
-                data = await streamMessage(activeId, message, onNode, streamOptions);
+                data = await streamMessage(activeId, message, onNode, streamWithChunk);
         }
       }
+      setStreamingText("");
       setSessionId(data.session_id);
       saveSession(data.session_id);
       setState(data);
       setMode(data.entry_mode || mode);
       // 用后端返回的完整记录替换刚才临时显示的消息，保持前后端一致。
       setMessages(data.conversation || []);
-      setAnimatedIndex(Math.max((data.conversation?.length || 1) - 1, 0));
+      setAnimatedIndex(
+        receivedStreamChunk ? -1 : Math.max((data.conversation?.length || 1) - 1, 0)
+      );
     } catch (requestError) {
       // 流式连接失败时，后端可能已经把本轮跑完；先尝试从服务端恢复真实状态。
       let recovered = null;
@@ -718,6 +735,7 @@ export default function App() {
       busy.current = false;
       setLoading(false);
       setCurrentNode("");
+      setStreamingText("");
     }
   }
 
@@ -1454,9 +1472,17 @@ export default function App() {
                       <div className="avatar agent-avatar">✳</div>
                       <div className="message-content">
                         <div className="message-label">问诊 Agent</div>
-                        <div className="message-bubble typing">
-                          正在{NODE_LABELS[currentNode] || "整理信息"}…
-                        </div>
+                        {streamingText ? (
+                          <div className="message-bubble">
+                            <div className="respond-blocks" style={{ whiteSpace: "pre-wrap" }}>
+                              {streamingText.replace(/^###\s*/gm, "")}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="message-bubble typing">
+                            正在{NODE_LABELS[currentNode] || "整理信息"}…
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

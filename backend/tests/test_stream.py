@@ -147,3 +147,69 @@ def test_send_message_still_works():
     resp = client.post(f"/sessions/{sid}/messages", json={"message": "头部不适"})
     assert resp.status_code == 200
     assert resp.json()["collected_facts"]
+
+
+def test_parse_streamed_answer_parses_sections_and_meta():
+    from backend.app.workflows.health_qa.responder_llm import parse_streamed_answer
+
+    raw = (
+        "### 初步判定\n"
+        "头痛三天了，先别慌，但要先排除急症信号。\n\n"
+        "### 可能原因\n"
+        "- 熬夜或精神紧张（仅供参考，不能替代医生诊断）\n\n"
+        "### 建议方案\n"
+        "- 如果出现高热或脖子硬：立即前往急诊\n"
+        "- 如果目前平稳：注意休息并补充水分\n\n"
+        '<!-- META:{"need_question":true,"question":{"slot":"red_flags","text":"有没有发热或脖子硬？","why":"排查急症","impact":"disposition","options":["有","没有","说不清"]},"follow_up_prompts":["头痛怎么缓解？","需要去医院吗？"],"disposition":"routine"} -->'
+    )
+    plan = parse_streamed_answer(raw)
+    assert "头痛三天了" in plan.assessment
+    assert len(plan.possible_causes) == 1
+    assert len(plan.advice) == 2
+    assert plan.need_question is True
+    assert plan.question is not None and plan.question.slot == "red_flags"
+    assert plan.follow_up_prompts == ["头痛怎么缓解？", "需要去医院吗？"]
+
+
+def test_stream_emits_chunk_events_during_llm_stream(monkeypatch):
+    from backend.app.llm.client import LLMResult
+    from backend.app.workflows.health_qa import responder_llm
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("SEMANTIC_RISK_ENABLED", "0")
+    monkeypatch.setenv("CRITIC_ENABLED", "0")
+
+    def fake_chat_stream(messages, **kwargs):
+        on_delta = kwargs.get("on_delta")
+        parts = [
+            "### 初步判定\n",
+            "先观察症状变化。",
+            "\n### 建议方案\n- 注意休息。\n",
+            '<!-- META:{"need_question":false,"question":null,"follow_up_prompts":["怎么缓解？","要就医吗？"],"disposition":"routine"} -->',
+        ]
+        for p in parts:
+            if on_delta:
+                on_delta(p)
+        return LLMResult(
+            content="".join(parts),
+            model="qwen-plus",
+            input_tokens=10,
+            output_tokens=20,
+            latency_ms=50,
+            cost_estimate=None,
+        )
+
+    monkeypatch.setattr(responder_llm, "chat_stream", fake_chat_stream)
+
+    sid = client.post("/sessions", json={"initial_message": ""}).json()["session_id"]
+    response = stream(client, sid, "我头痛三天了")
+    assert response.status_code == 200
+
+    events = read_events(response)
+    chunks = [item["data"]["delta"] for item in events if item["event"] == "chunk"]
+    joined = "".join(chunks)
+    assert len(chunks) >= 2
+    assert "先观察症状变化" in joined
+    assert "META" not in joined
+    result = next(item["data"] for item in events if item["event"] == "result")
+    assert result["final_result"]["status"] == "completed"

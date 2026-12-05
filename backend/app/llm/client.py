@@ -4,9 +4,12 @@
 换供应商、换 SDK、加网关，都只改这个文件。
 """
 
+import contextvars
 import os
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Callable
 
 import instructor
 from openai import APIConnectionError, APITimeoutError, OpenAI
@@ -289,6 +292,103 @@ def chat(
         result = LLMResult(
             content=choices[0].message.content or "",
             model=getattr(response, "model", None) or active_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            cost_estimate=estimate_cost(input_tokens, output_tokens),
+        )
+        _record_usage(record, result)
+        return result
+
+
+_stream_emitter: contextvars.ContextVar[Callable[[str], None] | None] = (
+    contextvars.ContextVar("llm_stream_emitter", default=None)
+)
+
+
+@contextmanager
+def use_stream_emitter(emitter: Callable[[str], None] | None):
+    """在当前执行上下文绑定增量文本发射器，用于 SSE 实时推字。"""
+    token = _stream_emitter.set(emitter)
+    try:
+        yield
+    finally:
+        _stream_emitter.reset(token)
+
+
+def get_stream_emitter() -> Callable[[str], None] | None:
+    return _stream_emitter.get()
+
+
+def chat_stream(
+    messages: list[dict],
+    *,
+    model: str | None = None,
+    max_tokens: int = 700,
+    temperature: float = 0.2,
+    timeout: float = DEFAULT_TIMEOUT,
+    client: OpenAI | None = None,
+    on_delta: Callable[[str], None] | None = None,
+    prompt_name: str = "",
+    prompt_version: str = "",
+) -> LLMResult:
+    """流式调用模型，每收到文本增量即回调 on_delta，最终返回完整 LLMResult。"""
+    active_client = client or get_client()
+    active_model = model or os.getenv("DASHSCOPE_MODEL", DEFAULT_MODEL)
+    attributes = _llm_span_attributes(
+        model=active_model,
+        operation="chat_stream",
+        temperature=temperature,
+        max_tokens=max_tokens,
+        prompt_name=prompt_name,
+        prompt_version=prompt_version,
+    )
+
+    kwargs = {
+        "model": active_model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "timeout": timeout,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "extra_body": {"enable_thinking": False},
+    }
+
+    with span("llm.chat_stream", kind="llm", attributes=attributes) as record:
+        started = time.perf_counter()
+        chunks: list[str] = []
+        input_tokens: int | None = None
+        output_tokens: int | None = None
+        model_name = active_model
+        try:
+            stream = active_client.chat.completions.create(**kwargs)
+            for part in stream:
+                if getattr(part, "model", None):
+                    model_name = part.model
+                part_usage = getattr(part, "usage", None)
+                if part_usage is not None:
+                    input_tokens = getattr(part_usage, "prompt_tokens", input_tokens)
+                    output_tokens = getattr(part_usage, "completion_tokens", output_tokens)
+                choices = getattr(part, "choices", None) or []
+                if not choices:
+                    continue
+                delta = getattr(choices[0].delta, "content", None) or ""
+                if delta:
+                    chunks.append(delta)
+                    if on_delta is not None:
+                        on_delta(delta)
+        except Exception as exc:
+            record.attributes["error.retryable"] = _is_retryable(exc)
+            raise LLMError(
+                f"模型流式调用失败：{type(exc).__name__}",
+                retryable=_is_retryable(exc),
+            ) from exc
+
+        latency_ms = round((time.perf_counter() - started) * 1000)
+        result = LLMResult(
+            content="".join(chunks),
+            model=model_name,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             latency_ms=latency_ms,
