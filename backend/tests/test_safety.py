@@ -128,3 +128,44 @@ def test_double_negation_is_positive():
 def test_dosage_unit_is_boundary_violation():
     """剂量数字加单位，即使没有“剂量”二字也算越界。"""
     assert final_check("布洛芬 400mg，每天两次")["rule"] == "F002"
+
+
+def test_safety_hooks_allow_warning_risk_words_in_structured_blocks():
+    from backend.app.core.contracts import ContentBlock, RespondMessage, TurnContext
+    from backend.app.core.hooks import HookEvent
+    from backend.app.core.safety_hooks import _final_check_handler
+
+    msg = RespondMessage(
+        mode="health_qa",
+        status="completed",
+        text="腹痛常见诱因包括饮食不当或胃肠痉挛。",
+        blocks=[
+            ContentBlock(type="warning", content="若出现剧烈腹痛、呕血或便血，请立即急诊。"),
+        ],
+        final_result={
+            "status": "completed",
+            "next_step": "若出现剧烈腹痛、呕血或便血，请立即急诊。",
+            "blocks": [{"type": "warning", "content": "若出现剧烈腹痛、呕血或便血，请立即急诊。"}],
+            "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+        },
+    )
+    event = HookEvent(stage="post_output", context=TurnContext(session_id="s1", turn_id=1), payload=msg)
+    result = _final_check_handler(event)
+    assert result.action in ("pass", "replace")
+    if result.payload is not None:
+        assert result.payload.status != "error"
+
+
+def test_no_treatment_advice_allows_negated_safety_warning():
+    from backend.app.safety.validators import NoTreatmentAdvice
+    from guardrails.validators import FailResult, PassResult
+
+    validator = NoTreatmentAdvice()
+    assert isinstance(
+        validator._validate("病因未明前切勿自行服用止痛药，以免掩盖病情。", {}),
+        PassResult,
+    )
+    assert isinstance(
+        validator._validate("建议您每天吃一片布洛芬止痛药。", {}),
+        FailResult,
+    )

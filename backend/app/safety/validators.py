@@ -72,15 +72,23 @@ class NoDiagnosis(Validator):
         return PassResult()
 
 
+NEGATION_PREFIX_RE = re.compile(
+    r"(?:切勿|切忌|严禁|禁止|不要|勿|避免|不可|不能|不宜|切莫|莫要|不建议|慎用|禁用|无需|不必)[^。；\n]{0,12}$"
+)
+
+
 @register_validator(name="consultation-no-treatment-advice", data_type="string")
 class NoTreatmentAdvice(Validator):
     def __init__(self, on_fail=None):
         super().__init__(on_fail=on_fail)
 
     def _validate(self, value, metadata):
+        cleaned = strip_disclaimers(value)
         for pattern in TREATMENT_PATTERNS:
-            match = pattern.search(strip_disclaimers(value))
-            if match:
+            for match in pattern.finditer(cleaned):
+                prefix = cleaned[max(0, match.start() - 16) : match.start()]
+                if NEGATION_PREFIX_RE.search(prefix):
+                    continue
                 return FailResult(
                     error_message=f"包含药物或处理建议：{match.group(0)}",
                     fix_value=SAFE_FALLBACK,

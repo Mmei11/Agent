@@ -3,6 +3,7 @@ import AuthScreen, { claimSession, fetchCurrentUser, logoutUser } from "./Auth.j
 import { EmailVerifyPanel } from "./AccountSecurity.jsx";
 import HistoryDrawer from "./HistoryDrawer.jsx";
 import PrivacyPanel from "./Privacy.jsx";
+import ThinkingTimeline from "./ThinkingTimeline.jsx";
 
 // 后端 SSE 事件里的节点名 → 用户可读的进度文案。
 const NODE_LABELS = {
@@ -318,6 +319,8 @@ export default function App() {
   const [error, setError] = useState("");
   // 流式期间的当前节点，以及刚收到、需要做打字机效果的消息下标。
   const [currentNode, setCurrentNode] = useState("");
+  const [thinkingSteps, setThinkingSteps] = useState([]);
+  const [thinkingHistory, setThinkingHistory] = useState({});
   const [animatedIndex, setAnimatedIndex] = useState(-1);
   const [streamingText, setStreamingText] = useState("");
   // 反馈提交状态："" → submitting → done / error
@@ -656,9 +659,59 @@ export default function App() {
       attachmentIds: attachments.map((item) => item.file_id),
     };
 
-    // 流式进度：节点开始时更新提示文案，结束事件不改变界面。
+    // 流式进度：记录每个节点的起止时间与摘要，形成可视化思考链。
+    let capturedSteps = [];
+    const turnStartedAt = Date.now();
+    setThinkingSteps([]);
     const onNode = (event) => {
-      if (event.phase === "start") setCurrentNode(event.node);
+      const now = Date.now();
+      if (event.phase === "start") {
+        setCurrentNode(event.node);
+        const nextSteps = [
+          ...capturedSteps.map((item) =>
+            item.status === "running"
+              ? { ...item, status: "done", durationMs: now - item.startedAt }
+              : item
+          ),
+          {
+            node: event.node,
+            label: NODE_LABELS[event.node] || event.node,
+            status: "running",
+            summary: "",
+            startedAt: now,
+            durationMs: 0,
+          },
+        ];
+        capturedSteps = nextSteps;
+        setThinkingSteps(nextSteps);
+      } else if (event.phase === "end") {
+        let matched = false;
+        const nextSteps = [...capturedSteps];
+        for (let i = nextSteps.length - 1; i >= 0; i -= 1) {
+          if (nextSteps[i].node === event.node && nextSteps[i].status === "running") {
+            nextSteps[i] = {
+              ...nextSteps[i],
+              status: event.ok === false ? "error" : "done",
+              summary: event.summary || nextSteps[i].summary,
+              durationMs: now - nextSteps[i].startedAt,
+            };
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) {
+          nextSteps.push({
+            node: event.node,
+            label: NODE_LABELS[event.node] || event.node,
+            status: event.ok === false ? "error" : "done",
+            summary: event.summary || "",
+            startedAt: now,
+            durationMs: 0,
+          });
+        }
+        capturedSteps = nextSteps;
+        setThinkingSteps(nextSteps);
+      }
     };
     let receivedStreamChunk = false;
     setStreamingText("");
@@ -700,8 +753,25 @@ export default function App() {
       saveSession(data.session_id);
       setState(data);
       setMode(data.entry_mode || mode);
+      if (startNew) {
+        setThinkingHistory({});
+      }
       // 用后端返回的完整记录替换刚才临时显示的消息，保持前后端一致。
-      setMessages(data.conversation || []);
+      const nextConversation = data.conversation || [];
+      setMessages(nextConversation);
+      if (capturedSteps.length > 0 && nextConversation.length > 0) {
+        const finalizedSteps = capturedSteps.map((item) =>
+          item.status === "running"
+            ? { ...item, status: "done", durationMs: Date.now() - item.startedAt }
+            : item
+        );
+        const targetIndex = nextConversation.length - 1;
+        const totalMs = Date.now() - turnStartedAt;
+        setThinkingHistory((prev) => ({
+          ...(startNew ? {} : prev),
+          [targetIndex]: { steps: finalizedSteps, totalMs },
+        }));
+      }
       setAnimatedIndex(
         receivedStreamChunk ? -1 : Math.max((data.conversation?.length || 1) - 1, 0)
       );
@@ -734,6 +804,7 @@ export default function App() {
       busy.current = false;
       setLoading(false);
       setCurrentNode("");
+      setThinkingSteps([]);
       setStreamingText("");
     }
   }
@@ -1324,6 +1395,13 @@ export default function App() {
                                 : "问诊 Agent"}
                             </div>
                           )}
+                          {item.role === "agent" && thinkingHistory[index] && (
+                            <ThinkingTimeline
+                              steps={thinkingHistory[index].steps}
+                              totalMs={thinkingHistory[index].totalMs}
+                              isLive={false}
+                            />
+                          )}
                           {item.attachments?.length > 0 && (
                             <div className="message-files">
                               {item.attachments.map((file) => (
@@ -1436,15 +1514,12 @@ export default function App() {
                       <div className="avatar agent-avatar">✳</div>
                       <div className="message-content">
                         <div className="message-label">问诊 Agent</div>
-                        {streamingText ? (
+                        <ThinkingTimeline steps={thinkingSteps} isLive={true} />
+                        {streamingText && (
                           <div className="message-bubble">
                             <div className="respond-blocks" style={{ whiteSpace: "pre-wrap" }}>
                               {streamingText.replace(/^###\s*/gm, "")}
                             </div>
-                          </div>
-                        ) : (
-                          <div className="message-bubble typing">
-                            正在{NODE_LABELS[currentNode] || "整理信息"}…
                           </div>
                         )}
                       </div>

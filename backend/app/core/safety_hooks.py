@@ -23,7 +23,11 @@ def _final_check_handler(event: HookEvent) -> HookResult:
         + " "
         + str(structured.get("risk_message") or "")
     )
-    boundary = final_check(check_text, allow_risk_words=bool(event.context.risk_flags))
+    has_structured_blocks = bool(structured.get("blocks") or message.blocks)
+    boundary = final_check(
+        check_text,
+        allow_risk_words=bool(event.context.risk_flags) or has_structured_blocks,
+    )
     trace = {
         "boundary_level": boundary["level"],
         "boundary_rule": boundary.get("rule"),
