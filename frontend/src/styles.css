@@ -467,7 +467,7 @@ button:disabled {
     width: 100%;
     min-height: 48px;
     max-height: 140px;
-    resize: vertical;
+    resize: none;
     padding: 7px 8px;
     background: transparent;
     border: 0;
