@@ -9,6 +9,11 @@ when_to_use:
   - 心跳快
   - 胸口发紧
   - 漏跳
+  - 胸口堵
+  - 透不过气
+  - 心跳乱
+  - 早搏
+  - 心脏突突跳
 required_fields:
   - 主要症状
   - 持续时间
@@ -34,6 +39,12 @@ red_flag_rules:
     flag: R140
     disposition: emergency
     symptom_any: [压榨, 大汗, 出冷汗, 放射痛, 晕倒, 喘不上气]
+  - id: chest-elderly-history
+    flag: U140
+    disposition: urgent
+    age_min_months: 720
+    symptom_any: [胸闷, 心慌, 心悸]
+    message: 60 岁以上出现胸闷心悸建议尽快做心电图排查
 must_ask:
   - red_flags
 risk_question:
@@ -48,6 +59,8 @@ care_guidance:
     - "也可能与心律不齐、胃食管反流或胸壁肌肉紧张有关，必要时建议线下做心电图检查。"
   urgent_advice: "一旦出现压榨样胸痛、冒冷汗、呼吸困难或晕厥，请立即拨打急救电话或前往急诊。"
   home_care: "目前先立即停止剧烈活动、静坐休息、保持呼吸平稳，避免再喝咖啡或浓茶，并尽快安排线下心电图评估。"
+  avoid: "切忌在胸闷心悸发作时继续运动、熬夜或饮用浓茶、咖啡、酒精。"
+  visit_prep: "如既往做过心电图、心脏超声或有慢性病用药记录，请一并带上或拍照备查。"
   follow_up_prompts:
     - "心慌时做哪些检查能查清？"
     - "熬夜后胸闷需要去医院吗？"

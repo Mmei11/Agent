@@ -6,8 +6,10 @@ when_to_use:
   - 皮疹
   - 红疹
   - 疹子
+  - 起疙瘩
   - 瘙痒
   - 皮肤痒
+  - 浑身痒
   - 荨麻疹
   - 过敏
   - 风团
@@ -37,6 +39,12 @@ red_flag_rules:
     flag: R170
     disposition: emergency
     symptom_any: [喉咙肿, 喉咙发紧, 喘不上气, 呼吸困难, 嘴唇肿, 眼睑水肿, 胸闷]
+  - id: skin-fever-blisters
+    flag: U170
+    disposition: urgent
+    fever: true
+    symptom_any: [水疱, 大片脱皮, 口腔溃疡]
+    message: 发热伴水疱或黏膜破损建议尽快前往皮肤科或急诊评估
 must_ask:
   - red_flags
 risk_question:
@@ -51,6 +59,8 @@ care_guidance:
     - "感染或压力波动也可能诱发荨麻疹样皮疹。"
   urgent_advice: "如出现嘴唇喉咙肿胀、呼吸费力、头晕或大片水疱伴高热，请立即急诊。"
   home_care: "避免用力抓挠和热水烫洗，可先穿宽松纯棉衣物并停用可疑新接触物品，局部凉敷有助于缓解瘙痒。"
+  avoid: "切忌用热水烫洗、酒精擦拭或抓破水疱，以免继发皮肤感染。"
+  visit_prep: "由于荨麻疹等风团常在到医院前消退，发作时请先用手机拍下清晰皮疹照片供医生参考。"
   follow_up_prompts:
     - "身上起疹子怎么止痒更安全？"
     - "皮疹多久不消需要看医生？"

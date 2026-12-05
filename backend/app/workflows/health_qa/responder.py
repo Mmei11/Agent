@@ -42,6 +42,12 @@ def _protocol_copy(
     if guidance is not None and guidance.assessment_focus:
         assessment = guidance.assessment_focus.replace("{summary}", summary)
         possible_causes = list(guidance.possible_causes or [])
+        home_care = (
+            guidance.home_care
+            or "可先注意休息、规律饮水并密切观察 24–48 小时的变化。"
+        )
+        if guidance.avoid:
+            home_care = f"{home_care} {guidance.avoid}"
         advice = [
             {
                 "condition": "如果出现上述危险信号或症状明显加重",
@@ -50,8 +56,7 @@ def _protocol_copy(
             },
             {
                 "condition": "如果整体平稳且无上述危险信号",
-                "content": guidance.home_care
-                or "可先注意休息、规律饮水并密切观察 24–48 小时的变化。",
+                "content": home_care,
             },
         ]
         return assessment, possible_causes, advice, ""

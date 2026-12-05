@@ -51,7 +51,7 @@ def test_summaries_do_not_expose_skill_body():
     [
         ("头痛两天了，前额一阵一阵胀痛", "headache"),
         ("脑袋嗡嗡的，从前天傍晚开始", "headache"),
-        ("头晕伴恶心，转头时更明显", "headache"),
+        ("头晕伴恶心，转头时更明显", "dizziness_vertigo"),
         ("孩子三岁，发烧三十八度五，精神还可以", "pediatric_fever"),
         ("宝宝一岁半，昨晚开始发热，有点咳嗽", "pediatric_fever"),
         ("小孩烧到三十九度，手脚凉", "pediatric_fever"),

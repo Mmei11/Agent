@@ -305,3 +305,38 @@ def test_ten_clinical_protocols_loaded_and_routed():
         )
         assert q is not None
         assert q["slot"] == "red_flags"
+
+
+def test_protocol_duration_elderly_and_guidance_fields():
+    from backend.app.clinical import triage as clinical_triage
+    from backend.app.clinical.case import ClinicalCase
+    from backend.app.skills.registry import load_skill
+
+    # 1. 咳嗽持续 15 天 → 触发 U132 升级提示
+    cough = load_skill("respiratory_cough").manifest
+    assert cough.care_guidance is not None
+    assert cough.care_guidance.avoid
+    assert cough.care_guidance.visit_prep
+    flags = clinical_triage.evaluate(
+        ClinicalCase(chief_complaint="咳嗽", duration_days=15),
+        cough,
+        "咳嗽半个月了",
+    )
+    assert any(f.flag == "U132" for f in flags)
+
+    # 2. 70 岁老人发热咳嗽 → 触发 U131
+    elder_flags = clinical_triage.evaluate(
+        ClinicalCase(chief_complaint="咳嗽发热", age_months=70 * 12, temperature_c=38.5),
+        cough,
+        "70岁老人发烧咳嗽",
+    )
+    assert any(f.flag == "U131" for f in elder_flags)
+
+    # 3. 2 岁幼儿腹泻 → 触发 U160
+    gi = load_skill("gi_diarrhea").manifest
+    toddler_flags = clinical_triage.evaluate(
+        ClinicalCase(chief_complaint="腹泻", age_months=24),
+        gi,
+        "两岁宝宝拉肚子",
+    )
+    assert any(f.flag == "U160" for f in toddler_flags)

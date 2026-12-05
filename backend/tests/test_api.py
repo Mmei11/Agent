@@ -188,7 +188,7 @@ def test_tool_timeout_returns_structured_error(monkeypatch):
     response = client.post(
         "/sessions",
         json={
-            "initial_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史"
+            "initial_message": "头部不适两天，在胸部，程度轻，暂无其他不适，无病史"
         },
     )
 

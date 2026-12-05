@@ -5,12 +5,14 @@ priority: 10
 when_to_use:
   - 头痛
   - 头疼
-  - 头晕
   - 脑袋
+  - 脑壳疼
   - 偏头痛
   - 前额
   - 太阳穴
   - 后脑
+  - 跳痛
+  - 胀痛
 required_fields:
   - 主要症状
   - 持续时间
@@ -47,6 +49,7 @@ tools:
   - department_route
   - red_flag_lookup
   - guideline_retrieve
+preferred_department: 神经内科
 output_template: |
   建议就诊方向：{department}
   就诊时可带上头痛记录：发作时间、持续时长、伴随症状。
@@ -85,6 +88,8 @@ care_guidance:
     - "也可能与偏头痛发作、受凉感冒或轻度脱水相关；若伴随恶心呕吐且持续不缓解，需由医生进一步排查。"
   urgent_advice: "请今天内尽快就医或前往急诊，不要自行观察延误。"
   home_care: "可先注意休息、补充水分、减少强光与噪声刺激，观察 24–48 小时变化；若持续不缓解请线下就医。"
+  avoid: "不要在出现剧烈突发头痛或视物异常时强行硬扛，也不要频繁熬夜或空腹。"
+  visit_prep: "就诊前可记录头痛发作的时间、诱因（如熬夜、经期）及是否伴随恶心畏光。"
   follow_up_prompts:
     - "头痛怎么先缓解一下？"
     - "这种情况需要去医院吗？"

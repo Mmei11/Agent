@@ -7,8 +7,10 @@ when_to_use:
   - 尿急
   - 尿痛
   - 小便疼
+  - 尿尿疼
   - 血尿
   - 尿道灼热
+  - 老想上厕所
 required_fields:
   - 主要症状
   - 持续时间
@@ -34,6 +36,16 @@ red_flag_rules:
     flag: U180
     disposition: urgent
     symptom_any: [血尿, 高热, 寒战, 剧烈腰痛, 腰疼]
+  - id: urinary-pregnancy
+    flag: U181
+    disposition: urgent
+    symptom_any: [怀孕, 妊娠, 孕妇]
+    message: 孕期出现尿频尿痛建议尽快就诊查尿常规，以免上行感染
+  - id: urinary-persistent-duration
+    flag: U182
+    disposition: urgent
+    duration_min_days: 3
+    message: 排尿不适持续 3 天以上建议线下查尿常规明确情况
 must_ask:
   - red_flags
 risk_question:
@@ -48,6 +60,8 @@ care_guidance:
     - "若伴随明显腰腹放射痛，也可能与泌尿系结石有关。"
   urgent_advice: "如出现高热寒战、剧烈腰痛或明显血尿，请今天内尽快前往医院泌尿外科或急诊。"
   home_care: "目前可多喝温白开水增加排尿冲刷、切忌憋尿、注意局部清洁透气，并尽快线下做尿常规排查。"
+  avoid: "不要刻意减少喝水来躲避排尿刺痛，也不要憋尿或饮用刺激性酒类咖啡。"
+  visit_prep: "就诊前可适当憋一小段尿液，方便到院后直接留取清洁中段尿做尿常规。"
   follow_up_prompts:
     - "尿路不适去医院一般查什么？"
     - "多喝水能自己缓解吗？"

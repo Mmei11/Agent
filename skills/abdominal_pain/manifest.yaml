@@ -14,6 +14,9 @@ when_to_use:
   - 上腹
   - 下腹
   - 肚脐
+  - 绞痛
+  - 胃胀痛
+  - 隐隐作痛
 required_fields:
   - 主要症状
   - 持续时间
@@ -50,6 +53,7 @@ tools:
   - department_route
   - red_flag_lookup
   - guideline_retrieve
+preferred_department: 消化内科
 output_template: |
   建议就诊方向：{department}
   就诊时带上：疼痛开始时间、部位变化、伴随症状。
@@ -87,6 +91,8 @@ care_guidance:
     - "若疼痛持续加重或部位固定转移，也可能涉及需要线下检查排除的器质性问题。"
   urgent_advice: "请今天内尽快就医或直接前往急诊。"
   home_care: "可先清淡饮食、少量饮水休息，观察疼痛是否持续或加重。"
+  avoid: "未明确原因前，不要盲目热敷腹部或自行强行忍痛，以免掩盖急腹症变化。"
+  visit_prep: "就诊时告知医生疼痛开始时间、疼痛位置是否转移，以及最近一次进食情况。"
   follow_up_prompts:
     - "腹痛期间饮食要注意什么？"
     - "什么表现需要立刻就医？"

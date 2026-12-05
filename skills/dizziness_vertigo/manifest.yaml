@@ -8,6 +8,9 @@ when_to_use:
   - 天旋地转
   - 头重脚轻
   - 晕乎
+  - 站不稳
+  - 眼冒金星
+  - 发晕
 required_fields:
   - 主要症状
   - 持续时间
@@ -34,6 +37,12 @@ red_flag_rules:
     flag: R150
     disposition: emergency
     symptom_any: [说话含糊, 肢体无力, 一侧麻木, 看东西重影, 站立不稳, 意识模糊]
+  - id: dizziness-elderly-persistent
+    flag: U150
+    disposition: urgent
+    age_min_months: 780
+    duration_min_days: 2
+    message: 65 岁以上持续头晕两天以上建议尽快就医排查血压与脑供血问题
 must_ask:
   - red_flags
 risk_question:
@@ -48,6 +57,8 @@ care_guidance:
     - "颈椎疲劳或轻度贫血也可能引发头昏感。"
   urgent_advice: "若出现站立不稳、复视、口齿不清或一侧肢体无力，请立即前往急诊。"
   home_care: "头晕时先立即坐下或躺下防跌倒，起身动作放慢，适量补充温水或清淡食物并保证休息。"
+  avoid: "头晕发作期切忌单独登高、驾车或猛然起身，以免跌倒受伤。"
+  visit_prep: "就诊前可记录头晕是否与翻身/起床姿势有关，若躺下翻身天旋地转可优先考虑耳鼻喉科（眩晕门诊）。"
   follow_up_prompts:
     - "起床就头晕是怎么回事？"
     - "头晕反复发作需要查什么？"

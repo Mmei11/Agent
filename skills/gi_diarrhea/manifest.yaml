@@ -5,10 +5,14 @@ priority: 18
 when_to_use:
   - 腹泻
   - 拉肚子
+  - 拉稀
+  - 跑厕所
   - 稀便
   - 水样便
   - 呕吐
   - 反胃
+  - 恶心想吐
+  - 上吐下泻
   - 吃坏肚子
 required_fields:
   - 主要症状
@@ -35,6 +39,17 @@ red_flag_rules:
     flag: R160
     disposition: emergency
     symptom_any: [便血, 血便, 黑便, 呕血, 无法进水, 尿量明显减少, 无尿]
+  - id: gi-toddler-dehydration
+    flag: U160
+    disposition: urgent
+    age_max_months: 36
+    symptom_any: [腹泻, 拉肚子, 呕吐]
+    message: 3 岁以下婴幼儿出现呕吐或腹泻更容易脱水，建议尽快就医评估
+  - id: gi-persistent-duration
+    flag: U161
+    disposition: urgent
+    duration_min_days: 3
+    message: 腹泻或呕吐持续 3 天以上建议线下查便常规及电解质
 must_ask:
   - red_flags
 risk_question:
@@ -49,6 +64,8 @@ care_guidance:
     - "部分病毒性胃肠炎也会同时引起轻度恶心、腹泻和乏力。"
   urgent_advice: "如出现血便、剧烈腹痛、持续高热或完全无法进食进水，请立即前往急诊。"
   home_care: "可少量多次补充温盐水或口服补液盐，饮食选择米汤、稀粥、馒头等清淡易消化食物，暂避奶制品、油腻和咖啡。"
+  avoid: "切忌一次性大量猛喝白开水或含糖饮料，也不要在剧烈腹痛或便血时自行吃止泻药。"
+  visit_prep: "就诊时记录每日排便次数、大便性状（水样/粘液/带血）以及尿量是否减少。"
   follow_up_prompts:
     - "拉肚子怎么补水最合适？"
     - "恶心腹泻期间能吃什么？"

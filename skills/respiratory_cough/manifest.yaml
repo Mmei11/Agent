@@ -11,6 +11,10 @@ when_to_use:
   - 喘息
   - 嗓子痒
   - 咽痛
+  - 咳不停
+  - 夜里咳
+  - 喘不上来
+  - 喉咙痒
 required_fields:
   - 主要症状
   - 持续时间
@@ -44,6 +48,17 @@ red_flag_rules:
     disposition: urgent
     temperature_min_c: 39.0
     symptom_any: [胸痛, 气短, 喘]
+  - id: cough-elderly-fever
+    flag: U131
+    disposition: urgent
+    age_min_months: 780
+    fever: true
+    message: 65 岁以上老人发热伴咳嗽建议尽快就医评估肺部情况
+  - id: cough-chronic-duration
+    flag: U132
+    disposition: urgent
+    duration_min_days: 14
+    message: 咳嗽持续超过两周建议线下拍片或排查慢性气道问题
 must_ask:
   - red_flags
 risk_question:
@@ -58,6 +73,8 @@ care_guidance:
     - "若持续超过 2 周或夜间明显加重，需线下排查慢性气道炎症。"
   urgent_advice: "出现呼吸费力、胸痛、持续高热或咳血，请立即前往医院急诊或呼吸内科。"
   home_care: "可先多喝温水、保持室内适当湿度、避免烟尘与辛辣刺激，观察体温和呼吸变化。"
+  avoid: "不要在憋气或咳血时强行忍耐，也不要待在油烟或二手烟环境里。"
+  visit_prep: "就诊时告知咳嗽持续天数、早晚变化规律以及痰液颜色。"
   follow_up_prompts:
     - "咳嗽期间怎么缓解咽喉不适？"
     - "咳几天需要去医院拍片？"

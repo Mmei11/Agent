@@ -53,6 +53,8 @@ class CareGuidanceSpec(BaseModel):
     possible_causes: list[str] = Field(default_factory=list)
     urgent_advice: str = ""
     home_care: str = ""
+    avoid: str = ""
+    visit_prep: str = ""
     follow_up_prompts: list[str] = Field(default_factory=list)
 
 
