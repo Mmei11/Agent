@@ -32,7 +32,7 @@ SUPPORTED_EXTENSIONS = {".md", ".markdown", ".txt", ".pdf", ".docx"}
 DEFAULT_MAX_CHARS = 450
 DEFAULT_MIN_CHARS = 25
 
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_HEADING_RE = re.compile(r"^(#{1,6})\s*(.+?)\s*$")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 
@@ -186,6 +186,7 @@ def parse_markdown_text(
 def parse_pdf_file(
     path: Path,
     *,
+    default_title: str | None = None,
     max_chars: int = DEFAULT_MAX_CHARS,
     min_chars: int = DEFAULT_MIN_CHARS,
 ) -> list[DocumentSection]:
@@ -217,7 +218,7 @@ def parse_pdf_file(
     return parse_markdown_text(
         full_text,
         source_name=path.name,
-        default_title=path.stem,
+        default_title=default_title or path.stem,
         max_chars=max_chars,
         min_chars=min_chars,
     )
@@ -226,6 +227,7 @@ def parse_pdf_file(
 def parse_docx_file(
     path: Path,
     *,
+    default_title: str | None = None,
     max_chars: int = DEFAULT_MAX_CHARS,
     min_chars: int = DEFAULT_MIN_CHARS,
 ) -> list[DocumentSection]:
@@ -263,7 +265,7 @@ def parse_docx_file(
     return parse_markdown_text(
         "\n".join(md_lines),
         source_name=path.name,
-        default_title=path.stem,
+        default_title=default_title or path.stem,
         max_chars=max_chars,
         min_chars=min_chars,
     )
@@ -272,6 +274,7 @@ def parse_docx_file(
 def extract_sections(
     path: Path,
     *,
+    default_title: str | None = None,
     max_chars: int = DEFAULT_MAX_CHARS,
     min_chars: int = DEFAULT_MIN_CHARS,
 ) -> list[DocumentSection]:
@@ -285,13 +288,23 @@ def extract_sections(
         return parse_markdown_text(
             text,
             source_name=path.name,
-            default_title=path.stem,
+            default_title=default_title or path.stem,
             max_chars=max_chars,
             min_chars=min_chars,
         )
     if ext == ".pdf":
-        return parse_pdf_file(path, max_chars=max_chars, min_chars=min_chars)
-    return parse_docx_file(path, max_chars=max_chars, min_chars=min_chars)
+        return parse_pdf_file(
+            path,
+            default_title=default_title,
+            max_chars=max_chars,
+            min_chars=min_chars,
+        )
+    return parse_docx_file(
+        path,
+        default_title=default_title,
+        max_chars=max_chars,
+        min_chars=min_chars,
+    )
 
 
 def _stable_entry_id(prefix: str, section: DocumentSection) -> str:
@@ -407,6 +420,7 @@ def ingest_paths(
     risk_level: Literal["low", "medium", "high"] | None = "low",
     extra_keywords: list[str] | None = None,
     scope_text: str | None = None,
+    default_title: str | None = None,
     max_chars: int = DEFAULT_MAX_CHARS,
     entries_path: Path | None = None,
     sources_path: Path | None = None,
@@ -428,7 +442,11 @@ def ingest_paths(
 
     all_entries: list[KnowledgeEntry] = []
     for file_path in resolved_files:
-        sections = extract_sections(file_path, max_chars=max_chars)
+        sections = extract_sections(
+            file_path,
+            default_title=default_title,
+            max_chars=max_chars,
+        )
         file_prefix = f"{id_prefix}-{file_path.stem}"
         entries = sections_to_entries(
             sections,
@@ -482,6 +500,7 @@ def main() -> None:
     )
     parser.add_argument("--keywords", nargs="*", default=None, help="追加的核心检索关键词")
     parser.add_argument("--scope-text", default=None, help="适用边界说明")
+    parser.add_argument("--title", default=None, help="文档无标题时使用的默认资料名称")
     parser.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS, help="切片最大字数")
     parser.add_argument("--no-sync", action="store_true", help="只更新 entries.jsonl，不同步向量库")
     args = parser.parse_args()
@@ -495,6 +514,7 @@ def main() -> None:
         risk_level=args.risk_level,
         extra_keywords=args.keywords,
         scope_text=args.scope_text,
+        default_title=args.title,
         max_chars=args.max_chars,
         sync_vector=not args.no_sync,
     )
