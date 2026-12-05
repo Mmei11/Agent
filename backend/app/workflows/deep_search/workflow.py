@@ -1,0 +1,130 @@
+"""deep_search WorkflowSpec 定义、注册与编排入口。"""
+
+from __future__ import annotations
+
+from backend.app.agent.state import ConsultationState
+from backend.app.core.contracts import Plan, RespondMessage, TurnContext, WorkflowSpec
+from backend.app.core.hooks import HookBus
+from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
+from backend.app.core.respond import respond
+from backend.app.observability import current_trace
+from backend.app.workflows.deep_search.executor import execute_search
+from backend.app.workflows.deep_search.hooks import deep_search_post_output_hooks
+from backend.app.workflows.deep_search.planner import plan_search
+from backend.app.workflows.deep_search.synthesizer import synthesize_brief
+
+_TOOLS = frozenset(
+    {
+        "pubmed_search_articles",
+        "pubmed_fetch_articles",
+        "clinicaltrials_search_studies",
+        "clinicaltrials_get_study_record",
+        "medlineplus_search",
+        "openfda_get_drug_label",
+        "guideline_retrieve",
+    }
+)
+
+
+def _render_deep_search_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
+    return RespondMessage(
+        message_id=str(plan.meta.get("message_id") or ""),
+        mode="deep_search",
+        status="completed" if plan.meta.get("status") == "completed" else "need_more_info",
+        text=str(plan.meta.get("rendered_text") or ""),
+        blocks=list(plan.meta.get("blocks") or []),
+        final_result=dict(plan.meta.get("final_result") or {}),
+    )
+
+
+DEEP_SEARCH_WORKFLOW = WorkflowSpec(
+    name="deep_search",
+    state_schema=ConsultationState,
+    plan_schema=Plan,
+    tools=_TOOLS,
+    hooks=tuple(deep_search_post_output_hooks()),
+    render_response=_render_deep_search_response,
+)
+
+DEFAULT_WORKFLOW_REGISTRY.register(DEEP_SEARCH_WORKFLOW)
+
+
+def run_deep_search(state: ConsultationState) -> dict:
+    """执行 plan -> multi-source search -> synthesize -> post_output hooks 全流程。"""
+    scope = current_trace()
+    trace_id = scope.trace_id if scope else ""
+    query = (state.latest_user_message or "").strip()
+
+    plan = plan_search(query)
+    search_output = execute_search(plan)
+    brief = synthesize_brief(query, plan, search_output)
+
+    probe_state = state.model_copy(
+        update={"tool_results": dict(search_output.get("tool_results") or {})}
+    )
+    ctx = TurnContext(
+        session_id=state.session_id,
+        turn_id=state.turn_id,
+        mode="deep_search",
+        user_message=query,
+        state=probe_state,
+    )
+    render_plan = Plan(
+        action="respond",
+        meta={
+            "status": brief["status"],
+            "rendered_text": brief["text"],
+            "blocks": brief["blocks"],
+            "final_result": {
+                "task": "deep_search",
+                "status": brief["status"],
+                "title": "深度搜索",
+                "summary": brief["text"],
+                "blocks": brief["blocks"],
+                "citations": brief["citations"],
+                "disposition": {"level": "", "department": ""},
+                "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+                "attachments": list(state.attachments or []),
+            },
+        },
+    )
+    outcome = respond(
+        ctx,
+        render_plan,
+        spec=DEEP_SEARCH_WORKFLOW,
+        bus=HookBus(DEEP_SEARCH_WORKFLOW.hooks),
+    )
+
+    final_status = "completed" if outcome.message.status == "completed" else "need_more_info"
+    if outcome.blocked:
+        final_status = "need_more_info"
+
+    task_result = {
+        "task": "deep_search",
+        "status": final_status,
+        "title": "深度搜索",
+        "summary": outcome.rendered_text,
+        "blocks": [b if isinstance(b, dict) else b.model_dump() for b in outcome.message.blocks]
+        or [{"type": "text", "content": outcome.rendered_text}],
+        "citations": brief["citations"],
+        "disposition": {"level": "", "department": ""},
+        "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+        "attachments": list(state.attachments or []),
+    }
+
+    return {
+        "task_status": final_status,
+        "task_result": task_result,
+        "tool_results": search_output.get("tool_results") or {},
+        "trace": [
+            {
+                "node": "deep_search",
+                "ok": not outcome.blocked and bool(brief["citations"]),
+                "english_query": plan.english_query,
+                "sources": list(plan.sources),
+                "hits": len(brief["citations"]),
+                "blocked": outcome.blocked,
+                "trace_id": trace_id,
+            }
+        ],
+    }

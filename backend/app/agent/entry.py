@@ -165,7 +165,12 @@ def route_entry(state: ConsultationState) -> str:
 
 
 def deep_search(state: ConsultationState) -> dict:
-    """复用现有外部工具；没有命中时明确说不具备检索条件。"""
+    """R3-B：优先委托给独立 deep_search 工作流插件；WORKFLOW_CORE=0 回退旧路径。"""
+    if workflow_core_enabled():
+        from backend.app.workflows.deep_search import run_deep_search
+
+        return run_deep_search(state)
+
     scope = current_trace()
     trace_id = scope.trace_id if scope else ""
     handlers = [answer_research, answer_health_topic]
