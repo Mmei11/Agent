@@ -523,7 +523,7 @@ async def send_message(
     attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
     if not message and req.mode in {"health_qa", "deep_search"}:
         raise HTTPException(status_code=400, detail="消息不能为空")
-    if req.mode in {"report", "drug"} and not attachments:
+    if req.mode in {"report", "drug"} and not attachments and not message:
         raise HTTPException(status_code=400, detail="请先上传文件")
     check_message_length(message)
 
@@ -577,7 +577,7 @@ async def stream_message(
     attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
     if not message and req.mode in {"health_qa", "deep_search"}:
         raise HTTPException(status_code=400, detail="消息不能为空")
-    if req.mode in {"report", "drug"} and not attachments:
+    if req.mode in {"report", "drug"} and not attachments and not message:
         raise HTTPException(status_code=400, detail="请先上传文件")
     check_message_length(message)
 
