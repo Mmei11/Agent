@@ -54,6 +54,7 @@ from backend.app.observability import current_trace, start_trace  # 一次请求
 from backend.app.observability.instrument import summarize_node_result  # 节点摘要白名单
 from backend.app.observability.redact import redact_text  # 反馈原因脱敏
 from backend.app.observability.request_trace import RequestTraceMiddleware  # 请求级 trace
+from backend.app.storage import events as event_store  # R4：事件日志与分支
 from backend.app.storage.saver import DEFAULT_DB_PATH, create_saver  # SQLite saver
 
 logger = logging.getLogger(__name__)
@@ -227,6 +228,14 @@ class SendMessageRequest(BaseModel):
     message: str = ""
     mode: Literal["health_qa", "deep_search", "report", "drug"] = "health_qa"
     attachment_ids: list[str] = Field(default_factory=list)
+    branch_id: str = "main"
+
+
+class CreateBranchRequest(BaseModel):
+    """R4：从指定事件开新分支的请求体。"""
+
+    parent_event_id: str = Field(min_length=1)
+    title: str = Field(default="", max_length=80)
 
 
 class FileUploadResponse(BaseModel):
@@ -530,13 +539,17 @@ async def send_message(
     # 同一会话一次只跑一轮，防止两个请求同时改同一份 checkpoint。
     with inflight.session_guard(session_id):
         values = await _run_sync(
-            _run_turn_sync, session_id, message, req.mode, attachments
+            _run_turn_sync, session_id, message, req.mode, attachments, req.branch_id
         )
     return _to_response(session_id, values)
 
 
 def _run_turn_sync(
-    session_id: str, message: str, mode: str = "health_qa", attachments: list | None = None
+    session_id: str,
+    message: str,
+    mode: str = "health_qa",
+    attachments: list | None = None,
+    branch_id: str = "main",
 ) -> dict:
     """前置检查 + 调图放在同一个线程里，保证用的是同一个 saver 连接。"""
     config, turn_id = _prepare_turn_sync(session_id)
@@ -551,6 +564,7 @@ def _run_turn_sync(
                 "session_id": session_id,
                 "entry_mode": mode,
                 "attachments": attachments or [],
+                "branch_id": branch_id or "main",
             },
             config=config,
         )
@@ -611,6 +625,7 @@ async def stream_message(
                 caller_id,
                 req.mode,
                 attachments,
+                req.branch_id,
             )
         )
     except Exception:
@@ -659,6 +674,7 @@ async def _stream_turn(
     caller_id: str,
     mode: str = "health_qa",
     attachments: list | None = None,
+    branch_id: str = "main",
 ):
     """在线程里跑图，把节点事件推回事件循环。
 
@@ -686,6 +702,7 @@ async def _stream_turn(
                     "session_id": session_id,
                     "entry_mode": mode,
                     "attachments": attachments or [],
+                    "branch_id": branch_id or "main",
                 }
                 with (
                     use_stream_emitter(lambda delta: push("chunk", {"delta": delta})),
@@ -790,6 +807,74 @@ async def get_session_memory(session_id: str):
     """
     values = await _run_sync(_read_state_sync, session_id)
     return memory_payload(session_id, values)
+
+
+@app.get(
+    "/sessions/{session_id}/events",
+    dependencies=[Depends(rate_limit)],
+)
+async def get_session_events(session_id: str, branch_id: str | None = None):
+    """R4：查看会话事件链（指定 branch_id 时返回该分支完整事件链）。"""
+    return await _run_sync(_get_session_events_sync, session_id, branch_id)
+
+
+def _get_session_events_sync(session_id: str, branch_id: str | None = None) -> dict:
+    events = event_store.list_events(session_id, branch_id=branch_id)
+    branches = event_store.list_branches(session_id)
+    if not events and not branches:
+        # 若事件日志为空（例如历史会话或 EVENT_LOG_ENABLED=0），检查 checkpoint 是否存在
+        _read_state_sync(session_id)
+    return {
+        "session_id": session_id,
+        "branch_id": branch_id,
+        "events": events,
+        "branches": branches,
+    }
+
+
+@app.post(
+    "/sessions/{session_id}/branch",
+    dependencies=[Depends(rate_limit)],
+)
+async def create_session_branch(session_id: str, req: CreateBranchRequest):
+    """R4：从指定事件节点开新分支，并返回分支详情与重放状态摘要。"""
+    return await _run_sync(
+        _create_session_branch_sync, session_id, req.parent_event_id, req.title
+    )
+
+
+def _create_session_branch_sync(
+    session_id: str, parent_event_id: str, title: str = ""
+) -> dict:
+    try:
+        result = event_store.create_branch(session_id, parent_event_id, title)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "session_id": session_id,
+        **result,
+    }
+
+
+@app.get(
+    "/sessions/{session_id}/branches",
+    dependencies=[Depends(rate_limit)],
+)
+async def get_session_branches(session_id: str):
+    """R4：返回会话的所有分支列表。"""
+    return await _run_sync(_get_session_branches_sync, session_id)
+
+
+def _get_session_branches_sync(session_id: str) -> dict:
+    branches = event_store.list_branches(session_id)
+    if not branches:
+        _read_state_sync(session_id)
+    return {
+        "session_id": session_id,
+        "branches": branches,
+    }
 
 
 def _read_values(graph, config: dict) -> dict:

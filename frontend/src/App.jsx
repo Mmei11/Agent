@@ -247,6 +247,7 @@ async function streamMessage(sessionId, message, onNode, options = {}) {
         message,
         mode: options.mode || "health_qa",
         attachment_ids: options.attachmentIds || [],
+        branch_id: options.branchId || "main",
       }),
     },
   );
@@ -338,6 +339,17 @@ export default function App() {
   const [memoryData, setMemoryData] = useState(null);
   const [memoryLoading, setMemoryLoading] = useState(false);
   const [memoryError, setMemoryError] = useState("");
+  // R4：事件日志与分支状态
+  const [branches, setBranches] = useState([]);
+  const [activeBranchId, setActiveBranchId] = useState("main");
+  const [branchEvents, setBranchEvents] = useState([]);
+  const [branchModalOpen, setBranchModalOpen] = useState(false);
+  const [branchLoading, setBranchLoading] = useState(false);
+  const [branchError, setBranchError] = useState("");
+  const [branchNotice, setBranchNotice] = useState("");
+  const [pendingBranchEvent, setPendingBranchEvent] = useState(null);
+  const [branchTitleInput, setBranchTitleInput] = useState("");
+  const [creatingBranch, setCreatingBranch] = useState(false);
   // 四入口：当前模式、已上传附件、上传状态。
   const [mode, setMode] = useState("health_qa");
   const [attachments, setAttachments] = useState([]);
@@ -434,12 +446,43 @@ export default function App() {
     scrollChat("auto");
   }, [messages, loading, state?.suggested_replies?.length, scrollChat]);
 
-  // 切换或新建会话时关闭记忆弹层，避免显示上一段会话的内容。
+  // 切换或新建会话时关闭记忆弹层与分支弹层，避免显示上一段会话的内容。
   useEffect(() => {
     setMemoryOpen(false);
     setMemoryData(null);
     setMemoryError("");
+    setBranchModalOpen(false);
+    setPendingBranchEvent(null);
+    setBranchError("");
+    setBranchNotice("");
+    setActiveBranchId("main");
+    setBranches([]);
+    setBranchEvents([]);
   }, [sessionId]);
+
+  const refreshBranchesAndEvents = useCallback(
+    async (targetSessionId = sessionId, targetBranchId = activeBranchId) => {
+      if (!targetSessionId) return;
+      try {
+        const query = targetBranchId
+          ? `?branch_id=${encodeURIComponent(targetBranchId)}`
+          : "";
+        const data = await requestJson(
+          `/sessions/${encodeURIComponent(targetSessionId)}/events${query}`,
+        );
+        setBranches(data.branches || []);
+        setBranchEvents(data.events || []);
+      } catch {
+        // 事件日志查询失败不阻断主流程
+      }
+    },
+    [sessionId, activeBranchId],
+  );
+
+  useEffect(() => {
+    if (!sessionId || restoring) return;
+    refreshBranchesAndEvents(sessionId, activeBranchId);
+  }, [sessionId, activeBranchId, restoring, refreshBranchesAndEvents]);
 
   useEffect(() => {
     if (!memoryOpen) return;
@@ -656,6 +699,7 @@ export default function App() {
     const streamOptions = {
       mode,
       attachmentIds: attachments.map((item) => item.file_id),
+      branchId: activeBranchId,
     };
 
     // 流式进度：记录每个节点的起止时间与摘要，形成可视化思考链。
@@ -765,6 +809,7 @@ export default function App() {
       // 用后端返回的完整记录替换刚才临时显示的消息，保持前后端一致。
       const nextConversation = data.conversation || [];
       setMessages(nextConversation);
+      refreshBranchesAndEvents(data.session_id, activeBranchId);
       if (capturedSteps.length > 0 && nextConversation.length > 0) {
         const finalizedSteps = capturedSteps.map((item) =>
           item.status === "running"
@@ -829,6 +874,10 @@ export default function App() {
     setUploadError("");
     setError("");
     setFeedbackStatus("");
+    setActiveBranchId("main");
+    setBranches([]);
+    setBranchEvents([]);
+    setBranchNotice("");
   }
 
   // 从历史列表打开会话：只恢复读取，不新建。
@@ -905,6 +954,90 @@ export default function App() {
       setFeedbackStatus("error");
     }
   }
+
+  // 打开分支管理弹窗
+  async function openBranchModal() {
+    if (!sessionId) return;
+    setBranchModalOpen(true);
+    setBranchLoading(true);
+    setBranchError("");
+    try {
+      const query = activeBranchId
+        ? `?branch_id=${encodeURIComponent(activeBranchId)}`
+        : "";
+      const data = await requestJson(
+        `/sessions/${encodeURIComponent(sessionId)}/events${query}`,
+      );
+      setBranches(data.branches || []);
+      setBranchEvents(data.events || []);
+    } catch (err) {
+      setBranchError(err.message || "读取分支与事件失败，请稍后重试。");
+    } finally {
+      setBranchLoading(false);
+    }
+  }
+
+  async function handleCreateBranch(eventId, customTitle = "") {
+    if (!sessionId || !eventId || creatingBranch) return;
+    setCreatingBranch(true);
+    setBranchError("");
+    try {
+      const res = await requestJson(
+        `/sessions/${encodeURIComponent(sessionId)}/branch`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            parent_event_id: eventId,
+            title: customTitle.trim(),
+          }),
+        },
+      );
+      const newBranch = res.branch;
+      const replay = res.replay_state;
+      if (newBranch?.branch_id) {
+        setActiveBranchId(newBranch.branch_id);
+        await refreshBranchesAndEvents(sessionId, newBranch.branch_id);
+      }
+      setPendingBranchEvent(null);
+      setBranchTitleInput("");
+      setBranchNotice(
+        replay?.pending_question
+          ? `已切换到分支「${newBranch?.title || newBranch?.branch_id}」`
+          : `已开启分支「${newBranch?.title || newBranch?.branch_id}」（未继承后续追问状态）`,
+      );
+    } catch (err) {
+      setBranchError(err.message || "创建分支失败，请稍后重试。");
+    } finally {
+      setCreatingBranch(false);
+    }
+  }
+
+  function handleSelectBranch(branchId) {
+    setActiveBranchId(branchId);
+    setBranchNotice(`当前查看分支：${branchId}`);
+    refreshBranchesAndEvents(sessionId, branchId);
+  }
+
+  // 将当前分支中的 user_message / assistant_message 事件按顺序映射到消息列表
+  const messageEventIds = (() => {
+    const userEvents = branchEvents.filter((ev) => ev.type === "user_message");
+    const agentEvents = branchEvents.filter((ev) => ev.type === "assistant_message");
+    let uIdx = 0;
+    let aIdx = 0;
+    return messages.map((msg) => {
+      if (msg.role === "user") {
+        const ev = userEvents[uIdx] || null;
+        uIdx += 1;
+        return ev;
+      }
+      const ev = agentEvents[aIdx] || null;
+      aIdx += 1;
+      return ev;
+    });
+  })();
+
+  const activeBranchObj = branches.find((b) => b.branch_id === activeBranchId);
 
   // 打开记忆导出视图：只读请求，不改变会话状态。
   async function openMemory() {
@@ -1402,6 +1535,26 @@ export default function App() {
                     <h1>问诊对话</h1>
                   </div>
                   <div className="panel-actions">
+                    {sessionId && (
+                      <button
+                        className={
+                          "branch-pill" +
+                          (activeBranchId !== "main" ? " branch-pill-active" : "")
+                        }
+                        type="button"
+                        onClick={openBranchModal}
+                        disabled={loading || restoring}
+                        title="查看分支与事件历史"
+                      >
+                        <span className="branch-dot" />
+                        <span>
+                          {activeBranchObj?.title || activeBranchId || "main"}
+                        </span>
+                        {branches.length > 1 && (
+                          <span className="branch-count">{branches.length}</span>
+                        )}
+                      </button>
+                    )}
                     <span className={"phase-pill" + (isRisk ? " phase-risk" : "")}>
                       <span className="phase-dot" />
                       {phase}
@@ -1674,6 +1827,29 @@ export default function App() {
                               />
                             )}
                           </div>
+                          {sessionId && messageEventIds[index] && (
+                            <div className="message-branch-bar">
+                              <span className="message-branch-tag">
+                                分支 · {activeBranchObj?.title || activeBranchId}
+                              </span>
+                              <button
+                                type="button"
+                                className="message-branch-btn"
+                                onClick={() => {
+                                  const ev = messageEventIds[index];
+                                  setPendingBranchEvent({
+                                    event_id: ev.event_id,
+                                    turn_id: ev.turn_id,
+                                    preview: (item.text || "").slice(0, 24),
+                                  });
+                                  setBranchTitleInput(`从第 ${ev.turn_id || index + 1} 步分支`);
+                                }}
+                                disabled={loading || restoring}
+                              >
+                                从此步开新分支
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))
@@ -1789,6 +1965,159 @@ export default function App() {
             {!memoryLoading && !memoryError && memoryData && (
               <MemoryMarkdown text={memoryData.rendered} />
             )}
+          </div>
+        </div>
+      )}
+      {branchModalOpen && (
+        <div
+          className="memory-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="分支与事件历史"
+          onClick={() => setBranchModalOpen(false)}
+        >
+          <div className="memory-panel branch-panel" onClick={(event) => event.stopPropagation()}>
+            <div className="memory-header">
+              <div>
+                <span className="section-kicker">SESSION BRANCHES</span>
+                <h2>分支与事件树</h2>
+              </div>
+              <button
+                className="history-close"
+                onClick={() => setBranchModalOpen(false)}
+                aria-label="关闭分支视图"
+              >
+                ✕
+              </button>
+            </div>
+            {branchNotice && <div className="branch-notice">{branchNotice}</div>}
+            {branchError && <p className="feedback-error">{branchError}</p>}
+            {branchLoading ? (
+              <p className="muted">正在加载分支与事件…</p>
+            ) : (
+              <div className="branch-modal-body">
+                <div className="branch-list-section">
+                  <div className="branch-section-title">已有分支 ({branches.length || 1})</div>
+                  <div className="branch-chip-list">
+                    {(branches.length
+                      ? branches
+                      : [{ branch_id: "main", title: "主干对话", event_count: branchEvents.length }]
+                    ).map((br) => (
+                      <button
+                        key={br.branch_id}
+                        type="button"
+                        className={
+                          "branch-item-btn" +
+                          (br.branch_id === activeBranchId ? " active" : "")
+                        }
+                        onClick={() => handleSelectBranch(br.branch_id)}
+                      >
+                        <span className="branch-item-title">
+                          {br.title || br.branch_id}
+                        </span>
+                        <span className="branch-item-meta">
+                          {br.branch_id} · {br.event_count ?? 0} 事件
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="branch-events-section">
+                  <div className="branch-section-title">
+                    当前分支事件链 ({branchEvents.length})
+                  </div>
+                  {branchEvents.length === 0 ? (
+                    <p className="muted">暂无事件记录。</p>
+                  ) : (
+                    <ul className="branch-event-list">
+                      {branchEvents.map((ev) => (
+                        <li key={ev.event_id} className="branch-event-item">
+                          <div className="branch-event-main">
+                            <span className="branch-event-type">{ev.type}</span>
+                            <span className="branch-event-turn">Turn {ev.turn_id}</span>
+                            <span className="branch-event-preview">
+                              {ev.payload?.text ||
+                                ev.payload?.tool_name ||
+                                ev.payload?.status ||
+                                ev.event_id}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="message-branch-btn"
+                            onClick={() =>
+                              handleCreateBranch(
+                                ev.event_id,
+                                `从 ${ev.type} (T${ev.turn_id}) 分支`,
+                              )
+                            }
+                            disabled={creatingBranch}
+                          >
+                            从此步开分支
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {pendingBranchEvent && (
+        <div
+          className="memory-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="新建分支"
+          onClick={() => setPendingBranchEvent(null)}
+        >
+          <div className="memory-panel branch-create-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="memory-header">
+              <div>
+                <span className="section-kicker">NEW BRANCH</span>
+                <h2>从此步开新分支</h2>
+              </div>
+              <button
+                className="history-close"
+                onClick={() => setPendingBranchEvent(null)}
+                aria-label="取消"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="memory-note">
+              将从 Turn {pendingBranchEvent.turn_id}（{pendingBranchEvent.preview || "当前节点"}）创建新分支，不继承该步骤之后的追问状态。
+            </p>
+            <input
+              type="text"
+              className="branch-title-input"
+              value={branchTitleInput}
+              onChange={(e) => setBranchTitleInput(e.target.value)}
+              placeholder="输入分支名称（可选）"
+              maxLength={80}
+            />
+            <div className="branch-create-actions">
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => setPendingBranchEvent(null)}
+                disabled={creatingBranch}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="branch-confirm-btn"
+                onClick={() =>
+                  handleCreateBranch(pendingBranchEvent.event_id, branchTitleInput)
+                }
+                disabled={creatingBranch}
+              >
+                {creatingBranch ? "创建中…" : "确认开新分支"}
+              </button>
+            </div>
           </div>
         </div>
       )}

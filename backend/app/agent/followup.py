@@ -177,6 +177,37 @@ def followup(state: ConsultationState) -> dict:
     )
     scope = current_trace()
 
+    if state.session_id:
+        from backend.app.storage.events import safe_append_event
+
+        branch_id = state.branch_id or "main"
+        safe_append_event(
+            state.session_id,
+            "assistant_message",
+            {
+                "mode": state.entry_mode or "health_qa",
+                "status": "need_more_info",
+                "text": question,
+                "pending_question": state.pending_question,
+                "suggested_replies": list(replies),
+            },
+            branch_id=branch_id,
+            turn_id=state.turn_id,
+        )
+        safe_append_event(
+            state.session_id,
+            "task_state",
+            {
+                "mode": state.entry_mode or "health_qa",
+                "status": "need_more_info",
+                "pending_question": state.pending_question,
+                "rendered_text": question,
+                "risk_flags": list(state.risk_flags or []),
+            },
+            branch_id=branch_id,
+            turn_id=state.turn_id,
+        )
+
     return {
         "followup_count": state.followup_count + 1,
         "asked_questions": [question],

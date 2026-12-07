@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from backend.app.core.contracts import TurnContext, WorkflowSpec
 from backend.app.core.hooks import HookBus
+from backend.app.storage.events import safe_append_event
 from backend.app.tools.catalog import DEFAULT_CATALOG, ToolCatalog
 from backend.app.tools.contract import ToolResult
 
@@ -69,12 +70,41 @@ def execute_tool(
 
     hook_traces: list[dict[str, Any]] = []
     hook_errors: list[dict[str, Any]] = []
+    branch_id = ctx.branch_id or "main"
+
+    if ctx.session_id:
+        safe_append_event(
+            ctx.session_id,
+            "tool_call",
+            {
+                "tool_name": request.tool_name,
+                "tool_args": dict(request.tool_args),
+                "scope": scope,
+            },
+            branch_id=branch_id,
+            turn_id=ctx.turn_id,
+        )
 
     if bus is not None:
         pre = bus.run("pre_tool", ctx, request)
         hook_traces.extend(pre.traces)
         hook_errors.extend(pre.errors)
         if pre.blocked:
+            if ctx.session_id:
+                safe_append_event(
+                    ctx.session_id,
+                    "hook_decision",
+                    {
+                        "stage": "pre_tool",
+                        "tool_name": request.tool_name,
+                        "blocked": True,
+                        "blocked_by": pre.blocked_by,
+                        "reason": pre.reason,
+                        "rule": pre.rule,
+                    },
+                    branch_id=branch_id,
+                    turn_id=ctx.turn_id,
+                )
             return ToolExecOutcome(
                 ok=False,
                 tool_name=request.tool_name,
@@ -142,7 +172,41 @@ def execute_tool(
             outcome.block_reason = post.reason
             outcome.error = post.reason or outcome.error or "工具结果未通过后置校验"
             outcome.error_kind = outcome.error_kind or "blocked"
+            if ctx.session_id:
+                safe_append_event(
+                    ctx.session_id,
+                    "hook_decision",
+                    {
+                        "stage": "post_tool",
+                        "tool_name": outcome.tool_name,
+                        "blocked": True,
+                        "blocked_by": post.blocked_by,
+                        "reason": post.reason,
+                        "rule": post.rule,
+                    },
+                    branch_id=branch_id,
+                    turn_id=ctx.turn_id,
+                )
         elif isinstance(post.payload, ToolExecOutcome):
             outcome = post.payload
+
+    if ctx.session_id:
+        safe_append_event(
+            ctx.session_id,
+            "tool_result",
+            {
+                "tool_name": outcome.tool_name,
+                "ok": outcome.ok,
+                "error": outcome.error,
+                "error_kind": outcome.error_kind,
+                "scope": outcome.scope,
+                "latency_ms": outcome.latency_ms,
+                "source": outcome.source,
+                "blocked": outcome.blocked,
+                "data_keys": sorted(outcome.data.keys()) if isinstance(outcome.data, dict) else [],
+            },
+            branch_id=branch_id,
+            turn_id=ctx.turn_id,
+        )
 
     return outcome

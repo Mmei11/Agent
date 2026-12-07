@@ -109,6 +109,9 @@ class ConsultationState(BaseModel):
     disposition: str = ""
     respond_message: dict = {}
 
+    # --- R4：事件日志与分支 ---
+    branch_id: str = "main"
+
     # --- 追踪与控制 ---
     followup_count: int = 0
     # 连续含糊轮数：命中 vague 时 +1，正常轮重置为 0；供策略层决定何时收束。

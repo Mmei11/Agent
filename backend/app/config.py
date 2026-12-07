@@ -33,6 +33,7 @@ ALLOWED_NAMES = {
     "USE_MODEL",
     "SUMMARY_ENABLED",
     "CONSULTATION_DB_PATH",
+    "EVENT_LOG_ENABLED",
     # 四入口：报告/药盒上传文件的目录与元数据库
     "UPLOAD_DIR",
     "UPLOAD_DB_PATH",

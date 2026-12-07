@@ -4790,3 +4790,234 @@ footer .build-tag,
 .attachment-thumb-remove:hover {
   background: #b8442a;
 }
+
+/* R4：事件日志与分支暖色调样式 */
+.branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(194, 87, 49, 0.25);
+  background: #fff8f2;
+  color: #8f3d1f;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.branch-pill:hover {
+  background: #fceee3;
+  border-color: rgba(194, 87, 49, 0.45);
+}
+
+.branch-pill-active {
+  background: #f9e4d4;
+  border-color: #c25731;
+}
+
+.branch-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #c25731;
+}
+
+.branch-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(194, 87, 49, 0.15);
+  font-size: 11px;
+}
+
+.message-branch-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  padding-left: 2px;
+  font-size: 11.5px;
+  color: #8c7a6b;
+}
+
+.message-row.from-user .message-branch-bar {
+  justify-content: flex-end;
+}
+
+.message-branch-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(194, 87, 49, 0.08);
+  color: #9e4b2c;
+}
+
+.message-branch-btn {
+  border: 1px solid rgba(120, 113, 108, 0.24);
+  background: #fffcf7;
+  color: #6b5a4d;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  transition: all 0.15s ease;
+}
+
+.message-branch-btn:hover:not(:disabled) {
+  border-color: #c25731;
+  color: #af4a26;
+  background: #fff5ee;
+}
+
+.branch-panel {
+  max-width: 620px;
+}
+
+.branch-create-panel {
+  max-width: 440px;
+}
+
+.branch-notice {
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fdf2e9;
+  border: 1px solid rgba(194, 87, 49, 0.25);
+  color: #8f3d1f;
+  font-size: 13px;
+}
+
+.branch-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.branch-section-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #6b5a4d;
+  margin-bottom: 8px;
+}
+
+.branch-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.branch-item-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(120, 113, 108, 0.22);
+  background: #fffcf7;
+  color: #3f342b;
+  text-align: left;
+}
+
+.branch-item-btn.active {
+  border-color: #c25731;
+  background: #fdf2e9;
+}
+
+.branch-item-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.branch-item-meta {
+  font-size: 11px;
+  color: #8c7a6b;
+}
+
+.branch-event-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.branch-event-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fffcf7;
+  border: 1px solid rgba(120, 113, 108, 0.16);
+}
+
+.branch-event-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.branch-event-type {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #f5ebe0;
+  color: #8f3d1f;
+}
+
+.branch-event-turn {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #8c7a6b;
+}
+
+.branch-event-preview {
+  font-size: 12.5px;
+  color: #4a3f35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-title-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(120, 113, 108, 0.3);
+  background: #fffcf7;
+  color: #2d241c;
+  font-size: 14px;
+  margin-bottom: 14px;
+}
+
+.branch-title-input:focus {
+  outline: none;
+  border-color: #c25731;
+}
+
+.branch-create-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.branch-confirm-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 16px;
+  background: linear-gradient(135deg, #d46a42 0%, #af4a26 100%);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.branch-confirm-btn:disabled {
+  opacity: 0.6;
+}

@@ -344,6 +344,7 @@ def task_output(state: ConsultationState) -> dict:
     if workflow_core_enabled():
         ctx = TurnContext(
             session_id=state.session_id,
+            branch_id=state.branch_id or "main",
             turn_id=state.turn_id,
             mode=mode,
             user_message=state.latest_user_message,

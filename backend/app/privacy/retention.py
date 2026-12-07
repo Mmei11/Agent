@@ -34,12 +34,14 @@ def purge(days: int | None = None, *, dry_run: bool = True) -> list[str]:
     deleted = account_store.purge_sessions_before(cutoff)
 
     from backend.app.feedback import store as feedback_store
+    from backend.app.storage.events import purge_expired_events
     from backend.app.storage.saver import get_saver
 
     with get_saver() as saver:
         for session_id in deleted:
             saver.delete_thread(session_id)
     feedback_store.delete_for_sessions(deleted)
+    purge_expired_events(days, dry_run=False)
     return deleted
 
 

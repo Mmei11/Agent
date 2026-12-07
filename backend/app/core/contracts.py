@@ -68,6 +68,7 @@ class TurnContext(BaseModel):
     """一次响应或 hook 执行时的上下文快照。"""
 
     session_id: str = ""
+    branch_id: str = "main"
     turn_id: int = 0
     mode: str = "health_qa"
     user_message: str = ""

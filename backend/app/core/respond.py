@@ -16,6 +16,7 @@ from backend.app.core.contracts import (
     WorkflowSpec,
 )
 from backend.app.core.hooks import HookBus
+from backend.app.storage.events import safe_append_event
 
 DEFAULT_BLOCK_FALLBACK_TEXT = "本系统不提供确诊、处方或用药建议，请咨询专业人员。"
 
@@ -184,13 +185,59 @@ def respond(
     if ctx.mode and ctx.mode != "health_qa":
         conversation_entry["mode"] = ctx.mode
 
+    pending_question_dump = message.question.model_dump() if message.question else None
+    if ctx.session_id:
+        branch_id = ctx.branch_id or "main"
+        if blocked:
+            safe_append_event(
+                ctx.session_id,
+                "hook_decision",
+                {
+                    "stage": "post_output",
+                    "blocked": True,
+                    "blocked_by": blocked_by,
+                    "reason": block_reason,
+                    "rule": block_rule,
+                },
+                branch_id=branch_id,
+                turn_id=ctx.turn_id,
+            )
+        safe_append_event(
+            ctx.session_id,
+            "assistant_message",
+            {
+                "mode": message.mode,
+                "status": message.status,
+                "text": message.text,
+                "pending_question": pending_question_dump,
+                "suggested_replies": list(message.suggested_replies),
+                "final_result": dict(message.final_result),
+            },
+            branch_id=branch_id,
+            turn_id=ctx.turn_id,
+        )
+        safe_append_event(
+            ctx.session_id,
+            "task_state",
+            {
+                "mode": message.mode,
+                "status": message.status,
+                "pending_question": pending_question_dump,
+                "final_result": dict(message.final_result),
+                "rendered_text": message.text,
+                "risk_flags": list(ctx.risk_flags or []),
+            },
+            branch_id=branch_id,
+            turn_id=ctx.turn_id,
+        )
+
     return RespondOutcome(
         message=message,
         rendered_text=message.text,
         final_result=dict(message.final_result),
         task_result=dict(message.task_result),
         conversation_entry=conversation_entry,
-        pending_question=message.question.model_dump() if message.question else None,
+        pending_question=pending_question_dump,
         blocked=blocked,
         blocked_by=blocked_by,
         block_reason=block_reason,

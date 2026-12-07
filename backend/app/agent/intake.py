@@ -316,6 +316,26 @@ def intake(state: ConsultationState) -> dict:
         memory = rollup_memory(memory, state.conversation)
     summary_updated = int(memory.get("summary_upto_index") or 0) != summary_before
 
+    turn_kind = "reassess" if reassess else "followup" if continuing else "consultation"
+    if state.session_id:
+        from backend.app.storage.events import safe_append_event
+
+        safe_append_event(
+            state.session_id,
+            "user_message",
+            {
+                "text": raw_display_message,
+                "mode": state.entry_mode or "health_qa",
+                "turn_kind": turn_kind,
+                "input_level": verdict.level,
+                "attachments_count": len(state.attachments or []),
+                "pending_question": next_pending,
+                "answered_pending": bool(answered_pending),
+            },
+            branch_id=state.branch_id or "main",
+            turn_id=turn_id,
+        )
+
     return {
         "turn_id": turn_id,
         "trace_id": scope.trace_id if scope else "",
