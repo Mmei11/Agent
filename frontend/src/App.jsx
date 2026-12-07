@@ -627,9 +627,10 @@ export default function App() {
   // raw 是待发送文字。
   async function handleSend(raw = input) {
     const needsAttachment = mode === "report" || mode === "drug";
+    const mustHaveAttachment = needsAttachment && messages.length === 0;
     const defaultMessage = MODE_DEFAULTS[mode] || "";
     const message = (raw.trim() || defaultMessage).trim();
-    if (needsAttachment && !attachments.length) {
+    if (mustHaveAttachment && !attachments.length) {
       setError("请先上传文件，再发送。");
       return;
     }
@@ -1028,18 +1029,42 @@ export default function App() {
             </button>
             {attachments.length > 0 && (
               <div className="attachment-list">
-                {attachments.map((file) => (
-                  <span className="attachment-chip" key={file.file_id}>
-                    <span>{file.filename || file.kind}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeAttachment(file.file_id)}
-                      aria-label={`移除 ${file.filename || file.kind}`}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
+                {attachments.map((file) =>
+                  file.kind === "image" && file.file_id ? (
+                    <div className="attachment-thumb-card" key={file.file_id}>
+                      <a
+                        href={`/files/${file.file_id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={file.filename || "点击查看大图"}
+                      >
+                        <img
+                          src={`/files/${file.file_id}`}
+                          alt={file.filename || "上传图片"}
+                        />
+                      </a>
+                      <button
+                        type="button"
+                        className="attachment-thumb-remove"
+                        onClick={() => removeAttachment(file.file_id)}
+                        aria-label={`移除 ${file.filename || file.kind}`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="attachment-chip" key={file.file_id}>
+                      <span>{file.filename || file.kind}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeAttachment(file.file_id)}
+                        aria-label={`移除 ${file.filename || file.kind}`}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )
+                )}
               </div>
             )}
             {uploadError && <div className="upload-error">{uploadError}</div>}
@@ -1047,18 +1072,42 @@ export default function App() {
         )}
         {!needsAttachment && attachments.length > 0 && (
           <div className="attachment-list composer-attachments">
-            {attachments.map((file) => (
-              <span className="attachment-chip" key={file.file_id}>
-                <span>{file.filename || file.kind}</span>
-                <button
-                  type="button"
-                  onClick={() => removeAttachment(file.file_id)}
-                  aria-label={`移除 ${file.filename || file.kind}`}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
+            {attachments.map((file) =>
+              file.kind === "image" && file.file_id ? (
+                <div className="attachment-thumb-card" key={file.file_id}>
+                  <a
+                    href={`/files/${file.file_id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={file.filename || "点击查看大图"}
+                  >
+                    <img
+                      src={`/files/${file.file_id}`}
+                      alt={file.filename || "上传图片"}
+                    />
+                  </a>
+                  <button
+                    type="button"
+                    className="attachment-thumb-remove"
+                    onClick={() => removeAttachment(file.file_id)}
+                    aria-label={`移除 ${file.filename || file.kind}`}
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : (
+                <span className="attachment-chip" key={file.file_id}>
+                  <span>{file.filename || file.kind}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeAttachment(file.file_id)}
+                    aria-label={`移除 ${file.filename || file.kind}`}
+                  >
+                    ×
+                  </button>
+                </span>
+              )
+            )}
           </div>
         )}
         {!needsAttachment && uploadError && (
@@ -1141,7 +1190,7 @@ export default function App() {
             onClick={() => handleSend()}
             disabled={
               (!input.trim() && !(needsAttachment && attachments.length)) ||
-              (needsAttachment && !attachments.length) ||
+              (needsAttachment && messages.length === 0 && !attachments.length) ||
               uploading ||
               loading ||
               restoring
