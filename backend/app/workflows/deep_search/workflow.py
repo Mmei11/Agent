@@ -56,7 +56,20 @@ def run_deep_search(state: ConsultationState) -> dict:
     """执行 plan -> multi-source search -> synthesize -> post_output hooks 全流程。"""
     scope = current_trace()
     trace_id = scope.trace_id if scope else ""
-    query = (state.latest_user_message or "").strip()
+    raw_query = (state.latest_user_message or "").strip()
+    query = raw_query
+    if state.attachments:
+        from backend.app.files.extractor import extract_attachment_context
+
+        att_ctx = extract_attachment_context(
+            list(state.attachments),
+            image_prompt=(
+                "请提取这张医疗或文献图片中的关键问题、药品名称、指标异常或核心文字摘要，"
+                "以便用于医学文献检索。"
+            ),
+        )
+        if att_ctx:
+            query = f"{raw_query}\n\n{att_ctx}".strip()
 
     plan = plan_search(query)
     queries = [q for q in (plan.chinese_query, plan.english_query) if q]

@@ -174,7 +174,8 @@ def plan_search(user_message: str) -> SearchPlan:
         "你是医学循证检索规划器。把用户问题转换为结构化多源检索计划：\n"
         "- english_query: 提炼 2-5 个精准英文 MeSH/临床关键词（不要整句翻译）。\n"
         "- chinese_query: 提炼中文核心主题词用于检索本地指南库。\n"
-        "- sources: 从 pubmed / clinicaltrials / medlineplus / openfda / guideline 中选择 2-4 个最相关源。\n"
+        "- sources: 从 pubmed / clinicaltrials / medlineplus / openfda / guideline / nmpa_drug / lab_ref 中选择 2-4 个最相关源"
+        "（涉及国内药品/中成药说明书选 nmpa_drug；涉及化验单/检验指标数值参考选 lab_ref）。\n"
         "- drug_name: 若涉及具体药品，填英文通用名（如 metformin），否则 null。"
     )
     try:

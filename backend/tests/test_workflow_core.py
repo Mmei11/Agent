@@ -386,3 +386,70 @@ def test_entry_route_allows_report_mixed_pdf_and_images():
     err_out = entry_route(two_pdfs)
     assert err_out["task_status"] == "need_more_info"
     assert err_out["trace"][0]["ok"] is False
+
+
+def test_health_qa_and_deep_search_extract_attachments(monkeypatch):
+    from backend.app.agent.intake import intake
+    from backend.app.files.extractor import ExtractedDocument
+    from backend.app.workflows.deep_search import workflow as ds_workflow
+    from backend.app.workflows.deep_search.planner import SearchPlan
+
+    fake_doc = ExtractedDocument(
+        file_id="f-att-1",
+        filename="lab.pdf",
+        kind="pdf",
+        text="空腹血糖 7.8 mmol/L，HbA1c 7.1%。",
+        confidence=0.92,
+    )
+    monkeypatch.setattr(
+        "backend.app.files.extractor.extract_attachments",
+        lambda attachments, image_prompt: [fake_doc],
+    )
+
+    qa_state = ConsultationState(
+        session_id="s-qa-att",
+        turn_id=0,
+        entry_mode="health_qa",
+        latest_user_message="帮我看看这结果",
+        attachments=[{"file_id": "f-att-1", "kind": "pdf", "filename": "lab.pdf"}],
+    )
+    qa_out = intake(qa_state)
+    assert "空腹血糖 7.8 mmol/L" in qa_out["latest_user_message"]
+    assert qa_out["conversation"][0]["text"] == "帮我看看这结果"
+
+    captured_queries: list[str] = []
+    monkeypatch.setattr(
+        ds_workflow,
+        "plan_search",
+        lambda q: captured_queries.append(q)
+        or SearchPlan(
+            chinese_query="空腹血糖升高",
+            english_query="elevated fasting glucose",
+            sources=["lab_ref"],
+        ),
+    )
+    monkeypatch.setattr(
+        ds_workflow,
+        "execute_search",
+        lambda plan: {"evidences": [], "tool_results": {}},
+    )
+    monkeypatch.setattr(
+        ds_workflow,
+        "synthesize_brief",
+        lambda q, plan, out: {
+            "status": "completed",
+            "text": "已结合附件回答",
+            "blocks": [],
+            "citations": [],
+        },
+    )
+    ds_state = ConsultationState(
+        session_id="s-ds-att",
+        turn_id=1,
+        entry_mode="deep_search",
+        latest_user_message="这是什么意思？",
+        attachments=[{"file_id": "f-att-1", "kind": "pdf", "filename": "lab.pdf"}],
+    )
+    ds_out = ds_workflow.run_deep_search(ds_state)
+    assert ds_out["task_status"] == "completed"
+    assert any("空腹血糖 7.8 mmol/L" in q for q in captured_queries)

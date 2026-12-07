@@ -130,3 +130,23 @@ def extract_attachments(
         return [_extract_single(att, image_prompt) for att in items]
     with ThreadPoolExecutor(max_workers=min(4, len(items))) as pool:
         return list(pool.map(lambda att: _extract_single(att, image_prompt), items))
+
+
+def extract_attachment_context(
+    attachments: list[dict],
+    *,
+    image_prompt: str,
+    max_chars_per_doc: int = 1800,
+) -> str:
+    """将附件抽取结果格式化为可供问答/检索使用的上下文文本。"""
+    if not attachments:
+        return ""
+    docs = extract_attachments(list(attachments), image_prompt=image_prompt)
+    parts: list[str] = []
+    for doc in docs:
+        if doc.text:
+            snippet = doc.text.strip()[:max_chars_per_doc]
+            parts.append(f"[附件：{doc.filename}（{doc.kind}）]\n{snippet}")
+        elif doc.error:
+            parts.append(f"[附件：{doc.filename}（{doc.kind}）：{doc.error}]")
+    return "\n\n".join(parts)

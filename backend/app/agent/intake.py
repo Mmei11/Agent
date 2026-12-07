@@ -180,7 +180,20 @@ def intake(state: ConsultationState) -> dict:
                 "input.pii": verdict.has_pii,
             }
         )
-    message = verdict.redacted_text
+    raw_display_message = verdict.redacted_text
+    message = raw_display_message
+    if state.attachments:
+        from backend.app.files.extractor import extract_attachment_context
+
+        att_ctx = extract_attachment_context(
+            list(state.attachments),
+            image_prompt=(
+                "请准确提取这张医疗图片中的核心文字、检验指标、药名或可见症状描述，"
+                "简明列出关键信息；若无法识别请说明。"
+            ),
+        )
+        if att_ctx:
+            message = f"{message}\n\n{att_ctx}".strip()
     meta = {}
     new_facts, new_evidence = extract_facts_auto(message, meta)
     # 只有“出现了之前没记录过的值”才算实质补充；重复说“头痛”不触发重评估。
@@ -313,7 +326,7 @@ def intake(state: ConsultationState) -> dict:
         "conversation": [
             {
                 "role": "user",
-                "text": message,
+                "text": raw_display_message,
                 "attachments": list(state.attachments or []),
             }
         ],
