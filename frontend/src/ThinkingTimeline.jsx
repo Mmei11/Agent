@@ -3,7 +3,9 @@ import { useState } from "react";
 export const THINKING_NODE_META = {
   entry_route: "识别问诊模式",
   deep_search: "多源医学文献与指南检索",
-  task_output: "整理研究简报",
+  report: "报告指标提取与参考范围核查",
+  drug: "药盒识别与说明书安全核对",
+  task_output: "整理结果",
   risk_check: "安全边界初筛",
   intake: "理解主诉与症状",
   decision: "匹配临床协议",

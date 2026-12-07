@@ -217,6 +217,12 @@ def deep_search(state: ConsultationState) -> dict:
 
 
 def report(state: ConsultationState) -> dict:
+    """R3-C：优先委托给独立 report 工作流插件；WORKFLOW_CORE=0 回退旧占位路径。"""
+    if workflow_core_enabled():
+        from backend.app.workflows.report import run_report
+
+        return run_report(state)
+
     names = _attachment_names(state.attachments)
     text = (
         f"已收到 {len(state.attachments)} 个文件（{names}）。"
@@ -247,6 +253,12 @@ def report(state: ConsultationState) -> dict:
 
 
 def drug(state: ConsultationState) -> dict:
+    """R3-C：优先委托给独立 drug 工作流插件；WORKFLOW_CORE=0 回退旧占位路径。"""
+    if workflow_core_enabled():
+        from backend.app.workflows.drug import run_drug
+
+        return run_drug(state)
+
     names = _attachment_names(state.attachments)
     text = (
         f"已收到 {len(state.attachments)} 张药盒图片（{names}）。"
@@ -314,12 +326,14 @@ def task_output(state: ConsultationState) -> dict:
         )
         plan = Plan(
             action="respond",
+            question=state.pending_question,
             meta={
                 "status": status,
                 "rendered_text": text,
                 "final_result": final_result,
                 "task_result": task_result,
                 "blocks": list(task_result.get("blocks") or []),
+                "suggested_replies": list(state.suggested_replies or []),
             },
         )
         outcome = respond(ctx, plan, bus=HookBus(task_post_output_hooks()))
@@ -333,7 +347,8 @@ def task_output(state: ConsultationState) -> dict:
             "task_result": outcome.task_result,
             "rendered_text": outcome.rendered_text,
             "final_result": outcome.final_result,
-            "pending_question": None,
+            "pending_question": state.pending_question,
+            "suggested_replies": list(state.suggested_replies or []),
             "respond_message": outcome.message.model_dump(),
             "conversation": [conversation_entry],
             "trace": [

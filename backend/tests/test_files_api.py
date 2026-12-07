@@ -61,7 +61,7 @@ def test_upload_and_report_route():
     assert data["entry_mode"] == "report"
     assert data["task_status"] == "need_more_info"
     assert "报告解读" in data["task_result"]["title"]
-    assert "下一阶段" in data["rendered_text"]
+    assert "未能从中提取出清晰" in data["rendered_text"]
 
 
 def test_upload_rejects_non_image():
