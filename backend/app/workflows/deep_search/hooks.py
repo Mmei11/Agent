@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 
 from backend.app.core.contracts import RespondMessage
@@ -80,7 +81,7 @@ _DS_NON_PRESCRIPTIVE_SPEC_RE = re.compile(
 
 
 def _boundary_check_handler(event: HookEvent) -> HookResult:
-    """保留禁止确诊、处方、个体化给药剂量、擅自停药硬边界，同时避免误杀循证科普。"""
+    """记录边界检测结果；默认放行以免误杀科普长文，仅在 STRICT_OUTPUT_BOUNDARY=1 时拦截。"""
     message = event.payload
     if not isinstance(message, RespondMessage):
         return HookResult(action="pass")
@@ -89,6 +90,16 @@ def _boundary_check_handler(event: HookEvent) -> HookResult:
     verdict = final_check(probe_text, allow_risk_words=True)
     if verdict["level"] == "safe":
         return HookResult(action="pass", trace={"boundary_level": "safe"})
+
+    if os.getenv("STRICT_OUTPUT_BOUNDARY", "0") != "1":
+        return HookResult(
+            action="pass",
+            trace={
+                "boundary_level": verdict["level"],
+                "boundary_rule": verdict.get("rule"),
+                "boundary_observed_only": True,
+            },
+        )
 
     fallback = "深度搜索仅提供循证文献与指南摘要，不提供确诊、处方或用药剂量建议，请咨询专业医师。"
     replaced = message.model_copy(

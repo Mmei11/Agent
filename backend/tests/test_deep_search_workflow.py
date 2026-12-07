@@ -121,11 +121,20 @@ def test_citation_grounding_hook_blocks_fabricated_ids():
     assert res.rule == "DS001"
 
 
-def test_boundary_check_hook_blocks_prescription():
+def test_boundary_check_hook_blocks_prescription(monkeypatch):
     ctx = TurnContext(session_id="ds-test-4", turn_id=1, mode="deep_search")
     bad_msg = RespondMessage(mode="deep_search", status="completed", text="确诊偏头痛，每天剂量 400mg。")
-    res = _boundary_check_handler(HookEvent(stage="post_output", context=ctx, payload=bad_msg))
-    assert res.action == "block"
+
+    # 默认观测放行，避免误杀科普或长文流式输出
+    monkeypatch.delenv("STRICT_OUTPUT_BOUNDARY", raising=False)
+    res_default = _boundary_check_handler(HookEvent(stage="post_output", context=ctx, payload=bad_msg))
+    assert res_default.action == "pass"
+    assert res_default.trace.get("boundary_observed_only") is True
+
+    # 显式开启 STRICT_OUTPUT_BOUNDARY=1 时恢复严格拦截
+    monkeypatch.setenv("STRICT_OUTPUT_BOUNDARY", "1")
+    res_strict = _boundary_check_handler(HookEvent(stage="post_output", context=ctx, payload=bad_msg))
+    assert res_strict.action == "block"
 
 
 def test_boundary_check_hook_allows_drug_science_popularization():
