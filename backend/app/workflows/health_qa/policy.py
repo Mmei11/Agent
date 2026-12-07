@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import os
+from backend.app.core.feature_flags import health_qa_answer_first_enabled
 import re
 from typing import Any
 
@@ -65,9 +65,7 @@ FIELD_WHY_MAP: dict[str, str] = {
 }
 
 
-def health_qa_answer_first_enabled() -> bool:
-    """开关：HEALTH_QA_ANSWER_FIRST=0 时回退旧的固定追问 + 默认科室路径。"""
-    return os.getenv("HEALTH_QA_ANSWER_FIRST", "1") != "0"
+# 保留模块内导出：health_qa_answer_first_enabled 统一由 feature_flags 提供。
 
 
 def detect_department_intent(text: str) -> bool:

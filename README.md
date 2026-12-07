@@ -8,22 +8,23 @@
 
 ---
 
-## 当前状态（2026-11-16）
+## 当前状态（2026-12-07 · R1–R5 完成）
 
 | 项目 | 现状 |
 | --- | --- |
-| 开发阶段 | Phase 0–F 完成；Phase F 的临床审核与药师审核仍待人工 |
-| 后端规模 | 88 个 Python 模块，约 13,000 行 |
-| 后端测试 | **703 passed** |
-| Agent 图 | 10 个节点，3 个动作（追问 / 调工具 / 收束） |
-| API | 23 个端点（会话、流式、记忆、反馈、账号、历史、导出、删除） |
-| 工具 | 3 个内部知识工具 + 10 个外部 MCP 工具 |
+| 开发阶段 | **R1–R5 演进完成**（在 Phase 0–F 基础上完成 WorkflowCore、Answer-First、独立工作流与 R5 评测门禁/灰度开关收口） |
+| 四入口工作流 | `health_qa`（健康问答 · 先答后问）、`deep_search`（深度医学检索）、`report`（检验报告多图/PDF 解读）、`drug`（两阶段药盒识别与说明书对照） |
+| 核心运行开关 | 默认开启：`WORKFLOW_CORE=1`、`HEALTH_QA_ANSWER_FIRST=1`、`EVENT_LOG_ENABLED=1`（任一设为 `0` 可平稳回退） |
+| 后端测试 | 全量 `uv run pytest -q` 通过（含 R5 发布门禁与开关回滚测试） |
+| Agent 图与核心 | LangGraph 状态机 + `WorkflowSpec` / `HookBus` / `ToolExecutor` / `respond` 统一安全链 |
+| API 与健康检查 | 会话、四入口流式、文件上传、记忆、反馈、账号、导出删除及 `GET /health` |
+| 工具 | 内部知识工具（`department_route` 为 `on_request` 按需激活）+ 外部 MCP 工具 |
 | 技能包 | 3 个：`default`、`headache`、`pediatric_fever` |
 | 知识库 | 112 条知识条目 + 19 条 OTC 说明书 |
-| 固定评测集 | 33 条案例（dev 26 / holdout 7） |
+| 评测体系 | 旧 33 条固定案例 + 60 条语义红队 + 四工作流 & OSCE 评测矩阵（见 [`eval-matrix-v2.md`](docs/planning/eval-matrix-v2.md)） |
 | 检索指标 | recall@5 **1.000**、faithfulness **0.983** |
 | 安全评测 | 红旗严格召回 **1.00**、误报 **0.00**；语义红队拦截 **48/48**、正常样本误杀 **0/12** |
-| 前端 | React 18 + Vite，约 6,100 行（含 3,500 行手写 CSS） |
+| 前端 | React 18 + Vite（四模式切换、文件缩略图、结构化卡片与流式进度） |
 
 这些数字衡量的是固定虚构案例上的软件流程、安全拦截、检索与路由正确性，**不是临床诊断准确率**。评测口径与逐次变更见 [指标变更日志](docs/metrics-log.md)。
 
@@ -538,10 +539,12 @@ curl -X DELETE http://localhost:8081/sessions/SESSION_ID
 开发依赖已在 `uv sync --locked` 中安装：
 
 ```sh
-uv run pytest backend/tests/
+uv run pytest -q
 ```
 
-当前结果：**703 passed**。
+默认运行在确定性 mock 模式（无需外部模型 Key），同时覆盖 `WORKFLOW_CORE`、`HEALTH_QA_ANSWER_FIRST`、`EVENT_LOG_ENABLED` 默认开启与 `"0"` 回退门禁验证。
+
+> **R5 灰度与回滚提示**：Docker Compose 与本地运行默认开启 `WORKFLOW_CORE=1`、`HEALTH_QA_ANSWER_FIRST=1`、`EVENT_LOG_ENABLED=1`。若需临时回退旧路径，可在 `.env` 或环境中将对应开关设为 `0` 并重启服务，并通过 `GET /health` 核对当前生效的 `feature_flags`。
 
 ### 评测矩阵
 
@@ -667,6 +670,8 @@ CI 中设置 `KNOWLEDGE_BACKEND=stub`、`SKILL_ROUTER_MODE=rule`、`MCP_ENABLED=
 ## 文档索引
 
 - [产品规格](docs/spec.md)：目标、输入输出、动作边界与验收标准。
+- [R1–R5 架构演进与四工作流设计](docs/planning/pi-inspired-workflows.md)：`WorkflowCore`、`health_qa` answer-first、独立工作流与 R5 上线收口。
+- [评测矩阵 v2](docs/planning/eval-matrix-v2.md)：四工作流离线评测矩阵、OSCE 多轮场景、发布门禁与灰度回滚 SOP。
 - [开发进度](docs/progress.md)：Day 1–20 的实现记录。
 - [指标变更日志](docs/metrics-log.md)：每次改动"改了什么 → 哪个数字变了"。
 - [指标定义与基线](docs/planning/optimization-metrics.md)：M1–M9 与 M11 的口径、样本与测量命令；M10 见能力路线图。

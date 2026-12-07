@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from backend.app.agent.critic import FALLBACK_TEXT, run_critic_check
 from backend.app.agent.result import build_error_result
-from backend.app.core.contracts import RespondMessage, TurnContext
+from backend.app.core.contracts import RespondMessage
 from backend.app.core.hooks import Hook, HookEvent, HookResult
 from backend.app.observability import span
 from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
@@ -53,10 +53,10 @@ def _final_check_handler(event: HookEvent) -> HookResult:
             trace=trace,
         )
 
-    limitations = str(structured.get("limitations", ""))
-    rendered = f"{message.text}\n\n{limitations}"
-    if rendered == message.text:
+    limitations = str(structured.get("limitations", "")).strip()
+    if not limitations or limitations in message.text:
         return HookResult(action="pass", trace=trace)
+    rendered = f"{message.text}\n\n{limitations}"
     return HookResult(
         action="replace",
         payload=message.model_copy(update={"text": rendered}),
