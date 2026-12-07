@@ -128,6 +128,22 @@ def test_boundary_check_hook_blocks_prescription():
     assert res.action == "block"
 
 
+def test_boundary_check_hook_allows_drug_science_popularization():
+    """药品科普中的常规规格、参考剂量与安全提示不应被误杀拦截。"""
+    ctx = TurnContext(session_id="ds-test-5", turn_id=1, mode="deep_search")
+    science_msg = RespondMessage(
+        mode="deep_search",
+        status="completed",
+        text=(
+            "布洛芬是一种常用的非甾体抗炎药（NSAIDs），既有非处方药也有部分高规格处方制剂。"
+            "临床常见规格为每片0.2g，应在推荐剂量范围内短期对症使用，避免超剂量服药引发胃肠道损伤；"
+            "若出现黑便或过敏皮疹应立即停药就医。"
+        ),
+    )
+    res = _boundary_check_handler(HookEvent(stage="post_output", context=ctx, payload=science_msg))
+    assert res.action == "pass"
+
+
 def test_clean_evidence_strips_html_and_ignores_container_headers():
     from backend.app.workflows.deep_search.executor import (
         _extract_pubmed_evidences,

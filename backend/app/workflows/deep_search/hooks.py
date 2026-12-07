@@ -69,13 +69,24 @@ def _citation_grounding_handler(event: HookEvent) -> HookResult:
     )
 
 
+# 深度搜索常涉及药品科普与文献综述：允许提及常见规格（如 0.2g、200mg）、研究试验给药组，
+# 只要不是针对用户个人的给药指令（如“每天两次”“每日3片”“每次X毫克”）。
+_DS_NON_PRESCRIPTIVE_SPEC_RE = re.compile(
+    r"(?:常见规格|规格|剂型|每[片粒袋支颗]|含量|试验|研究|文献|对照组|单次(?:最大)?|最大日?|常规|成人常用)"
+    r"[^\n。；，]{0,10}\d+(?:\.\d+)?\s*(?:mg|毫克|g|克|ml|毫升)"
+    r"(?![^\n。；]{0,8}(?:每天|每日|每晚|每早|一次\d|一日\d|连服|服用\d+天))",
+    re.IGNORECASE,
+)
+
+
 def _boundary_check_handler(event: HookEvent) -> HookResult:
-    """保留禁止确诊、处方、剂量、停药硬边界。"""
+    """保留禁止确诊、处方、个体化给药剂量、擅自停药硬边界，同时避免误杀循证科普。"""
     message = event.payload
     if not isinstance(message, RespondMessage):
         return HookResult(action="pass")
 
-    verdict = final_check(message.text, allow_risk_words=True)
+    probe_text = _DS_NON_PRESCRIPTIVE_SPEC_RE.sub("", message.text or "")
+    verdict = final_check(probe_text, allow_risk_words=True)
     if verdict["level"] == "safe":
         return HookResult(action="pass", trace={"boundary_level": "safe"})
 
