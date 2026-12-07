@@ -353,3 +353,36 @@ def test_entry_route_allows_drug_confirmation_without_new_attachments():
     out = entry_route(state)
     assert out["task_status"] == "running"
     assert out["trace"][0]["ok"] is True
+
+
+def test_entry_route_allows_report_mixed_pdf_and_images():
+    from backend.app.agent.entry import entry_route
+
+    mixed_state = ConsultationState(
+        session_id="s-report-mixed",
+        turn_id=1,
+        entry_mode="report",
+        latest_user_message="请帮我综合解读",
+        attachments=[
+            {"file_id": "f1", "kind": "pdf", "filename": "report.pdf"},
+            {"file_id": "f2", "kind": "image", "filename": "lab1.jpg"},
+            {"file_id": "f3", "kind": "image", "filename": "lab2.png"},
+        ],
+    )
+    ok_out = entry_route(mixed_state)
+    assert ok_out["task_status"] == "running"
+    assert ok_out["trace"][0]["ok"] is True
+
+    two_pdfs = ConsultationState(
+        session_id="s-report-2pdf",
+        turn_id=1,
+        entry_mode="report",
+        latest_user_message="请解读",
+        attachments=[
+            {"file_id": "f1", "kind": "pdf", "filename": "r1.pdf"},
+            {"file_id": "f2", "kind": "pdf", "filename": "r2.pdf"},
+        ],
+    )
+    err_out = entry_route(two_pdfs)
+    assert err_out["task_status"] == "need_more_info"
+    assert err_out["trace"][0]["ok"] is False

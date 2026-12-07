@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -76,59 +77,56 @@ def _extract_image_text(path: Path, mime: str, prompt: str) -> tuple[str, float,
         return "", 0.0, f"视觉识别调用失败：{exc}"
 
 
+def _extract_single(att: dict, image_prompt: str) -> ExtractedDocument:
+    file_id = str(att.get("file_id") or "")
+    filename = str(att.get("filename") or att.get("kind") or "文件")
+    kind = str(att.get("kind") or "image")
+
+    record = get_record(file_id) if file_id else None
+    if record is None:
+        return ExtractedDocument(
+            file_id=file_id,
+            filename=filename,
+            kind=kind,
+            text="",
+            confidence=0.0,
+            error="未找到上传文件或文件已过期",
+        )
+
+    path = Path(record.path)
+    if not path.exists():
+        return ExtractedDocument(
+            file_id=file_id,
+            filename=record.filename,
+            kind=record.kind,
+            text="",
+            confidence=0.0,
+            error="上传文件已不存在",
+        )
+
+    if record.kind == "pdf":
+        text, conf, err = _extract_pdf_text(path)
+    else:
+        text, conf, err = _extract_image_text(path, record.mime, image_prompt)
+
+    return ExtractedDocument(
+        file_id=file_id,
+        filename=record.filename,
+        kind=record.kind,
+        text=text,
+        confidence=conf,
+        error=err,
+    )
+
+
 def extract_attachments(
     attachments: list[dict],
     *,
     image_prompt: str,
 ) -> list[ExtractedDocument]:
-    """按附件列表依次抽取可读文本，单文件异常不抛出，记录到 error 字段。"""
-    results: list[ExtractedDocument] = []
-    for att in attachments or []:
-        file_id = str(att.get("file_id") or "")
-        filename = str(att.get("filename") or att.get("kind") or "文件")
-        kind = str(att.get("kind") or "image")
-
-        record = get_record(file_id) if file_id else None
-        if record is None:
-            results.append(
-                ExtractedDocument(
-                    file_id=file_id,
-                    filename=filename,
-                    kind=kind,
-                    text="",
-                    confidence=0.0,
-                    error="未找到上传文件或文件已过期",
-                )
-            )
-            continue
-
-        path = Path(record.path)
-        if not path.exists():
-            results.append(
-                ExtractedDocument(
-                    file_id=file_id,
-                    filename=record.filename,
-                    kind=record.kind,
-                    text="",
-                    confidence=0.0,
-                    error="上传文件已不存在",
-                )
-            )
-            continue
-
-        if record.kind == "pdf":
-            text, conf, err = _extract_pdf_text(path)
-        else:
-            text, conf, err = _extract_image_text(path, record.mime, image_prompt)
-
-        results.append(
-            ExtractedDocument(
-                file_id=file_id,
-                filename=record.filename,
-                kind=record.kind,
-                text=text,
-                confidence=conf,
-                error=err,
-            )
-        )
-    return results
+    """按附件列表抽取可读文本（多文件并发抽取，单文件异常不抛出）。"""
+    items = list(attachments or [])
+    if len(items) <= 1:
+        return [_extract_single(att, image_prompt) for att in items]
+    with ThreadPoolExecutor(max_workers=min(4, len(items))) as pool:
+        return list(pool.map(lambda att: _extract_single(att, image_prompt), items))

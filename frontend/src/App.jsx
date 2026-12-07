@@ -543,18 +543,7 @@ export default function App() {
       return;
     }
 
-    if (mode === "report") {
-      const total = attachments.length + files.length;
-      const willHavePdf = attachments.some((item) => item.kind === "pdf") || pdfs.length > 0;
-      if (willHavePdf && total > 1) {
-        setUploadError("报告解读只接受 1 份 PDF 或多张图片，不能混合");
-        return;
-      }
-      if (!willHavePdf && total > 5) {
-        setUploadError("报告图片最多 5 张");
-        return;
-      }
-    } else if (mode === "drug") {
+    if (mode === "drug") {
       if (pdfs.length) {
         setUploadError("药盒识别只接受图片");
         return;
@@ -564,7 +553,7 @@ export default function App() {
         return;
       }
     } else {
-      // 健康问答 / 深度搜索：图片最多 5 张 + PDF 最多 1 份。
+      // 报告解读 / 健康问答 / 深度搜索：图片最多 5 张 + PDF 最多 1 份，支持混合上传。
       const existingImages = attachments.filter((item) => item.kind === "image").length;
       const existingPdfs = attachments.filter((item) => item.kind === "pdf").length;
       if (existingImages + images.length > 5) {
@@ -1024,7 +1013,7 @@ export default function App() {
               </span>
               <small>
                 {mode === "report"
-                  ? "JPG/PNG 最多 5 张，或 PDF 1 份；暂不支持混合"
+                  ? "JPG/PNG 最多 5 张 + PDF 最多 1 份，支持混合上传"
                   : "JPG/PNG 最多 5 张"}
               </small>
             </button>

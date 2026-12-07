@@ -128,8 +128,13 @@ def entry_route(state: ConsultationState) -> dict:
 
     kinds = [str(item.get("kind") or "") for item in attachments]
     if mode == "report":
-        invalid = "pdf" in kinds and len(attachments) > 1
-        invalid = invalid or ("pdf" not in kinds and len(attachments) > 5)
+        pdf_count = kinds.count("pdf")
+        image_count = kinds.count("image")
+        invalid = (
+            any(kind not in {"pdf", "image"} for kind in kinds)
+            or pdf_count > 1
+            or image_count > 5
+        )
     else:
         invalid = any(kind != "image" for kind in kinds) or len(attachments) > 5
     if invalid:
@@ -141,7 +146,7 @@ def entry_route(state: ConsultationState) -> dict:
                 mode,
                 "need_more_info",
                 label,
-                "文件不符合要求：报告支持 1 份 PDF 或最多 5 张图片；药盒只支持最多 5 张图片。",
+                "文件不符合要求：报告支持最多 1 份 PDF 与最多 5 张图片混合上传；药盒只支持最多 5 张图片。",
             ),
             "conversation": [
                 {"role": "user", "text": text or f"请{label}", "mode": mode}
