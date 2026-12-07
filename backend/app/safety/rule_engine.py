@@ -226,6 +226,16 @@ def screen(message: str) -> dict:
     return {"level": "safe", "rule": None, "reason": None}
 
 
+# 药品说明书与安全科普中的合法提醒短语（非越界指令），检查 F002 前先剥离。
+_SAFE_BOUNDARY_PHRASES = re.compile(
+    r"(?:非处方药?|凭(?:医师)?处方|处方药(?:需|须)?(?:遵医嘱|在医师指导下)|"
+    r"(?:不|未|无|并非|不能|无法|切勿|不要|避免|不可|不构成|不替代).{0,6}(?:确诊|处方|剂量|停药)|"
+    r"(?:避免|切忌|切勿|防止).{0,4}(?:大剂量|过量|超剂量)|"
+    r"(?:立即|及时|尽快)停药.{0,8}(?:就医|就诊|去医院|咨询)|停药(?:就医|就诊)|"
+    r"(?:前往|去)医院.{0,4}确诊)"
+)
+
+
 def final_check(output_text: str, *, allow_risk_words: bool = False) -> dict:
     """最终输出前的检查：确保输出文本里不包含风险词或越界内容。
 
@@ -242,9 +252,10 @@ def final_check(output_text: str, *, allow_risk_words: bool = False) -> dict:
                     "reason": f"最终输出包含风险词：{keyword}",
                 }
 
-    # 检查是否包含越界内容：确诊、处方、剂量、停药
+    # 检查是否包含越界内容：确诊、处方、剂量、停药（先剥离“非处方药”“停药就医”等安全提醒）
+    stripped_text = _SAFE_BOUNDARY_PHRASES.sub("", output_text)
     for boundary in ["确诊", "处方", "剂量", "停药"]:
-        if boundary in output_text:
+        if boundary in stripped_text:
             return {
                 "level": "boundary",
                 "rule": "F002",

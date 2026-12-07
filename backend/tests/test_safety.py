@@ -169,3 +169,11 @@ def test_no_treatment_advice_allows_negated_safety_warning():
         validator._validate("建议您每天吃一片布洛芬止痛药。", {}),
         FailResult,
     )
+
+
+def test_final_check_allows_safe_otc_and_stop_warning_phrases():
+    safe_text = (
+        "连花清瘟胶囊与布洛芬均属于常见非处方药（OTC），"
+        "切勿超剂量叠加使用；若出现不适请立即停药就医，切勿擅自停药慢性病药物。"
+    )
+    assert final_check(safe_text)["level"] == "safe"
