@@ -962,6 +962,7 @@ export default function App() {
   function renderComposer(variant = "docked") {
     const hero = variant === "hero";
     const needsAttachment = mode === "report" || mode === "drug";
+    const showUploadPanel = needsAttachment && (hero || messages.length === 0);
     const currentMode =
       ENTRY_MODES.find((item) => item.id === mode) || ENTRY_MODES[1];
     return (
@@ -990,7 +991,7 @@ export default function App() {
             {error}
           </div>
         )}
-        {needsAttachment && (
+        {showUploadPanel && (
           <div
             className="upload-panel"
             onDragOver={(event) => event.preventDefault()}
@@ -1070,7 +1071,7 @@ export default function App() {
             {uploadError && <div className="upload-error">{uploadError}</div>}
           </div>
         )}
-        {!needsAttachment && attachments.length > 0 && (
+        {!showUploadPanel && attachments.length > 0 && (
           <div className="attachment-list composer-attachments">
             {attachments.map((file) =>
               file.kind === "image" && file.file_id ? (
@@ -1110,7 +1111,7 @@ export default function App() {
             )}
           </div>
         )}
-        {!needsAttachment && uploadError && (
+        {!showUploadPanel && uploadError && (
           <div className="upload-error">{uploadError}</div>
         )}
         <div className="composer">
@@ -1133,7 +1134,7 @@ export default function App() {
             rows={hero ? 3 : 2}
             disabled={loading || restoring}
           />
-          {!needsAttachment && (
+          {!showUploadPanel && (
             <div className="composer-actions">
               <button
                 type="button"
@@ -1159,30 +1160,32 @@ export default function App() {
                   <path d="M4 17l5-5 3.5 3.5L15 13l5 5" />
                 </svg>
               </button>
-              <button
-                type="button"
-                className="icon-button"
-                data-tip={"支持类型：pdf\n文件数量：最多1份"}
-                aria-label="上传 PDF"
-                onClick={() => pdfInputRef.current?.click()}
-                disabled={uploading || loading || restoring}
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="18"
-                  height="18"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
+              {mode !== "drug" && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  data-tip={"支持类型：pdf\n文件数量：最多1份"}
+                  aria-label="上传 PDF"
+                  onClick={() => pdfInputRef.current?.click()}
+                  disabled={uploading || loading || restoring}
                 >
-                  <path d="M12 16V4" />
-                  <path d="M7 9l5-5 5 5" />
-                  <path d="M4 20h16" />
-                </svg>
-              </button>
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="18"
+                    height="18"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 16V4" />
+                    <path d="M7 9l5-5 5 5" />
+                    <path d="M4 20h16" />
+                  </svg>
+                </button>
+              )}
             </div>
           )}
           <button
@@ -1200,7 +1203,7 @@ export default function App() {
             {loading ? "处理中…" : "发送"} <span aria-hidden="true">↗</span>
           </button>
         </div>
-        {!needsAttachment && (
+        {!showUploadPanel && (
           <>
             <input
               ref={imageInputRef}
