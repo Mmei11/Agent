@@ -51,7 +51,10 @@ def run_report(state: ConsultationState) -> dict:
     trace_id = scope.trace_id if scope else ""
     user_message = (state.latest_user_message or "").strip()
 
-    docs = extract_attachments(list(state.attachments or []), image_prompt=_REPORT_IMAGE_PROMPT)
+    effective_attachments = list(
+        state.attachments or (state.task_result or {}).get("attachments") or []
+    )
+    docs = extract_attachments(effective_attachments, image_prompt=_REPORT_IMAGE_PROMPT)
     combined_text = "\n\n".join(
         part for part in [*[d.text for d in docs if d.text], user_message] if part
     )
@@ -65,7 +68,7 @@ def run_report(state: ConsultationState) -> dict:
         mode="report",
         user_message=user_message,
         state=state,
-        attachments=list(state.attachments or []),
+        attachments=effective_attachments,
         tool_results=eval_result["tool_results"],
     )
     render_plan = Plan(
@@ -82,7 +85,7 @@ def run_report(state: ConsultationState) -> dict:
                 "blocks": brief["blocks"],
                 "disposition": {"level": brief["disposition"], "department": ""},
                 "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
-                "attachments": list(state.attachments or []),
+                "attachments": effective_attachments,
             },
         },
     )

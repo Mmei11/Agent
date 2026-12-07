@@ -337,3 +337,19 @@ def test_output_and_task_output_match_between_core_and_fallback(monkeypatch):
     assert core_task["task_result"] == legacy_task["task_result"]
     assert core_task["conversation"] == legacy_task["conversation"]
     assert core_task["trace"][0]["via_core"] is True
+
+
+def test_entry_route_allows_drug_confirmation_without_new_attachments():
+    from backend.app.agent.entry import entry_route
+
+    state = ConsultationState(
+        session_id="s-drug-confirm",
+        turn_id=2,
+        entry_mode="drug",
+        latest_user_message="确认，是这款药",
+        attachments=[],
+        task_result={"pending_candidate": "布洛芬缓释胶囊"},
+    )
+    out = entry_route(state)
+    assert out["task_status"] == "running"
+    assert out["trace"][0]["ok"] is True

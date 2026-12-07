@@ -89,8 +89,30 @@ def entry_route(state: ConsultationState) -> dict:
             "trace": [{"node": "entry_route", "mode": mode, "ok": True, "trace_id": trace_id}],
         }
 
-    # report / drug
+    # report / drug：已有会话上下文（例如二次确认“确认，是这款药”或续轮追问）或 drug 手动输入药名时直接放行
+    has_prior_context = bool(
+        (state.task_result or {}).get("pending_candidate")
+        or (state.task_result or {}).get("attachments")
+        or any(
+            item.get("mode") == mode and item.get("attachments")
+            for item in (state.conversation or [])
+        )
+    )
     if not attachments:
+        if has_prior_context or (mode == "drug" and text):
+            return {
+                "entry_mode": mode,
+                "task_status": "running",
+                "conversation": [
+                    {
+                        "role": "user",
+                        "text": text,
+                        "mode": mode,
+                        "attachments": [],
+                    }
+                ],
+                "trace": [{"node": "entry_route", "mode": mode, "ok": True, "trace_id": trace_id}],
+            }
         label = "报告解读" if mode == "report" else "药盒识别"
         return {
             "entry_mode": mode,
