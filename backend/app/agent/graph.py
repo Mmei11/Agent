@@ -1,6 +1,5 @@
 """Day 5-10：问诊 Agent 状态图。决策器支持模型和预设两种模式。案例均为虚构。"""
 
-import os
 from dataclasses import replace
 
 from langgraph.graph import END, START, StateGraph  # LangGraph 图的组件
@@ -16,7 +15,7 @@ from backend.app.agent.decision import (
     validate_decision,  # 校验动作、技能、工具名、参数与预算
     validate_skill_choice,
 )
-from backend.app.agent.followup import followup, select_next_field  # 追问节点和字段选择
+from backend.app.agent.followup import followup  # 追问节点
 from backend.app.agent.intake import intake  # 入口节点，提取字段
 from backend.app.agent.result import (
     build_completed_result,

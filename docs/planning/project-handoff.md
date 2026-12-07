@@ -1,5 +1,6 @@
 # 智能问诊 Agent 新项目交接说明
 
+> **状态说明（2026-12-07）**：本文档为项目初期交接记录，现已被 [`pi-inspired-workflows.md`](pi-inspired-workflows.md)（R1–R5 演进架构）取代/收口。当前四入口工作流、评测矩阵与发布开关请以 [`pi-inspired-workflows.md`](pi-inspired-workflows.md) 及 [`eval-matrix-v2.md`](eval-matrix-v2.md) 为准。
 > 更新于 2026-10-08。此文件用于把当时的讨论转入一个**独立于 RAG 项目**的新工作区或新对话。完整日程见同目录的 [20 天开发计划](20-day-plan.md)。
 
 ## 1. 已确定的决策

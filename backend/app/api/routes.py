@@ -44,6 +44,7 @@ from backend.app.api.limits import (  # Phase 6 L3.3：体积与消息长度边�
 )
 from backend.app.api.ratelimit import rate_limit  # Phase 6 L3.2：令牌桶限流
 from backend.app.config import load_env_file  # 统一读取 .env
+from backend.app.core.feature_flags import get_feature_flags
 from backend.app.feedback import scores as feedback_scores  # Phase 6 L4：反馈评分
 from backend.app.feedback import store as feedback_store  # Phase 6 L4：反馈存储
 from backend.app.feedback.store import FeedbackRecord
@@ -93,6 +94,16 @@ app.add_middleware(RequestTraceMiddleware)
 
 # 账号接口（/auth/*）不走 API Key：浏览器拿不到 key，靠 HttpOnly Cookie。
 app.include_router(accounts_router)
+
+
+@app.get("/health")
+def health_check():
+    """健康检查端点：返回服务状态、四入口工作流列表与核心特性开关状态。"""
+    return {
+        "status": "ok",
+        "workflows": sorted(ENTRY_MODES),
+        "feature_flags": get_feature_flags(),
+    }
 
 
 def _parent_trace_attributes() -> dict:

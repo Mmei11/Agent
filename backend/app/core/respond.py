@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from typing import Any, Callable
+
+from backend.app.core.feature_flags import workflow_core_enabled
 
 from backend.app.core.contracts import (
     ContentBlock,
@@ -31,9 +32,14 @@ _STATUS_MAP: dict[str, RespondStatus] = {
 }
 
 
-def workflow_core_enabled() -> bool:
-    """开关：WORKFLOW_CORE=0 时回退到旧节点内联路径。"""
-    return os.getenv("WORKFLOW_CORE", "1") != "0"
+__all__ = [
+    "DEFAULT_BLOCK_FALLBACK_TEXT",
+    "RespondOutcome",
+    "default_render_response",
+    "normalize_respond_status",
+    "respond",
+    "workflow_core_enabled",
+]
 
 
 def normalize_respond_status(raw_status: str) -> RespondStatus:

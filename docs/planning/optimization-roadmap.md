@@ -1,5 +1,6 @@
 # 从作品集到可用产品：开源工程评估与优化落地方案
 
+> **状态说明（2026-12-07）**：本文档为早期工程优化路线，现已被 [`pi-inspired-workflows.md`](pi-inspired-workflows.md)（R1–R5 演进架构）取代/收口。最新架构、评测门禁与上线开关请以 [`pi-inspired-workflows.md`](pi-inspired-workflows.md) 与 [`eval-matrix-v2.md`](eval-matrix-v2.md) 为准。
 > 适用对象：本项目 v0.1.0（Day 20 交付版）
 > 编写日期：2026-10-23
 > 数据来源：GitHub REST API 实测（star 数、最后推送时间、归档状态、许可证均为 2026-10-23 当日值）+ 各仓库 README/LICENSE 核对
