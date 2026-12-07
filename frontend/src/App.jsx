@@ -640,6 +640,7 @@ export default function App() {
     setError("");
     setUploadError("");
     setInput("");
+    setAttachments([]);
     setCurrentNode("");
     setAnimatedIndex(-1);
     setFeedbackStatus("");
@@ -811,6 +812,7 @@ export default function App() {
         setSessionId(previousSessionId);
         setMessages(previousMessages);
         setState(previousState);
+        setAttachments(previousAttachments);
       }
       // 请求失败：把文字放回输入框，方便用户重试。
       setInput(message);
@@ -1346,7 +1348,7 @@ export default function App() {
             <section
               className={
                 "conversation-stage" +
-                (mode === "health_qa" || (mode === "deep_search" && !drawerCitations)
+                (!(mode === "deep_search" && drawerCitations)
                   ? " conversation-stage-single"
                   : "")
               }
@@ -1427,11 +1429,29 @@ export default function App() {
                             )}
                           {item.attachments?.length > 0 && (
                             <div className="message-files">
-                              {item.attachments.map((file) => (
-                                <span key={file.file_id || file.filename}>
-                                  {file.filename || file.kind}
-                                </span>
-                              ))}
+                              {item.attachments.map((file) =>
+                                file.kind === "image" && file.file_id ? (
+                                  <a
+                                    key={file.file_id || file.filename}
+                                    className="message-image-link"
+                                    href={`/files/${file.file_id}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={file.filename || "点击查看大图"}
+                                  >
+                                    <img
+                                      className="message-image-thumb"
+                                      src={`/files/${file.file_id}`}
+                                      alt={file.filename || "上传图片"}
+                                      loading="lazy"
+                                    />
+                                  </a>
+                                ) : (
+                                  <span key={file.file_id || file.filename}>
+                                    {file.filename || file.kind}
+                                  </span>
+                                )
+                              )}
                             </div>
                           )}
                           <div
@@ -1508,6 +1528,58 @@ export default function App() {
                                     </>
                                   );
                                 })()}
+                              </div>
+                            ) : item.role === "agent" &&
+                              (item.mode === "report" || item.mode === "drug") ? (
+                              <div className="respond-blocks">
+                                {item.blocks
+                                  ?.filter(
+                                    (block) =>
+                                      block.type === "warning" &&
+                                      block.title?.includes("危急值")
+                                  )
+                                  .map((block, bIdx) => (
+                                    <div
+                                      key={`crit-${bIdx}`}
+                                      className="respond-block respond-block-warning"
+                                    >
+                                      {block.title && (
+                                        <div className="respond-block-title">{block.title}</div>
+                                      )}
+                                      <div>{block.content}</div>
+                                    </div>
+                                  ))}
+                                <DeepSearchBody text={item.text} />
+                                {item.blocks
+                                  ?.filter((block) => block.type === "list" && block.items?.length > 0)
+                                  .map((block, bIdx) => (
+                                    <div
+                                      key={`list-${bIdx}`}
+                                      className="respond-block respond-block-list-card"
+                                    >
+                                      {block.title && (
+                                        <div className="respond-block-title">{block.title}</div>
+                                      )}
+                                      <ul className="respond-block-list">
+                                        {block.items.map((sub, sIdx) => (
+                                          <li key={sIdx}>{sub}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  ))}
+                                {item.question && (
+                                  <div className="respond-question-card">
+                                    <div className="respond-question-title">
+                                      需要确认：{item.question.text}
+                                    </div>
+                                    {item.question.why && (
+                                      <div className="respond-question-why">{item.question.why}</div>
+                                    )}
+                                  </div>
+                                )}
+                                <div className="respond-disclaimer">
+                                  内容由 AI 生成仅供参考，持续不适请及时就医
+                                </div>
                               </div>
                             ) : item.role === "agent" && item.blocks?.length > 0 ? (
                               <div className="respond-blocks">
@@ -1613,7 +1685,7 @@ export default function App() {
                         />
                         {streamingText && (
                           <div className="message-bubble">
-                            {mode === "deep_search" ? (
+                            {mode === "deep_search" || mode === "report" || mode === "drug" ? (
                               <DeepSearchBody text={streamingText} />
                             ) : (
                               <div className="respond-blocks" style={{ whiteSpace: "pre-wrap" }}>
@@ -1631,7 +1703,7 @@ export default function App() {
                 {renderComposer("docked")}
               </div>
 
-              {mode === "deep_search" && drawerCitations ? (
+              {mode === "deep_search" && drawerCitations && (
                 <CitationDrawer
                   citations={drawerCitations}
                   activeIndex={activeCiteIndex}
@@ -1640,154 +1712,6 @@ export default function App() {
                     setActiveCiteIndex(null);
                   }}
                 />
-              ) : mode !== "health_qa" && mode !== "deep_search" && (
-              <aside className="insight-panel" aria-label="会话状态与结果">
-                <div className="insight-header">
-                  <span className="section-kicker">LIVE STATE</span>
-                  <h2>当前会话</h2>
-                  <p>信息会随每轮回答更新，并保存在本地会话库中。</p>
-                  <button
-                    className="memory-button"
-                    onClick={openMemory}
-                    disabled={!sessionId || loading || restoring}
-                  >
-                    查看记忆
-                  </button>
-                </div>
-                {mode === "health_qa" && (
-                  <>
-                {pendingQuestion ? (
-                  <div className="progress-block">
-                    <div className="progress-title">
-                      <span>潜在风险待确认</span>
-                      <strong>{pendingQuestion.slot}</strong>
-                    </div>
-                    <p>{pendingQuestion.why || pendingQuestion.text}</p>
-                  </div>
-                ) : state?.respond_message?.blocks?.length > 0 ? (
-                  <div className="progress-block">
-                    <div className="progress-title">
-                      <span>评估状态</span>
-                      <strong>已响应本轮问题</strong>
-                    </div>
-                    <p>可随时补充新症状或询问就医科室。</p>
-                  </div>
-                ) : (
-                  <div className="progress-block">
-                    <div className="progress-title">
-                      <span>追问进度</span>
-                      <strong>
-                        {followupCount}
-                        <span> / {maxFollowups}</span>
-                      </strong>
-                    </div>
-                    <div className="progress-track">
-                      <span style={{ width: (followupCount / maxFollowups) * 100 + "%" }} />
-                    </div>
-                    <p>每次只提出一个问题，最多追问 {maxFollowups} 次。</p>
-                  </div>
-                )}
-                <div className="insight-section">
-                  <h3>
-                    已收集信息 <span>{facts.length}</span>
-                  </h3>
-                  {facts.length ? (
-                    <div className="fact-list">
-                      {facts.map(([field, values]) => (
-                        <div className="fact-item" key={field}>
-                          <span>{field}</span>
-                          <strong>{values.join("、")}</strong>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="muted">开始演示后，这里会显示已识别的信息。</p>
-                  )}
-                </div>
-                {!(state?.respond_message?.blocks?.length > 0) && (
-                  <div className="insight-section">
-                    <h3>
-                      尚待确认 <span>{missing.length}</span>
-                    </h3>
-                    {missing.length ? (
-                      <div className="chip-list">
-                        {missing.map((field) => (
-                          <span className="chip" key={field}>
-                            {field}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="muted">暂无待确认字段。</p>
-                    )}
-                  </div>
-                )}
-                  </>
-                )}
-                {mode !== "health_qa" && (
-                  <div className="insight-section">
-                    <h3>当前任务</h3>
-                    <p className="muted">
-                      {mode === "deep_search"
-                        ? "深度搜索 · 文字检索"
-                        : `${MODE_LABELS[mode]} · ${
-                            (state?.attachments?.length || attachments.length)
-                              ? `${state?.attachments?.length || attachments.length} 个附件`
-                              : "等待上传或输入"
-                          }`}
-                    </p>
-                  </div>
-                )}
-                {state?.risk_flags?.length > 0 && (
-                  <div className="risk-alert">
-                    <span className="risk-alert-label">已进入安全提示</span>
-                    <strong>本轮按安全规则处理</strong>
-                    <p>请以固定风险提示和专业医生意见为准。</p>
-                  </div>
-                )}
-                {hasResult && (
-                  <div className={"result-summary" + (isRisk ? " result-risk" : "")}>
-                    <span className="section-kicker">SESSION RESULT</span>
-                    <h3>
-                      {isRisk
-                        ? "风险提示"
-                        : result.status === "completed"
-                          ? "整理结果"
-                          : "处理状态"}
-                    </h3>
-                    {result.next_step && (
-                      <p className="result-next">{result.next_step}</p>
-                    )}
-                    {result.risk_message && <p>{result.risk_message}</p>}
-                    {result.source_note && (
-                      <div className="result-tools">参考依据：{result.source_note}</div>
-                    )}
-                    {feedbackStatus === "done" ? (
-                      <p className="feedback-done">已收到反馈，谢谢</p>
-                    ) : (
-                      <div className="feedback-row">
-                        <button
-                          className="feedback-button"
-                          onClick={() => submitFeedback("helpful")}
-                          disabled={feedbackStatus === "sending"}
-                        >
-                          有帮助
-                        </button>
-                        <button
-                          className="feedback-button"
-                          onClick={() => submitFeedback("unhelpful")}
-                          disabled={feedbackStatus === "sending"}
-                        >
-                          没帮助
-                        </button>
-                        {feedbackStatus === "error" && (
-                          <span className="feedback-error">提交失败，稍后重试</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </aside>
               )}
             </section>
           )}
