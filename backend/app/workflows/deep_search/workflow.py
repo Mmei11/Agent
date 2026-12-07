@@ -23,6 +23,8 @@ _TOOLS = frozenset(
         "medlineplus_search",
         "openfda_get_drug_label",
         "guideline_retrieve",
+        "nmpa_drug_lookup",
+        "clinical_lab_reference",
     }
 )
 

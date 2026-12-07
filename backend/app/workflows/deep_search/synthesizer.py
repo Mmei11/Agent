@@ -22,6 +22,10 @@ def _source_tag(item: EvidenceItem) -> str:
         return "临床试验"
     if "openfda" in src:
         return "药品监管"
+    if "药监" in src or "nmpa" in src:
+        return "药品说明"
+    if "检验" in src or "糖尿病" in src or "血脂" in src or "心血管" in src:
+        return "检验标准"
     if "指南" in src or "指南" in title:
         return "指南"
     if "共识" in src or "共识" in title:

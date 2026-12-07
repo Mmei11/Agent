@@ -76,8 +76,10 @@ def test_call_executes_registered_tool():
 
 def test_default_catalog_contains_three_read_only_knowledge_tools():
     assert DEFAULT_CATALOG.names() == [
+        "clinical_lab_reference",
         "department_route",
         "guideline_retrieve",
+        "nmpa_drug_lookup",
         "red_flag_lookup",
     ]
     assert all(spec.auto_callable for spec in DEFAULT_CATALOG.auto_callable())

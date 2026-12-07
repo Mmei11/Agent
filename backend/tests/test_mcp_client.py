@@ -18,6 +18,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import REQUEST_TIMEOUT
 
 from backend.app.tools.catalog import ToolCatalog
+from backend.app.tools.medical_zh_tools import MEDICAL_ZH_TOOL_SPECS
 from backend.app.tools.knowledge_tools import KNOWLEDGE_TOOL_SPECS
 from backend.app.tools.mcp_client import (
     CircuitBreaker,
@@ -284,7 +285,7 @@ def live_session():
 def test_live_server_lists_contract_tools(live_session):
     names = {tool.name for tool in live_session.tools}
 
-    assert names == set(KNOWLEDGE_TOOL_SPECS)
+    assert names == set(KNOWLEDGE_TOOL_SPECS) | set(MEDICAL_ZH_TOOL_SPECS)
 
 
 def test_live_call_round_trip(live_session):
@@ -381,7 +382,7 @@ def live_http_session():
 def test_http_server_lists_contract_tools(live_http_session):
     names = {tool.name for tool in live_http_session.tools}
 
-    assert names == set(KNOWLEDGE_TOOL_SPECS)
+    assert names == set(KNOWLEDGE_TOOL_SPECS) | set(MEDICAL_ZH_TOOL_SPECS)
 
 
 def test_http_call_round_trip(live_http_session):

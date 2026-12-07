@@ -268,6 +268,63 @@ def _run_single_source(
             None,
         )
 
+    if source == "nmpa_drug":
+        if DEFAULT_CATALOG.get("nmpa_drug_lookup") is None:
+            return "nmpa_drug_lookup", None, [], "nmpa_drug_lookup 未注册"
+        outcome = call_tool("nmpa_drug_lookup", {"query": plan.chinese_query, "top_k": 3})
+        if not outcome.ok or not isinstance(outcome.data, dict):
+            return (
+                "nmpa_drug_lookup",
+                outcome.data if isinstance(outcome.data, dict) else None,
+                [],
+                outcome.error or "国产药品说明书查询失败",
+            )
+        evidences: list[EvidenceItem] = []
+        for hit in outcome.data.get("hits") or []:
+            snippet = (
+                f"[{hit.get('otc_category', '')}] 适应症：{hit.get('indications', '')} "
+                f"注意事项：{hit.get('warnings', '')} 禁忌：{hit.get('contraindications', '')}"
+            ).strip()
+            evidences.append(
+                EvidenceItem(
+                    source=str(hit.get("source") or "国家药品监督管理局（NMPA）"),
+                    title=f"{hit['generic_name']}（{'/'.join(hit.get('brand_names') or [])}）"
+                    if hit.get("brand_names")
+                    else str(hit["generic_name"]),
+                    snippet=clean_evidence_text(snippet)[:340],
+                    identifiers=[],
+                )
+            )
+        return "nmpa_drug_lookup", outcome.data, evidences, None
+
+    if source == "lab_ref":
+        if DEFAULT_CATALOG.get("clinical_lab_reference") is None:
+            return "clinical_lab_reference", None, [], "clinical_lab_reference 未注册"
+        outcome = call_tool("clinical_lab_reference", {"query": plan.chinese_query, "top_k": 3})
+        if not outcome.ok or not isinstance(outcome.data, dict):
+            return (
+                "clinical_lab_reference",
+                outcome.data if isinstance(outcome.data, dict) else None,
+                [],
+                outcome.error or "检验指标参考查询失败",
+            )
+        evidences: list[EvidenceItem] = []
+        for hit in outcome.data.get("hits") or []:
+            snippet = (
+                f"参考范围：{hit.get('reference_range', '')}；"
+                f"偏高常见提示：{hit.get('elevated_meaning', '')} "
+                f"偏低常见提示：{hit.get('decreased_meaning', '')}"
+            ).strip()
+            evidences.append(
+                EvidenceItem(
+                    source=str(hit.get("source") or "全国临床检验操作规程"),
+                    title=f"{hit['name']}（{hit['code']} · {hit.get('panel', '')}）",
+                    snippet=clean_evidence_text(snippet)[:340],
+                    identifiers=[],
+                )
+            )
+        return "clinical_lab_reference", outcome.data, evidences, None
+
     return source, None, [], f"未知源：{source}"
 
 

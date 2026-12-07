@@ -10,7 +10,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.llm.client import LLMError, chat_structured, fast_model
 
-SearchSource = Literal["pubmed", "clinicaltrials", "medlineplus", "openfda", "guideline"]
+SearchSource = Literal[
+    "pubmed",
+    "clinicaltrials",
+    "medlineplus",
+    "openfda",
+    "guideline",
+    "nmpa_drug",
+    "lab_ref",
+]
 
 _PMID_RE = re.compile(r"\bPMID\s*[:：]?\s*(\d{6,9})\b", re.IGNORECASE)
 _NCT_RE = re.compile(r"\b(NCT\d{8})\b", re.IGNORECASE)
@@ -98,6 +106,26 @@ def _rule_plan(user_message: str) -> SearchPlan:
         sources.append("pubmed")
     if nct_match or any(k in text.lower() for k in ("临床试验", "试验", "研究", "trial", "nct")):
         sources.append("clinicaltrials")
+    if any(
+        k in text.lower()
+        for k in (
+            "药", "说明书", "不良反应", "副作用", "禁忌", "otc",
+            "布洛芬", "对乙酰氨基酚", "连花清瘟", "奥美拉唑", "蒙脱石",
+            "氯雷他定", "西替利嗪", "氨溴索", "达喜", "二甲双胍",
+            "氨氯地平", "阿托伐他汀", "阿司匹林",
+        )
+    ):
+        sources.append("nmpa_drug")
+    if any(
+        k in text.lower()
+        for k in (
+            "化验", "检验", "指标", "参考范围", "正常值", "危急值", "偏高", "偏低",
+            "血常规", "肝功能", "肾功能", "转氨酶", "血红蛋白", "白细胞", "血小板",
+            "肌酐", "尿酸", "血钾", "血糖", "糖化", "胆固醇", "甘油三酯", "crp",
+            "肌钙蛋白", "d-二聚体", "wbc", "hgb", "plt", "alt", "ast", "hba1c", "ldl",
+        )
+    ):
+        sources.append("lab_ref")
     if any(k in text.lower() for k in ("药", "说明书", "不良反应", "召回", "fda", "metformin", "aspirin", "ibuprofen")):
         sources.append("openfda")
     sources.append("medlineplus")

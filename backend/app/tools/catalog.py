@@ -11,6 +11,7 @@ from typing import Iterable
 
 from backend.app.tools.contract import ToolResult, ToolSpec, clip_summary
 from backend.app.tools.knowledge_tools import KNOWLEDGE_TOOL_SPECS
+from backend.app.tools.medical_zh_tools import MEDICAL_ZH_TOOL_SPECS
 
 
 class ToolCatalog:
@@ -69,7 +70,9 @@ class ToolCatalog:
         return spec.call(params)
 
 
-DEFAULT_CATALOG = ToolCatalog(KNOWLEDGE_TOOL_SPECS.values())
+DEFAULT_CATALOG = ToolCatalog(
+    [*KNOWLEDGE_TOOL_SPECS.values(), *MEDICAL_ZH_TOOL_SPECS.values()]
+)
 
 
 def prompt_tool_results(results: dict) -> dict[str, str]:

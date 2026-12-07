@@ -25,6 +25,8 @@ const TOOL_LABELS = {
   guideline_retrieve: "医学指南检索",
   department_route: "科室分诊匹配",
   red_flag_check: "红旗急症核查",
+  nmpa_drug_lookup: "国产药品说明书查询",
+  clinical_lab_reference: "检验参考范围核查",
 };
 
 function AtomIcon({ spinning = false }) {

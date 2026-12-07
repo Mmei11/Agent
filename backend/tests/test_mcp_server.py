@@ -9,6 +9,7 @@ from mcp.shared.memory import create_client_server_memory_streams
 
 from backend.app.tools import mcp_server
 from backend.app.tools.contract import ToolResult
+from backend.app.tools.medical_zh_tools import MEDICAL_ZH_TOOL_SPECS
 from backend.app.tools.knowledge_tools import KNOWLEDGE_TOOL_SPECS
 
 
@@ -22,7 +23,7 @@ def _listed():
 
 def test_exposes_every_contract_tool():
     names = {tool.name for tool in _listed()}
-    assert names == set(KNOWLEDGE_TOOL_SPECS)
+    assert names == set(KNOWLEDGE_TOOL_SPECS) | set(MEDICAL_ZH_TOOL_SPECS)
 
 
 def test_schema_stays_in_sync_with_params_model():
@@ -106,8 +107,8 @@ def test_client_roundtrip_over_memory_streams(monkeypatch):
                 async with ClientSession(*client_streams) as session:
                     await session.initialize()
                     tools = await session.list_tools()
-                    assert {tool.name for tool in tools.tools} == set(
-                        KNOWLEDGE_TOOL_SPECS
+                    assert {tool.name for tool in tools.tools} == (
+                        set(KNOWLEDGE_TOOL_SPECS) | set(MEDICAL_ZH_TOOL_SPECS)
                     )
 
                     result = await session.call_tool(

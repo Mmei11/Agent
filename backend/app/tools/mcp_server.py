@@ -85,6 +85,32 @@ def guideline_retrieve_tool(
     return _content(call_tool("guideline_retrieve", {"query": query, "top_k": top_k}))
 
 
+@server.tool(
+    name="nmpa_drug_lookup",
+    description="查询国产常见 OTC 与慢病药品中文说明书摘要（适应症、禁忌、不良反应与用药警示）。",
+)
+def nmpa_drug_lookup_tool(
+    query: Annotated[str, Field(min_length=1, description="药品通用名、商品名或关键词")],
+    top_k: Annotated[int, Field(ge=1, le=8)] = 3,
+) -> str:
+    return _content(call_tool("nmpa_drug_lookup", {"query": query, "top_k": top_k}))
+
+
+@server.tool(
+    name="clinical_lab_reference",
+    description="查询国内常用临床检验指标参考范围、危急值阈值及偏高偏低提示。",
+)
+def clinical_lab_reference_tool(
+    query: Annotated[str, Field(min_length=1, description="检验指标名、缩写（如 WBC/ALT/HbA1c）或套餐")],
+    value: Annotated[float | None, Field(description="可选实测数值，自动判定高低与危急值")] = None,
+    top_k: Annotated[int, Field(ge=1, le=8)] = 3,
+) -> str:
+    payload = {"query": query, "top_k": top_k}
+    if value is not None:
+        payload["value"] = value
+    return _content(call_tool("clinical_lab_reference", payload))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="把知识工具以 MCP 暴露出去")
     parser.add_argument(
