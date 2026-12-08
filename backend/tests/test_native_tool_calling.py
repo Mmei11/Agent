@@ -125,3 +125,230 @@ def test_chat_with_tools_parses_native_tool_calls():
     assert result.tool_calls[0].id == "call_abc123"
     assert result.tool_calls[0].name == "ext_mcp_hospital"
     assert result.tool_calls[0].arguments == {"query": "北京协和医院 呼吸内科"}
+
+
+def test_run_tool_loop_multi_round_chain():
+    from backend.app.core.contracts import TurnContext, WorkflowSpec
+    from backend.app.core.tool_loop import run_tool_loop
+    from backend.app.llm.client import LLMResult, ToolCallRequest
+
+    called: list[tuple[str, str]] = []
+
+    def _drug_handler(params: _SearchParams) -> dict:
+        called.append(("nmpa_drug", params.query))
+        return {"drug": params.query, "warnings": "避免与同类 NSAIDs 合用"}
+
+    def _hospital_handler(params: _SearchParams) -> dict:
+        called.append(("ext_mcp_hospital", params.query))
+        return {"hospital": "北京协和医院", "dept": "呼吸内科"}
+
+    catalog = ToolCatalog(
+        [
+            ToolSpec(
+                name="nmpa_drug",
+                description="查药品说明书",
+                params_model=_SearchParams,
+                handler=_drug_handler,
+                scope="internal",
+                risk_class="read_only",
+            ),
+            ToolSpec(
+                name="ext_mcp_hospital",
+                description="外部 MCP：查医院门诊",
+                params_model=_SearchParams,
+                handler=_hospital_handler,
+                scope="external",
+                risk_class="read_only",
+            ),
+        ]
+    )
+
+    llm_responses = iter(
+        [
+            LLMResult(
+                content="",
+                model="qwen-plus",
+                input_tokens=50,
+                output_tokens=20,
+                latency_ms=100,
+                cost_estimate=None,
+                tool_calls=(
+                    ToolCallRequest(
+                        id="call_1",
+                        name="nmpa_drug",
+                        arguments={"query": "布洛芬"},
+                    ),
+                ),
+            ),
+            LLMResult(
+                content="",
+                model="qwen-plus",
+                input_tokens=80,
+                output_tokens=20,
+                latency_ms=100,
+                cost_estimate=None,
+                tool_calls=(
+                    ToolCallRequest(
+                        id="call_2",
+                        name="ext_mcp_hospital",
+                        arguments={"query": "协和呼吸内科"},
+                    ),
+                ),
+            ),
+            LLMResult(
+                content="已查到布洛芬需避免与同类 NSAIDs 合用，建议就诊北京协和医院呼吸内科。",
+                model="qwen-plus",
+                input_tokens=120,
+                output_tokens=40,
+                latency_ms=100,
+                cost_estimate=None,
+                tool_calls=(),
+            ),
+        ]
+    )
+
+    ctx = TurnContext(session_id="s-loop-1", turn_id=1, mode="health_qa")
+    spec = WorkflowSpec(name="health_qa", tools=frozenset({"nmpa_drug"}))
+    loop_res = run_tool_loop(
+        ctx,
+        [{"role": "user", "content": "吃布洛芬注意什么？去协和挂哪个科？"}],
+        spec=spec,
+        catalog=catalog,
+        include_external=True,
+        llm_caller=lambda *args, **kwargs: next(llm_responses),
+    )
+
+    assert loop_res.rounds == 3
+    assert called == [("nmpa_drug", "布洛芬"), ("ext_mcp_hospital", "协和呼吸内科")]
+    assert "北京协和医院呼吸内科" in loop_res.text
+    assert loop_res.tool_results["nmpa_drug"]["ok"] is True
+    assert loop_res.tool_results["ext_mcp_hospital"]["scope"] == "external"
+
+
+def test_run_tool_loop_respects_pre_tool_hook_block():
+    from backend.app.core.contracts import TurnContext
+    from backend.app.core.hooks import Hook, HookBus, HookEvent, HookResult
+    from backend.app.core.tool_loop import run_tool_loop
+    from backend.app.llm.client import LLMResult, ToolCallRequest
+
+    executed: list[str] = []
+    catalog = ToolCatalog(
+        [
+            ToolSpec(
+                name="ext_mcp_hospital",
+                description="外部医院查询",
+                params_model=_SearchParams,
+                handler=lambda p: executed.append(p.query) or {"ok": True},
+                scope="external",
+                risk_class="read_only",
+            )
+        ]
+    )
+
+    def _deny_external(event: HookEvent) -> HookResult:
+        return HookResult(action="block", reason="禁止外部查询", rule="T_BLOCK")
+
+    bus = HookBus([Hook(name="deny_ext", stage="pre_tool", handler=_deny_external)])
+    llm_responses = iter(
+        [
+            LLMResult(
+                content="",
+                model="qwen-plus",
+                input_tokens=50,
+                output_tokens=20,
+                latency_ms=50,
+                cost_estimate=None,
+                tool_calls=(
+                    ToolCallRequest(
+                        id="call_blocked",
+                        name="ext_mcp_hospital",
+                        arguments={"query": "协和"},
+                    ),
+                ),
+            ),
+            LLMResult(
+                content="当前安全策略不允许调用外部查询工具。",
+                model="qwen-plus",
+                input_tokens=70,
+                output_tokens=20,
+                latency_ms=50,
+                cost_estimate=None,
+                tool_calls=(),
+            ),
+        ]
+    )
+
+    ctx = TurnContext(session_id="s-loop-block", turn_id=1, mode="health_qa")
+    res = run_tool_loop(
+        ctx,
+        [{"role": "user", "content": "查一下医院"}],
+        bus=bus,
+        catalog=catalog,
+        include_external=True,
+        llm_caller=lambda *args, **kwargs: next(llm_responses),
+    )
+
+    assert executed == []
+    assert res.tool_outcomes[0].blocked is True
+    assert "不允许调用" in res.text
+
+
+def test_run_tool_loop_enforces_max_rounds_stop():
+    from backend.app.core.contracts import TurnContext
+    from backend.app.core.tool_loop import run_tool_loop
+    from backend.app.llm.client import LLMResult, ToolCallRequest
+
+    catalog = ToolCatalog(
+        [
+            ToolSpec(
+                name="internal_kb",
+                description="查知识库",
+                params_model=_SearchParams,
+                handler=lambda p: {"hits": [p.query]},
+                scope="internal",
+                risk_class="read_only",
+            )
+        ]
+    )
+    seen_tools_args: list[object] = []
+
+    def _always_call_until_no_tools(messages, *, tools=None, **kwargs):
+        seen_tools_args.append(tools)
+        if tools:
+            return LLMResult(
+                content="",
+                model="qwen-plus",
+                input_tokens=30,
+                output_tokens=10,
+                latency_ms=30,
+                cost_estimate=None,
+                tool_calls=(
+                    ToolCallRequest(
+                        id=f"call_{len(seen_tools_args)}",
+                        name="internal_kb",
+                        arguments={"query": "发烧"},
+                    ),
+                ),
+            )
+        return LLMResult(
+            content="已达到工具调用上限，直接为你总结要点。",
+            model="qwen-plus",
+            input_tokens=50,
+            output_tokens=20,
+            latency_ms=30,
+            cost_estimate=None,
+            tool_calls=(),
+        )
+
+    ctx = TurnContext(session_id="s-loop-max", turn_id=1, mode="health_qa")
+    res = run_tool_loop(
+        ctx,
+        [{"role": "user", "content": "发烧怎么办"}],
+        catalog=catalog,
+        max_rounds=2,
+        llm_caller=_always_call_until_no_tools,
+    )
+
+    assert res.rounds == 3
+    assert seen_tools_args[-1] is None
+    assert "总结要点" in res.text
