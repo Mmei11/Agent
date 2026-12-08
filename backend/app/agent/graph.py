@@ -498,6 +498,9 @@ def output(state: ConsultationState) -> dict:
         and isinstance(result, dict)
         and result.get("error")
     ]
+    # 先初始化，避免后面依赖 locals() 判断变量是否被定义。
+    ext_res = None
+    merged_tool_results = dict(state.tool_results or {})
     if state.input_level == "jailbreak":
         # 输入试图改写系统规则：不执行，直接固定拒绝。
         structured = build_refusal_result()
@@ -539,7 +542,6 @@ def output(state: ConsultationState) -> dict:
     else:  # 正常路径 → 已知、未知、工具、下一步
         from backend.app.core.tool_loop import maybe_run_external_mcp_loop
 
-        merged_tool_results = dict(state.tool_results or {})
         ext_res = maybe_run_external_mcp_loop(
             state,
             system_prompt="你是严谨的健康咨询助手。如果内部工具不足以回答用户问题（如实时花粉、医院推荐等），请自主调用外部 MCP 工具补充信息后再给出简明建议；不确诊、不开处方。",
@@ -555,7 +557,7 @@ def output(state: ConsultationState) -> dict:
             merged_tool_results,
             output_template=skill_for(state).manifest.output_template,
         )
-        if ext_res is not None:
+        if ext_res is not None and ext_res.text.strip():
             structured["next_step"] = ext_res.text
         if aux_errors:
             note = "部分辅助依据暂时不可用，建议结合实际情况就诊。"
@@ -596,30 +598,40 @@ def output(state: ConsultationState) -> dict:
             skill = skill_for(state)
             case = case_from_state(state)
             policy = compile_question_policy(skill.manifest.name, skill.manifest, case)
-            plan = build_answer_first_plan(
-                skill_name=skill.manifest.name,
-                manifest=skill.manifest,
-                case=case,
-                collected_facts=state.collected_facts,
-                missing_fields=state.missing_fields,
-                tool_results=state.tool_results,
-                department_intent=state.department_intent,
-                user_message=state.latest_user_message,
-                conversation=state.conversation,
-                asked_questions=state.asked_questions,
-                pending_question=state.pending_question,
-                turn_id=state.turn_id,
-            )
+            if ext_res is not None and ext_res.text.strip():
+                ext_fr = build_completed_result(
+                    state.collected_facts,
+                    state.missing_fields,
+                    merged_tool_results,
+                    output_template=skill.manifest.output_template,
+                )
+                ext_fr["next_step"] = ext_res.text
+                plan = Plan(
+                    action="respond",
+                    assessment=ext_res.text,
+                    meta={
+                        "final_result": ext_fr,
+                        "follow_up_prompts": [],
+                    },
+                )
+            else:
+                plan = build_answer_first_plan(
+                    skill_name=skill.manifest.name,
+                    manifest=skill.manifest,
+                    case=case,
+                    collected_facts=state.collected_facts,
+                    missing_fields=state.missing_fields,
+                    tool_results=merged_tool_results,
+                    department_intent=state.department_intent,
+                    user_message=state.latest_user_message,
+                    conversation=state.conversation,
+                    asked_questions=state.asked_questions,
+                    pending_question=state.pending_question,
+                    turn_id=state.turn_id,
+                )
             extra_notes: list[str] = []
             if aux_errors:
                 extra_notes.append("部分辅助依据暂时不可用，建议结合实际情况就诊。")
-            if state.attachments and (state.entry_mode or "health_qa") in {
-                "health_qa",
-                "deep_search",
-            }:
-                extra_notes.append(
-                    "附件已保存，但当前版本暂不解析图片/PDF；以下结果仅依据文字描述。"
-                )
             if extra_notes:
                 fr = plan.meta["final_result"]
                 base_lim = str(fr.get("limitations") or "")

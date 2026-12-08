@@ -55,6 +55,42 @@ def test_internal_tool_failure_stays_error():
     assert result["status"] == "error"
 
 
+def test_empty_external_answer_falls_back_to_answer_first(monkeypatch):
+    """外部 MCP 循环返回空文本时，不能生成空回答，必须回退 answer-first 计划。"""
+    from backend.app.core import tool_loop
+    from backend.app.core.contracts import Plan
+
+    monkeypatch.setenv("WORKFLOW_CORE", "1")
+    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "1")
+    monkeypatch.setattr(
+        tool_loop,
+        "maybe_run_external_mcp_loop",
+        lambda *args, **kwargs: tool_loop.ToolLoopResult(text="   ", rounds=1),
+    )
+
+    called = {"fallback": False}
+
+    def fake_plan(**kwargs):
+        called["fallback"] = True
+        return Plan(
+            action="respond",
+            assessment="兜底回答",
+            meta={"final_result": {"status": "completed", "limitations": ""}},
+        )
+
+    monkeypatch.setattr(graph_module, "build_answer_first_plan", fake_plan)
+
+    state = ConsultationState(
+        latest_user_message="头痛两天",
+        collected_facts={"主要症状": ["头痛"]},
+        missing_fields=[],
+    )
+    result = output(state)
+
+    assert called["fallback"] is True
+    assert result["rendered_text"]
+
+
 def test_tool_error_records_scope(monkeypatch):
     spec = ToolSpec(
         name="external_faq",

@@ -72,7 +72,7 @@ def test_upload_rejects_non_image():
     assert "只支持" in response.json()["detail"]
 
 
-def test_health_qa_accepts_attachments_with_note():
+def test_health_qa_accepts_attachments():
     session_id = _session()
     file_id = _upload(session_id, PNG, "a.png", "health_qa").json()["file_id"]
 
@@ -88,11 +88,11 @@ def test_health_qa_accepts_attachments_with_note():
     assert response.status_code == 200
     data = response.json()
     assert data["final_result"]["status"] == "completed"
-    assert "暂不解析图片/PDF" in data["final_result"]["limitations"]
+    assert "暂不解析图片/PDF" not in data["final_result"]["limitations"]
     assert data["conversation"][0]["attachments"][0]["file_id"] == file_id
 
 
-def test_deep_search_accepts_pdf_with_note():
+def test_deep_search_accepts_pdf():
     session_id = _session()
     file_id = _upload(session_id, PDF, "paper.pdf", "deep_search").json()["file_id"]
 
@@ -108,7 +108,7 @@ def test_deep_search_accepts_pdf_with_note():
     assert response.status_code == 200
     data = response.json()
     assert data["entry_mode"] == "deep_search"
-    assert "暂不解析图片/PDF" in data["rendered_text"]
+    assert "暂不解析图片/PDF" not in data["rendered_text"]
 
 
 def test_report_rejects_mixed_pdf_and_image():
