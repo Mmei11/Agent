@@ -17,7 +17,9 @@ RUN pip install --no-cache-dir uv==0.8.22 \
 
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev \
-    && uv pip install --no-cache mcp-server-fetch mcp-server-time wikipedia-mcp
+    && UV_TOOL_DIR=/opt/mcp-tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install --no-cache mcp-server-fetch \
+    && UV_TOOL_DIR=/opt/mcp-tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install --no-cache mcp-server-time \
+    && UV_TOOL_DIR=/opt/mcp-tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install --no-cache wikipedia-mcp
 
 COPY backend ./backend
 COPY skills ./skills
