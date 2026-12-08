@@ -405,9 +405,13 @@ def answer_followup(state: ConsultationState) -> dict:
 
     # 其余追问交给单一路由：普通问题直接回答，医疗问题继续走下面的医疗链路。
     # 记忆指代必须走带上下文的 answer 节点，所以命中后跳过路由。
+    # 已触发 R 级急诊红旗后的追问也跳过普通闲聊路由，保留急诊安全约束正面回答用户实用问题。
+    is_emergency_followup = any(
+        str(flag).startswith("R") for flag in state.active_risk_flags
+    )
     router_intent = "memory" if memory_reference else "medical"
     router_usage = None
-    if os.getenv("USE_MODEL") == "1" and not memory_reference:
+    if os.getenv("USE_MODEL") == "1" and not memory_reference and not is_emergency_followup:
         try:
             routed, router_usage = route_reply(state.latest_user_message)
             router_intent = routed.intent
@@ -427,10 +431,18 @@ def answer_followup(state: ConsultationState) -> dict:
         from backend.app.core.tool_loop import maybe_run_external_mcp_loop
 
         used_external_loop = False
+        followup_prompt = (
+            "当前会话已识别出需要立即紧急就医的高危情况。"
+            "请先简明、直接、有条理地回答用户当下的实用问题（如明确告知中国大陆医疗急救电话为 120、"
+            "等待救护车或前往急诊期间的体位/通风/保持安静/提前准备证件与病历等安全注意事项），"
+            "同时提醒尽快联系急救或前往最近医院急诊。不提供确诊、不开处方，也不给出居家观察拖延的建议。"
+            if is_emergency_followup
+            else "你是严谨的健康咨询助手。如有需要，可自主调用可用工具（含外部 MCP 工具）核实信息，再简明回答用户问题；不确诊、不开处方。"
+        )
         try:
             loop_res = maybe_run_external_mcp_loop(
                 state,
-                system_prompt="你是严谨的健康咨询助手。如有需要，可自主调用可用工具（含外部 MCP 工具）核实信息，再简明回答用户问题；不确诊、不开处方。",
+                system_prompt=followup_prompt,
                 mode="health_qa",
                 max_rounds=3,
             )

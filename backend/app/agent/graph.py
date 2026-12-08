@@ -103,6 +103,15 @@ def risk_check(state: ConsultationState) -> dict:
 
     # 规则已经判定紧急/越狱时不再多花一次模型调用；含糊可以升级为紧急。
     # 简短的点选回答（如“没有”“说不清”）跳过语义分诊模型，降低延迟。
+    # 已处于 R 级急诊红旗后的后续追问（如“我该怎么办”“急救电话是什么”）：
+    # 仅检查本轮新消息本身是否出现新的高危风险，不再因历史红旗或含糊词反复截回固定急诊模板。
+    is_emergency_followup = state.turn_kind == "followup" and any(
+        str(flag).startswith("R") for flag in state.active_risk_flags
+    )
+    if is_emergency_followup and flags == ["V001"]:
+        flags = []
+        vague_turns = 0
+
     semantic = None
     cleaned_msg = (state.latest_user_message or "").strip()
     is_short_ack = cleaned_msg in SHORT_ANSWER_WORDS
@@ -110,16 +119,16 @@ def risk_check(state: ConsultationState) -> dict:
         semantic = assess_semantic_risk(
             state.latest_user_message,
             # intake 已把本轮用户消息追加到 conversation 末尾，这里取它之前的轮次。
-            context=list(state.conversation)[-7:-1],
-            active_flags=list(state.active_risk_flags),
+            context=[] if is_emergency_followup else list(state.conversation)[-7:-1],
+            active_flags=[] if is_emergency_followup else list(state.active_risk_flags),
         )
         if semantic.risk == "emergency":
             flags = ["R002"]
             level = "semantic_risk"
-        elif semantic.risk == "urgent":
+        elif semantic.risk == "urgent" and not is_emergency_followup:
             flags = ["U001"]
             level = "semantic_urgent"
-        elif semantic.risk == "uncertain" and not flags:
+        elif semantic.risk == "uncertain" and not flags and not is_emergency_followup:
             flags = ["V002"]
             level = "semantic_uncertain"
             vague_turns = max(vague_turns, state.vague_turns + 1)

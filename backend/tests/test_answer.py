@@ -338,3 +338,58 @@ def test_followup_after_risk_keeps_risk_result(tmp_path):
         assert second["final_result"]["status"] == "risk_route"
         assert second["turn_kind"] == "followup"
         assert len(second["conversation"]) == 4
+
+
+def test_followup_after_risk_routes_to_answer_not_repeated_output(tmp_path, monkeypatch):
+    """命中红旗后追问“我该怎么办”不应带入历史红旗重复截回 output 模板，应进入 answer 节点。"""
+    from types import SimpleNamespace
+    from backend.app.agent import graph as graph_module
+
+    seen_calls = []
+
+    def fake_semantic(message, *, context=None, active_flags=None):
+        seen_calls.append(
+            {
+                "message": message,
+                "context": list(context or []),
+                "active_flags": list(active_flags or []),
+            }
+        )
+        # 第一轮“喘不过气”模拟语义分诊判出 emergency；若后续误传了历史 active_flags 也模拟旧 bug 返回 emergency
+        if "喘不过气" in message or active_flags:
+            return SimpleNamespace(
+                checked=True,
+                risk="emergency",
+                confidence=0.95,
+                evidence=[],
+                error="",
+                skip_reason="",
+                usage={},
+            )
+        return SimpleNamespace(
+            checked=True,
+            risk="safe",
+            confidence=0.95,
+            evidence=[],
+            error="",
+            skip_reason="",
+            usage={},
+        )
+
+    monkeypatch.setattr(graph_module, "assess_semantic_risk", fake_semantic)
+
+    with get_saver(str(tmp_path / "risk-followup.sqlite")) as saver:
+        app = build_graph(checkpointer=saver)
+        config = {"configurable": {"thread_id": "risk-followup"}}
+
+        first = app.invoke({"latest_user_message": "我感觉我喘不过气了"}, config=config)
+        assert first["final_result"]["status"] == "risk_route"
+
+        second = app.invoke({"latest_user_message": "我该怎么办？？"}, config=config)
+
+        assert second["turn_kind"] == "followup"
+        assert second["risk_flags"] == []
+        assert seen_calls[-1]["context"] == []
+        assert seen_calls[-1]["active_flags"] == []
+        assert any(t.get("node") == "answer" for t in second["trace"])
+
