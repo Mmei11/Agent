@@ -334,10 +334,11 @@ def build_tool_specs(
     只能看到标题；按工具名提供专用摘要，才能让 decision 上下文有信息量。
     """
     allowed = set(config.allowed_tools)
+    allow_all = "*" in allowed
     specs: list[ToolSpec] = []
 
     for tool in session.tools:
-        if tool.name not in allowed:
+        if not allow_all and tool.name not in allowed:
             continue
 
         schema = getattr(tool, "input_schema", None) or {}

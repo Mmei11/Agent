@@ -472,3 +472,37 @@ def test_health_qa_first_turn_auto_discovers_external_mcp(monkeypatch):
     assert res["next_action"] == "GENERAL"
     assert "偏高（4级）" in res["rendered_text"]
     assert res["trace"][0]["source"] == "external_mcp_loop"
+
+
+def test_mcp_build_tool_specs_supports_wildcard():
+    from types import SimpleNamespace
+    from backend.app.tools.mcp_client import MCPServerConfig, build_tool_specs
+
+    fake_session = SimpleNamespace(
+        tools=[
+            SimpleNamespace(
+                name="fetch",
+                description="抓取网页正文",
+                input_schema={
+                    "type": "object",
+                    "properties": {"url": {"type": "string"}},
+                    "required": ["url"],
+                },
+            ),
+            SimpleNamespace(
+                name="extra_lookup",
+                description="扩展查询工具",
+                input_schema={"type": "object", "properties": {"q": {"type": "string"}}},
+            ),
+        ],
+        call=lambda name, args: {"ok": True, "name": name, "args": args},
+    )
+    cfg = MCPServerConfig(
+        name="demo_wildcard",
+        transport="stdio",
+        command="python",
+        allowed_tools=["*"],
+    )
+    specs = build_tool_specs(fake_session, cfg)
+    assert [spec.name for spec in specs] == ["fetch", "extra_lookup"]
+    assert all(spec.scope == "external" for spec in specs)
