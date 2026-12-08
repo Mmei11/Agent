@@ -1790,7 +1790,9 @@ export default function App() {
                                       {block.items?.length > 0 ? (
                                         <ul className="respond-block-list">
                                           {block.items.map((sub, sIdx) => (
-                                            <li key={sIdx}>{sub}</li>
+                                            <li key={sIdx}>
+                                              <DeepSearchBody text={sub} />
+                                            </li>
                                           ))}
                                         </ul>
                                       ) : (
