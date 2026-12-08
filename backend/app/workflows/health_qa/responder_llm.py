@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.app.llm.client import (
     LLMResult,
@@ -23,6 +23,14 @@ STREAM_PROMPT_NAME = "health_qa.respond_stream"
 STREAM_PROMPT_VERSION = "v1"
 
 _META_RE = re.compile(r"<!--\s*META:(.*?)\s*-->", re.DOTALL)
+# 模型偶尔只写收尾的 **（如“花粉刺激**：”），补齐成对的加粗标记。
+_DANGLING_BOLD_RE = re.compile(r"(^|[\s\-•])([^*\s\-•][^*]{0,40})\*\*(?=[：:])")
+
+
+def repair_malformed_bold(text: str) -> str:
+    """把“要点**：说明”补成“**要点**：说明”，不影响已配对的加粗。"""
+    return _DANGLING_BOLD_RE.sub(r"\1**\2**", text or "")
+
 
 
 class AdviceItem(BaseModel):
@@ -30,6 +38,11 @@ class AdviceItem(BaseModel):
 
     condition: str = Field(description="适用条件，例如：如果出现上述危险信号 / 如果整体平稳")
     content: str = Field(description="具体可执行的建议内容，不含药物剂量或处方")
+
+    @field_validator("condition", "content", mode="after")
+    @classmethod
+    def _repair_bold(cls, value: str) -> str:
+        return repair_malformed_bold(value)
 
 
 class OptionalRiskQuestion(BaseModel):
@@ -69,6 +82,16 @@ class HealthQAAnswerPlan(BaseModel):
     )
     disposition: Literal["routine", "self_care", "urgent", "unknown"] = "routine"
 
+    @field_validator("assessment", mode="after")
+    @classmethod
+    def _repair_assessment_bold(cls, value: str) -> str:
+        return repair_malformed_bold(value)
+
+    @field_validator("possible_causes", mode="after")
+    @classmethod
+    def _repair_cause_bold(cls, values: list[str]) -> list[str]:
+        return [repair_malformed_bold(value) for value in values]
+
 
 def parse_streamed_answer(raw_text: str) -> HealthQAAnswerPlan:
     """把流式分段正文 + 末尾 <!-- META:{...} --> 解析为 HealthQAAnswerPlan。"""
@@ -102,15 +125,19 @@ def parse_streamed_answer(raw_text: str) -> HealthQAAnswerPlan:
     if not assessment:
         assessment = body.strip() or "已收到你的描述，建议结合症状变化注意观察。"
 
+    def _strip_bullet_prefix(raw_line: str) -> str:
+        # 只剥离列表前缀（"- " / "• " / "* "），保留紧随其后的 "**加粗**" 星号
+        return re.sub(r"^(?:[-•]\s+|\*\s+)", "", raw_line.strip()).strip()
+
     possible_causes = [
-        line.lstrip("-•* ").strip()
+        _strip_bullet_prefix(line)
         for line in (sections.get("可能原因") or [])
-        if line.lstrip("-•* ").strip()
+        if _strip_bullet_prefix(line)
     ]
 
     advice: list[AdviceItem] = []
     for line in sections.get("建议方案") or []:
-        cleaned = line.lstrip("-•* ").strip()
+        cleaned = _strip_bullet_prefix(line)
         if not cleaned:
             continue
         if "：" in cleaned:

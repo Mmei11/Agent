@@ -8,6 +8,14 @@ function cleanResidualMarkup(text) {
     .replace(/[,，]\s*(?=[。：:;；])/g, "");
 }
 
+// 模型偶尔只输出收尾的 **，如“花粉刺激**：”，补回开头的 ** 再交给行内渲染。
+function repairMalformedBold(text) {
+  return String(text || "").replace(
+    /(^|[\s\-•])([^*\s\-•][^*]{0,40})\*\*(?=[：:])/g,
+    "$1**$2**",
+  );
+}
+
 function renderInlineWithCitations(text, onCiteClick) {
   const withLineBreaks = String(text || "").split(/<br\s*\/?>/gi);
   if (withLineBreaks.length > 1) {
@@ -19,9 +27,9 @@ function renderInlineWithCitations(text, onCiteClick) {
     ));
   }
 
-  const cleaned = cleanResidualMarkup(text);
-  // 按 [1] 或 **bold** 或 `code` 拆分为行内节点
-  const parts = cleaned.split(/(\[\d+\]|\*\*[^*]+\*\*|`[^`]+`)/g);
+  const cleaned = repairMalformedBold(cleanResidualMarkup(text));
+  // 按 [1]、**bold**、*italic* 或 `code` 拆分为行内节点
+  const parts = cleaned.split(/(\[\d+\]|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
     const citeMatch = /^\[(\d+)\]$/.exec(part);
     if (citeMatch) {
@@ -41,6 +49,10 @@ function renderInlineWithCitations(text, onCiteClick) {
     const boldMatch = /^\*\*([^*]+)\*\*$/.exec(part);
     if (boldMatch) {
       return <strong key={idx}>{boldMatch[1]}</strong>;
+    }
+    const italicMatch = /^\*([^*\n]+)\*$/.exec(part);
+    if (italicMatch) {
+      return <em key={idx}>{italicMatch[1]}</em>;
     }
     const codeMatch = /^`([^`]+)`$/.exec(part);
     if (codeMatch) {

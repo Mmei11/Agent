@@ -171,6 +171,26 @@ def test_parse_streamed_answer_parses_sections_and_meta():
     assert plan.follow_up_prompts == ["头痛怎么缓解？", "需要去医院吗？"]
 
 
+def test_parse_streamed_answer_repairs_unpaired_bold():
+    from backend.app.workflows.health_qa.responder_llm import parse_streamed_answer
+
+    raw = (
+        "### 初步判定\n"
+        "连续打喷嚏，考虑过敏性鼻炎。\n\n"
+        "### 可能原因\n"
+        "- 花粉刺激**：春季花粉浓度高。\n"
+        "- 环境变化**：气温波动让鼻腔更敏感。\n\n"
+        "### 建议方案\n"
+        "- 如果出现喘憋：立即前往急诊\n"
+        "- 如果整体平稳：用生理盐水冲洗鼻腔\n"
+    )
+    plan = parse_streamed_answer(raw)
+    assert plan.possible_causes == [
+        "**花粉刺激**：春季花粉浓度高。",
+        "**环境变化**：气温波动让鼻腔更敏感。",
+    ]
+
+
 def test_stream_emits_chunk_events_during_llm_stream(monkeypatch):
     from backend.app.llm.client import LLMResult
     from backend.app.workflows.health_qa import responder_llm
