@@ -1819,10 +1819,17 @@ export default function App() {
                                   内容由 AI 生成仅供参考，持续不适请及时就医
                                 </div>
                               </div>
+                            ) : item.role === "agent" ? (
+                              <div className="respond-blocks">
+                                <DeepSearchBody text={item.text} />
+                                <div className="respond-disclaimer">
+                                  内容由 AI 生成仅供参考，持续不适请及时就医
+                                </div>
+                              </div>
                             ) : (
                               <AgentText
                                 text={item.text}
-                                animate={item.role === "agent" && index === animatedIndex}
+                                animate={false}
                                 onReveal={() => scrollChat("auto")}
                               />
                             )}
@@ -1902,13 +1909,7 @@ export default function App() {
                         />
                         {streamingText && (
                           <div className="message-bubble">
-                            {mode === "deep_search" || mode === "report" || mode === "drug" ? (
-                              <DeepSearchBody text={streamingText} />
-                            ) : (
-                              <div className="respond-blocks" style={{ whiteSpace: "pre-wrap" }}>
-                                {streamingText.replace(/^###\s*/gm, "")}
-                              </div>
-                            )}
+                            <DeepSearchBody text={streamingText} />
                           </div>
                         )}
                       </div>

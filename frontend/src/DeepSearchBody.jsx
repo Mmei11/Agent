@@ -9,6 +9,16 @@ function cleanResidualMarkup(text) {
 }
 
 function renderInlineWithCitations(text, onCiteClick) {
+  const withLineBreaks = String(text || "").split(/<br\s*\/?>/gi);
+  if (withLineBreaks.length > 1) {
+    return withLineBreaks.map((segment, segIdx) => (
+      <React.Fragment key={segIdx}>
+        {segIdx > 0 && <br />}
+        {renderInlineWithCitations(segment, onCiteClick)}
+      </React.Fragment>
+    ));
+  }
+
   const cleaned = cleanResidualMarkup(text);
   // 按 [1] 或 **bold** 或 `code` 拆分为行内节点
   const parts = cleaned.split(/(\[\d+\]|\*\*[^*]+\*\*|`[^`]+`)/g);
@@ -44,72 +54,162 @@ function renderInlineWithCitations(text, onCiteClick) {
   });
 }
 
+function splitTableCells(line) {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparator(line) {
+  const cells = splitTableCells(line);
+  return cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell));
+}
+
+function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
+  const nodes = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    const key = `${keyPrefix}-${i}`;
+
+    if (!line) {
+      nodes.push(<div key={key} className="ds-spacer" />);
+      i += 1;
+      continue;
+    }
+
+    // 分割线 --- / ***
+    if (/^(-{3,}|\*{3,})$/.test(line)) {
+      nodes.push(<hr key={key} className="ds-hr" />);
+      i += 1;
+      continue;
+    }
+
+    // Markdown 表格（| 表头 | ... |\n| :--- | :--- |）
+    if (
+      line.startsWith("|") &&
+      line.includes("|", 1) &&
+      i + 1 < lines.length &&
+      isTableSeparator(lines[i + 1].trim())
+    ) {
+      const headers = splitTableCells(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        rows.push(splitTableCells(lines[i].trim()));
+        i += 1;
+      }
+      nodes.push(
+        <div key={key} className="ds-table-wrap">
+          <table className="ds-table">
+            <thead>
+              <tr>
+                {headers.map((h, hIdx) => (
+                  <th key={hIdx}>{renderInlineWithCitations(h, onCiteClick)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rIdx) => (
+                <tr key={rIdx}>
+                  {headers.map((_, cIdx) => (
+                    <td key={cIdx}>
+                      {renderInlineWithCitations(row[cIdx] ?? "", onCiteClick)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    // 引用块（> ...，支持内部嵌套列表/段落）
+    if (line.startsWith(">")) {
+      const quoteLines = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+        i += 1;
+      }
+      nodes.push(
+        <blockquote key={key} className="ds-blockquote">
+          {renderBlocks(quoteLines, onCiteClick, `${key}-q`)}
+        </blockquote>
+      );
+      continue;
+    }
+
+    // ### / ## / # 标题
+    const mdHeading = /^#{1,4}\s*(.+)$/.exec(line);
+    if (mdHeading) {
+      nodes.push(
+        <h3 key={key} className="ds-h1">
+          {renderInlineWithCitations(mdHeading[1], onCiteClick)}
+        </h3>
+      );
+      i += 1;
+      continue;
+    }
+
+    // 中文一级标题（如 "一、诊断与评估要点"）
+    if (/^[一二三四五六七八九十]+、\s*.+/.test(line)) {
+      nodes.push(
+        <h3 key={key} className="ds-h1">
+          {renderInlineWithCitations(line, onCiteClick)}
+        </h3>
+      );
+      i += 1;
+      continue;
+    }
+
+    // 无序列表项（- / *）
+    if (/^[-*•]\s+/.test(line)) {
+      nodes.push(
+        <div key={key} className="ds-bullet">
+          <span className="ds-bullet-dot">•</span>
+          <span className="ds-bullet-text">
+            {renderInlineWithCitations(line.replace(/^[-*•]\s+/, ""), onCiteClick)}
+          </span>
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
+    // 有序列表项（1. / 2. ...）
+    const orderedMatch = /^(\d+)\.\s+(.+)$/.exec(line);
+    if (orderedMatch) {
+      nodes.push(
+        <div key={key} className="ds-bullet">
+          <span className="ds-ordered-num">{orderedMatch[1]}.</span>
+          <span className="ds-bullet-text">
+            {renderInlineWithCitations(orderedMatch[2], onCiteClick)}
+          </span>
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
+    nodes.push(
+      <p key={key} className="ds-p">
+        {renderInlineWithCitations(line, onCiteClick)}
+      </p>
+    );
+    i += 1;
+  }
+
+  return nodes;
+}
+
 /**
- * 深度搜索专用正文渲染器：
- * - 完整支持 Markdown 标题（#/##/###）、中文一级标题（一、...）、无序/有序列表、加粗与行内代码；
+ * 统一 Markdown 正文渲染器：
+ * - 完整支持标题（#/##/###、中文一级标题）、表格、引用块、分割线、无序/有序列表、加粗与行内代码；
  * - 将行内 [1][2] 渲染为可点击角标，联动右侧引用资料抽屉。
  */
 export default function DeepSearchBody({ text, onCiteClick }) {
   const lines = String(text || "").split("\n");
-
-  return (
-    <div className="ds-body">
-      {lines.map((rawLine, idx) => {
-        const line = rawLine.trim();
-        if (!line) {
-          return <div key={idx} className="ds-spacer" />;
-        }
-
-        // ### / ## / # 标题
-        const mdHeading = /^#{1,4}\s*(.+)$/.exec(line);
-        if (mdHeading) {
-          return (
-            <h3 key={idx} className="ds-h1">
-              {renderInlineWithCitations(mdHeading[1], onCiteClick)}
-            </h3>
-          );
-        }
-
-        // 中文一级标题（如 "一、诊断与评估要点"）
-        if (/^[一二三四五六七八九十]+、\s*.+/.test(line)) {
-          return (
-            <h3 key={idx} className="ds-h1">
-              {renderInlineWithCitations(line, onCiteClick)}
-            </h3>
-          );
-        }
-
-        // 无序列表项（- / *）
-        if (/^[-*•]\s+/.test(line)) {
-          return (
-            <div key={idx} className="ds-bullet">
-              <span className="ds-bullet-dot">•</span>
-              <span className="ds-bullet-text">
-                {renderInlineWithCitations(line.replace(/^[-*•]\s+/, ""), onCiteClick)}
-              </span>
-            </div>
-          );
-        }
-
-        // 有序列表项（1. / 2. ...）
-        const orderedMatch = /^(\d+)\.\s+(.+)$/.exec(line);
-        if (orderedMatch) {
-          return (
-            <div key={idx} className="ds-bullet">
-              <span className="ds-ordered-num">{orderedMatch[1]}.</span>
-              <span className="ds-bullet-text">
-                {renderInlineWithCitations(orderedMatch[2], onCiteClick)}
-              </span>
-            </div>
-          );
-        }
-
-        return (
-          <p key={idx} className="ds-p">
-            {renderInlineWithCitations(line, onCiteClick)}
-          </p>
-        );
-      })}
-    </div>
-  );
+  return <div className="ds-body">{renderBlocks(lines, onCiteClick)}</div>;
 }
