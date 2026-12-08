@@ -17,7 +17,7 @@ RUN pip install --no-cache-dir uv==0.8.22 \
 
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev \
-    && uv pip install --no-cache mcp-server-fetch
+    && uv pip install --no-cache mcp-server-fetch mcp-server-time wikipedia-mcp
 
 COPY backend ./backend
 COPY skills ./skills
