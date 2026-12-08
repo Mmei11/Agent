@@ -1795,12 +1795,16 @@ export default function App() {
                                         </ul>
                                       ) : (
                                         <div>
-                                          {block.condition && (
-                                            <span className="respond-condition">
-                                              {block.condition}：
-                                            </span>
+                                          {block.condition ? (
+                                            <>
+                                              <span className="respond-condition">
+                                                {block.condition}：
+                                              </span>
+                                              <span>{block.content}</span>
+                                            </>
+                                          ) : (
+                                            <DeepSearchBody text={block.content} />
                                           )}
-                                          <span>{block.content}</span>
                                         </div>
                                       )}
                                     </div>

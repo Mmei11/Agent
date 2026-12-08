@@ -93,7 +93,12 @@ def parse_streamed_answer(raw_text: str) -> HealthQAAnswerPlan:
         if stripped:
             sections.setdefault(current, []).append(stripped)
 
-    assessment = " ".join(sections.get("初步判定") or []).strip()
+    has_structured = any(k in sections for k in ("初步判定", "可能原因", "建议方案"))
+    assessment = (
+        " ".join(sections.get("初步判定") or []).strip()
+        if "初步判定" in sections
+        else (body.strip() if not has_structured else "")
+    )
     if not assessment:
         assessment = body.strip() or "已收到你的描述，建议结合症状变化注意观察。"
 
@@ -116,7 +121,7 @@ def parse_streamed_answer(raw_text: str) -> HealthQAAnswerPlan:
             advice.append(AdviceItem(condition=cond.strip(), content=content.strip()))
         else:
             advice.append(AdviceItem(condition="", content=cleaned))
-    if not advice:
+    if not advice and has_structured:
         advice = [
             AdviceItem(
                 condition="如果症状持续加重或出现明显不适",

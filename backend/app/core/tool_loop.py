@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import os
+import re
 from typing import Any, Callable
 
 from backend.app.core.contracts import TurnContext, WorkflowSpec
@@ -26,6 +27,15 @@ from backend.app.tools.contract import ToolResult
 
 DEFAULT_MAX_TOOL_ROUNDS = 4
 _TOOL_CONTENT_MAX_CHARS = 2400
+_DISCLAIMER_TAIL_RE = re.compile(
+    r"(?:\n+---\s*)?\n*(?:>\s*)?\*{0,2}免责声明[:：]?\*{0,2}\s*以上信息仅供参考[^\n]*(?:\n(?:>\s*)?[^\n]+)*\s*$",
+    re.MULTILINE,
+)
+
+
+def _strip_redundant_disclaimer(text: str) -> str:
+    """去掉模型习惯性附在文末的免责声明套话块（前端底部已有统一展示）。"""
+    return _DISCLAIMER_TAIL_RE.sub("", text or "").strip()
 
 
 @dataclass
@@ -116,7 +126,7 @@ def run_tool_loop(
         )
         if not last_llm.tool_calls:
             return ToolLoopResult(
-                text=(last_llm.content or "").strip(),
+                text=_strip_redundant_disclaimer(last_llm.content or ""),
                 rounds=rounds_used,
                 tool_outcomes=all_outcomes,
                 tool_results=tool_results_map,
@@ -176,7 +186,7 @@ def run_tool_loop(
         temperature=temperature,
     )
     return ToolLoopResult(
-        text=(last_llm.content or "").strip(),
+        text=_strip_redundant_disclaimer(last_llm.content or ""),
         rounds=rounds_used,
         tool_outcomes=all_outcomes,
         tool_results=tool_results_map,
@@ -223,10 +233,14 @@ def maybe_run_external_mcp_loop(
         user_message=message,
         state=state,
     )
+    enriched_prompt = (
+        system_prompt.rstrip()
+        + "\n（注意：直接给出核心解答即可，禁止在正文末尾输出“免责声明”引用块或“以上信息仅供参考”套话，页面底部已统一展示。）"
+    )
     res = run_tool_loop(
         ctx,
         [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": enriched_prompt},
             {"role": "user", "content": message},
         ],
         spec=spec,

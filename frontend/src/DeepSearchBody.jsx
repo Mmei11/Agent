@@ -126,12 +126,16 @@ function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
       continue;
     }
 
-    // 引用块（> ...，支持内部嵌套列表/段落）
+    // 引用块（> ...，支持内部嵌套列表/段落；跳过与底部重复的纯免责声明块）
     if (line.startsWith(">")) {
       const quoteLines = [];
       while (i < lines.length && lines[i].trim().startsWith(">")) {
         quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
         i += 1;
+      }
+      const joined = quoteLines.join(" ").trim();
+      if (/^\*{0,2}免责声明[:：]?\*{0,2}/.test(joined) && joined.includes("仅供参考")) {
+        continue;
       }
       nodes.push(
         <blockquote key={key} className="ds-blockquote">

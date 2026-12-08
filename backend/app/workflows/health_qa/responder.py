@@ -347,26 +347,33 @@ def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
     blocks: list[ContentBlock] = []
     text_lines: list[str] = []
 
-    if plan.assessment:
-        blocks.append(
-            ContentBlock(type="assessment", title="初步判定", content=plan.assessment)
-        )
-        text_lines.append(f"初步判定：{plan.assessment}")
-
     possible_causes = [
         str(item).strip()
         for item in (plan.meta.get("possible_causes") or [])
         if str(item).strip()
     ]
+    has_sections = bool(possible_causes or plan.advice)
+    if plan.assessment:
+        blocks.append(
+            ContentBlock(
+                type="assessment" if has_sections else "text",
+                title="初步判定" if has_sections else "",
+                content=plan.assessment,
+            )
+        )
+        text_lines.append(
+            f"初步判定：{plan.assessment}" if has_sections else plan.assessment
+        )
+
     if possible_causes:
         blocks.append(
             ContentBlock(
                 type="list",
-                title="可能原因（仅供参考，不替代医生诊断）",
+                title="可能原因",
                 items=possible_causes,
             )
         )
-        text_lines.append("可能原因（仅供参考）：")
+        text_lines.append("可能原因：")
         for cause in possible_causes:
             text_lines.append(f"- {cause}")
 
