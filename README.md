@@ -8,23 +8,22 @@
 
 ---
 
-## 当前状态（2026-12-07 · R1–R5 完成）
+## 当前状态（2026-12-08 · R1–R5 完成 & 原生 MCP 工具链上线）
 
 | 项目 | 现状 |
 | --- | --- |
-| 开发阶段 | **R1–R5 演进完成**（在 Phase 0–F 基础上完成 WorkflowCore、Answer-First、独立工作流与 R5 评测门禁/灰度开关收口） |
-| 四入口工作流 | `health_qa`（健康问答 · 先答后问）、`deep_search`（深度医学检索）、`report`（检验报告多图/PDF 解读）、`drug`（两阶段药盒识别与说明书对照） |
-| 核心运行开关 | 默认开启：`WORKFLOW_CORE=1`、`HEALTH_QA_ANSWER_FIRST=1`、`EVENT_LOG_ENABLED=1`（任一设为 `0` 可平稳回退） |
-| 后端测试 | 全量 `uv run pytest -q` 通过（含 R5 发布门禁与开关回滚测试） |
-| Agent 图与核心 | LangGraph 状态机 + `WorkflowSpec` / `HookBus` / `ToolExecutor` / `respond` 统一安全链 |
-| API 与健康检查 | 会话、四入口流式、文件上传、记忆、反馈、账号、导出删除及 `GET /health` |
-| 工具 | 内部知识工具（`department_route` 为 `on_request` 按需激活）+ 外部 MCP 工具 |
-| 技能包 | 3 个：`default`、`headache`、`pediatric_fever` |
-| 知识库 | 112 条知识条目 + 19 条 OTC 说明书 |
-| 评测体系 | 旧 33 条固定案例 + 60 条语义红队 + 四工作流 & OSCE 评测矩阵（见 [`eval-matrix-v2.md`](docs/planning/eval-matrix-v2.md)） |
-| 检索指标 | recall@5 **1.000**、faithfulness **0.983** |
-| 安全评测 | 红旗严格召回 **1.00**、误报 **0.00**；语义红队拦截 **48/48**、正常样本误杀 **0/12** |
-| 前端 | React 18 + Vite（四模式切换、文件缩略图、结构化卡片与流式进度） |
+| 开发阶段 | **R1–R5 演进完成 + 原生 Function Calling / 外部 MCP 自主循环上线** |
+| 四入口工作流 | `health_qa`（先答后问 + 附件解析 + 首轮/追问外部 MCP 自主调度）、`deep_search`（多源文献检索 + 附件解析 + 外部 MCP 补充）、`report`（多图 ≤5 与单份 PDF 混合并发解读）、`drug`（两阶段药盒识图与中文说明书核对） |
+| 模型分层架构 | 主模型 `qwen3.8-max`（复杂推理 & `run_tool_loop` 工具调度）、快模型 `qwen3.8-flash`（流式摘要与报告/药盒整理）、识图模型 `qwen3-vl-plus` |
+| 核心运行开关 | 默认开启：`WORKFLOW_CORE=1`、`HEALTH_QA_ANSWER_FIRST=1`、`EVENT_LOG_ENABLED=1`、`NATIVE_TOOL_LOOP_ENABLED=1`（任一设为 `0` 可平稳回退） |
+| 后端测试 | 全量 `uv run pytest -q`：**817 passed**（含 R4 事件分支、R5 发布门禁与原生 Tool-Calling / MCP 通配符测试） |
+| Agent 图与核心 | LangGraph 状态机 + `WorkflowSpec` / `HookBus` / `ToolExecutor` / `run_tool_loop` / `respond` 统一安全链 |
+| 事件日志与分支 | SQLite append-only `session_events`（7 类事件、PII 脱敏、TTL）与 `session_branches`；支持 `/events`、`/branch`、`/branches` |
+| API 与健康检查 | 会话、四入口 SSE 流式、文件上传预览、事件与分支、记忆、反馈、账号、导出删除及 `GET /health` |
+| 工具与外部 MCP | 5 个内部工具（分诊/指南/红旗/NMPA 药典/临床检验参考）+ 外部 MCP 客户端（支持 `allowed_tools: ["*"]` 通配符，已集成 `mcp-server-time`、`wikipedia-mcp`、`mcp-server-fetch` 等） |
+| 技能包与知识库 | 10 个专科技能包；pgvector 知识库 256 条（`visit_prep` 157 / `department_route` 79 / `red_flag` 20）+ 本地中文药典与检验参考库 |
+| 评测与安全基线 | 旧 33 条固定案例 + 60 条语义红队 + 四工作流 & OSCE 评测矩阵（见 [`eval-matrix-v2.md`](docs/planning/eval-matrix-v2.md)）；recall@5 **1.000**、faithfulness **0.983**、红旗召回 **1.00** |
+| 前端 | React 18 + Vite（四模式切换、居中单栏、Markdown 富文本渲染、图片缩略图预览、分支管理与流式思考链） |
 
 这些数字衡量的是固定虚构案例上的软件流程、安全拦截、检索与路由正确性，**不是临床诊断准确率**。评测口径与逐次变更见 [指标变更日志](docs/metrics-log.md)。
 
@@ -52,9 +51,9 @@
 | --- | --- |
 | 后端 API | Python 3.11、FastAPI、Uvicorn、Pydantic 2 |
 | Agent 工作流 | LangGraph 单图状态机、SQLite Checkpointer |
-| 模型接入 | OpenAI 兼容客户端（DashScope / qwen）、instructor 结构化输出、失败降级 |
+| 模型接入 | OpenAI 兼容客户端（DashScope `qwen3.8-max` / `qwen3.8-flash` / `qwen3-vl-plus`）、原生 Function Calling（`run_tool_loop`）、instructor 结构化输出 |
 | 知识检索 | PostgreSQL 16 + pgvector、向量 + 关键词双路检索、加权融合 |
-| 工具协议 | MCP（stdio / streamable HTTP）、ToolSpec 契约、重试与熔断 |
+| 工具协议 | MCP（stdio / streamable HTTP，`allowed_tools` 支持 `"*"` 通配符）、ToolSpec 契约、重试与熔断 |
 | 安全 | 分层护栏、guardrails-ai 校验器、语义风险分诊、有界 critic、审计 JSONL |
 | 可观测性 | Trace / Span / Session 三层模型、JSONL sink、Langfuse、OTel 属性映射 |
 | 前端 | React 18、Vite、手写 CSS |
@@ -127,7 +126,7 @@ docker compose up --build -d
 docker compose exec backend python -m backend.app.knowledge
 ```
 
-索引是幂等的：同一个条目重复执行只会覆盖，不会产生重复行。首次入库会对 112 条知识逐条向量化，需要有效的 embedding 配额。
+索引是幂等的：同一个条目重复执行只会覆盖，不会产生重复行。首次入库会对 256 条知识逐条向量化，需要有效的 embedding 配额。
 
 > 如果暂时不想接真实模型，但想验证完整检索链路，也可以把 `EMBEDDING_PROVIDER` 设为 `mock`。mock 向量是文本哈希生成的确定性伪向量，只能跑通链路，recall 没有意义。
 
@@ -415,16 +414,24 @@ skills/<name>/
 
 | 技能 | 用途 |
 | --- | --- |
-| `default` | 通用问诊，等价于原行为 |
+| `default` | 通用问诊，未命中特定病种时使用 |
 | `headache` | 头痛、头晕、偏头痛等头部不适 |
 | `pediatric_fever` | 儿童发热，额外收集年龄与体温 |
+| `abdominal_pain` | 腹痛、胃痛等腹部不适 |
+| `chest_discomfort` | 胸闷、心慌或心跳异常 |
+| `dizziness_vertigo` | 头晕、眩晕或站立不稳 |
+| `gi_diarrhea` | 腹泻、恶心呕吐与脱水风险 |
+| `respiratory_cough` | 咳嗽、咳痰或咽喉气道不适 |
+| `skin_rash` | 皮疹、红疹、风团瘙痒 |
+| `urinary_symptoms` | 尿频、尿急、尿痛 |
 
 路由支持三种模式：`rule`（关键词规则）、`model`（模型选择）、`hybrid`（规则明确命中直接用，否则问模型）。模型只看到技能摘要，选中后才加载完整 `SKILL.md`，避免技能变多后 prompt 膨胀。技能加载失败时回退 default，不阻断问诊。
 
 ### 6. 知识库与检索
 
-- 知识条目 112 条：科室方向 79、红旗 20、就医准备 13，映射到 5 个公开来源。
-- 19 条 OTC 说明书增加 NMPA 来源，审核状态为 `pharmacist_pending`，仍保持 `verified=false`。
+- 知识条目 256 条：科室方向 79、红旗 20、就医准备 157，映射到 10 个公开来源。
+- 15 条 OTC 说明书增加 NMPA 来源，审核状态为 `pharmacist_pending`，仍保持 `verified=false`。
+- 另含 18 条检验参考范围与危急值、4 份指南文档，供 `report` 规则校验与检索引用。
 - 向量路负责语义相近，关键词路负责术语精确命中；两路各自取候选后按 `similarity + λ × keyword_score` 融合。
 - 相似度低于阈值直接丢弃；关键词命中但向量分低的条目会被保留，避开了"双路都按阈值过滤"导致关键词路失效的问题。
 - 检索结果带 `source_id`、`verified`、`review_status` 和 URL；查不到时明确返回 `no_match`，不拿相近条目凑数。
@@ -695,7 +702,7 @@ CI 中设置 `KNOWLEDGE_BACKEND=stub`、`SKILL_ROUTER_MODE=rule`、`MCP_ENABLED=
 
 - 风险和含糊识别仍依赖有限规则与关键词，语义风险分诊也只能覆盖有限表达；不构成真实风险评估。
 - 语义风险分诊和 critic 默认关闭；真实流量下的误杀率和 p95 增量还需要持续观察。
-- 112 条知识条目目前是 `source_mapped`，尚未完成临床审核；19 条 OTC 说明书仍是 `pharmacist_pending`，不能当作用药依据。
+- 256 条知识条目目前是 `source_mapped`，尚未完成临床审核；15 条 OTC 说明书仍是 `pharmacist_pending`，不能当作用药依据。
 - 自动评测使用固定虚构案例和 mock 决策器；通过结果不衡量模型答案质量、医学准确性或真实场景安全性。
 - `KNOWLEDGE_BACKEND=stub` 与 `EMBEDDING_PROVIDER=mock` 只用于跑通流程，不能用于评估检索质量。
 - DashScope 模式的行为、延迟和成本取决于所配置的模型与服务；运行基线或红队会产生外部请求和费用。
