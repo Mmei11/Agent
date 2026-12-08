@@ -5,6 +5,7 @@
 """
 
 import contextvars
+import json
 import os
 import time
 from contextlib import contextmanager
@@ -31,6 +32,15 @@ DEFAULT_MAX_RETRIES = 1  # 运输层重试交给 SDK，内容层修复留给 ins
 
 
 @dataclass(frozen=True)
+class ToolCallRequest:
+    """模型发起的一次原生 Function Calling 工具调用请求。"""
+
+    id: str
+    name: str
+    arguments: dict
+
+
+@dataclass(frozen=True)
 class LLMResult:
     """一次模型调用的归一化结果。"""
 
@@ -40,6 +50,7 @@ class LLMResult:
     output_tokens: int | None
     latency_ms: int
     cost_estimate: float | None
+    tool_calls: tuple[ToolCallRequest, ...] = ()
 
 
 class LLMError(RuntimeError):
@@ -412,6 +423,108 @@ def chat_stream(
             output_tokens=output_tokens,
             latency_ms=latency_ms,
             cost_estimate=estimate_cost(input_tokens, output_tokens),
+        )
+        _record_usage(record, result)
+        return result
+
+
+def _parse_tool_calls(message: object) -> tuple[ToolCallRequest, ...]:
+    """把 OpenAI / DashScope 返回的 message.tool_calls 归一化为 ToolCallRequest 元组。"""
+    raw_calls = getattr(message, "tool_calls", None) or []
+    parsed: list[ToolCallRequest] = []
+    for call in raw_calls:
+        fn = getattr(call, "function", None)
+        name = str(getattr(fn, "name", "") or "").strip()
+        if not name:
+            continue
+        raw_args = getattr(fn, "arguments", None)
+        args: dict = {}
+        if isinstance(raw_args, dict):
+            args = raw_args
+        elif isinstance(raw_args, str) and raw_args.strip():
+            try:
+                loaded = json.loads(raw_args)
+                if isinstance(loaded, dict):
+                    args = loaded
+            except json.JSONDecodeError:
+                args = {}
+        parsed.append(
+            ToolCallRequest(
+                id=str(getattr(call, "id", "") or ""),
+                name=name,
+                arguments=args,
+            )
+        )
+    return tuple(parsed)
+
+
+def chat_with_tools(
+    messages: list[dict],
+    *,
+    tools: list[dict] | None = None,
+    tool_choice: str | dict = "auto",
+    model: str | None = None,
+    max_tokens: int = 800,
+    temperature: float = 0.0,
+    timeout: float = DEFAULT_TIMEOUT,
+    client: OpenAI | None = None,
+    prompt_name: str = "",
+    prompt_version: str = "",
+) -> LLMResult:
+    """带原生 Function Calling 的单次模型请求：可返回纯文本或 tool_calls。"""
+    active_client = client or get_client()
+    active_model = model or os.getenv("DASHSCOPE_MODEL", DEFAULT_MODEL)
+    attributes = _llm_span_attributes(
+        model=active_model,
+        operation="chat_with_tools",
+        temperature=temperature,
+        max_tokens=max_tokens,
+        prompt_name=prompt_name,
+        prompt_version=prompt_version,
+    )
+
+    kwargs = {
+        "model": active_model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "timeout": timeout,
+        "extra_body": {"enable_thinking": False},
+    }
+    if tools:
+        kwargs["tools"] = tools
+        kwargs["tool_choice"] = tool_choice
+
+    with span("llm.chat_with_tools", kind="llm", attributes=attributes) as record:
+        started = time.perf_counter()
+        try:
+            response = active_client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            record.attributes["error.retryable"] = _is_retryable(exc)
+            raise LLMError(
+                f"模型调用失败：{type(exc).__name__}",
+                retryable=_is_retryable(exc),
+            ) from exc
+
+        latency_ms = round((time.perf_counter() - started) * 1000)
+        choices = getattr(response, "choices", None)
+        if not choices:
+            record.attributes["error.retryable"] = False
+            raise LLMError("模型返回空 choices", retryable=False)
+
+        msg = choices[0].message
+        tool_calls = _parse_tool_calls(msg)
+        usage = getattr(response, "usage", None)
+        input_tokens = getattr(usage, "prompt_tokens", None)
+        output_tokens = getattr(usage, "completion_tokens", None)
+        result = LLMResult(
+            content=getattr(msg, "content", None) or "",
+            model=getattr(response, "model", None) or active_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            cost_estimate=estimate_cost(input_tokens, output_tokens),
+            tool_calls=tool_calls,
         )
         _record_usage(record, result)
         return result

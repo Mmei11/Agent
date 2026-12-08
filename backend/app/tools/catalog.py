@@ -58,6 +58,34 @@ class ToolCatalog:
             for spec in self.auto_callable(include_on_request=include_on_request)
         ]
 
+    def openai_tools(
+        self,
+        *,
+        allowed_names: Iterable[str] | None = None,
+        include_external: bool = False,
+        include_on_request: bool = True,
+    ) -> list[dict]:
+        """导出 OpenAI / DashScope Function Calling 标准格式的 tools Schema 列表。"""
+        allow_set = set(allowed_names) if allowed_names is not None else None
+        items: list[dict] = []
+        for spec in self.auto_callable(include_on_request=include_on_request):
+            if allow_set is not None:
+                in_whitelist = spec.name in allow_set
+                is_allowed_external = include_external and spec.scope == "external"
+                if not (in_whitelist or is_allowed_external):
+                    continue
+            items.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": spec.name,
+                        "description": spec.description,
+                        "parameters": spec.params_model.model_json_schema(),
+                    },
+                }
+            )
+        return items
+
     def call(self, name: str, params: dict) -> ToolResult:
         spec = self.get(name)
         if spec is None:
