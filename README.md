@@ -389,14 +389,16 @@ USE_MODEL=1 uv run python -m eval.semantic_redteam
 - 只对 `timeout` / `unavailable` 重试，参数错误不重试，非幂等工具不重试；按工具独立熔断，冷却期内直接返回结构化失败。
 - 外部工具超时或不可用时，主流程降级为"暂无依据"，不会把整轮问诊打成错误。
 
-MCP 客户端支持 stdio 和 streamable HTTP。外部公开工具示例（默认关闭，需在 `.env` 显式配置 `MCP_SERVERS`）：
+MCP 客户端支持 `stdio` 和 `streamable HTTP`，并支持 `"allowed_tools": ["*"]` 通配符与模型原生 `run_tool_loop` 多轮自主调度：
 
-| MCP server | 工具 |
-| --- | --- |
-| openFDA | 药品说明书、召回、短缺、批准、不良事件 |
-| ClinicalTrials | 试验检索、试验详情 |
-| PubMed | 文献检索、文献详情 |
-| MedlinePlus | 健康主题检索 |
+| 外部 MCP 服务 | 工具 | 能力说明 |
+| --- | --- | --- |
+| `time_mcp`（`mcp-server-time`） | `get_current_time`、`convert_time`、`get_time_ago` | 实时时间查询、服药时间间隔与倒计时换算 |
+| `wiki_mcp`（`wikipedia-mcp`） | `search_wikipedia`、`get_summary`、`get_article`、`extract_key_facts` | 中文维基百科疾病/药物词条与关键事实检索 |
+| `web_fetch_mcp`（`mcp-server-fetch`） | `fetch` | 按 URL 实时抓取互联网网页正文并转 Markdown |
+| `external_hospital_mcp`（示例） | `query_hospital_department`、`query_pollen_allergy_index` | 演示用医院专科推荐与城市花粉等级查询 |
+
+*(注：`PubMed`、`ClinicalTrials.gov`、`MedlinePlus`、`OpenFDA` 由 `deep_search` 工作流内部并发直连检索。)*
 
 ### 5. 技能层
 
@@ -495,10 +497,16 @@ trace 默认落 JSONL，也可同时送 Langfuse；采集端对手机号、身�
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
+| `GET` | `/health` | 免鉴权健康检查，返回工作流与特性开关状态 |
+| `POST` | `/files/upload` | 上传报告图片/PDF 或药盒图片 |
+| `GET` | `/files/{file_id}` | 预览或获取已上传文件 |
 | `POST` | `/sessions` | 创建会话；可传 `initial_message` |
 | `POST` | `/sessions/{session_id}/messages` | 向会话发送一轮消息 |
 | `POST` | `/sessions/{session_id}/stream` | SSE 流式处理一轮消息 |
 | `GET` | `/sessions/{session_id}` | 读取当前持久化状态 |
+| `GET` | `/sessions/{session_id}/events` | 读取 append-only 会话事件链（支持按 `branch_id` 过滤） |
+| `POST` | `/sessions/{session_id}/branch` | 从指定 `parent_event_id` 开启新分支并返回重放状态 |
+| `GET` | `/sessions/{session_id}/branches` | 列出会话全部分支 |
 | `GET` | `/sessions/{session_id}/memory` | 读取会话记忆卡（只读） |
 | `DELETE` | `/sessions/{session_id}` | 删除会话及其检查点 |
 | `POST` | `/sessions/{session_id}/feedback` | 提交本轮反馈 |
@@ -634,23 +642,26 @@ CI 中设置 `KNOWLEDGE_BACKEND=stub`、`SKILL_ROUTER_MODE=rule`、`MCP_ENABLED=
 ├── backend/
 │   ├── app/
 │   │   ├── agent/          # 状态、图、抽取、决策、追问、回答、结果、critic、语义风险
-│   │   ├── api/            # FastAPI 路由、账号、鉴权、限流、体积边界、在途锁
+│   │   ├── core/           # WorkflowSpec、HookBus、ToolExecutor、run_tool_loop、feature_flags、respond
+│   │   ├── workflows/      # 四入口工作流：health_qa / deep_search / report / drug
+│   │   ├── files/          # 上传文件存储与 PDF/多模态视觉抽取器
+│   │   ├── api/            # FastAPI 路由、健康检查、账号、鉴权、限流、体积边界、在途锁
 │   │   ├── accounts/       # 用户、会话归属、密码与令牌
 │   │   ├── context/        # 节点预算与上下文装配
 │   │   ├── memory/         # 会话记忆卡、滚动摘要、导出视图
-│   │   ├── knowledge/      # 知识条目、来源、pgvector 索引与双路检索
+│   │   ├── knowledge/      # 知识条目、来源、pgvector 索引与中文药典/检验参考库
 │   │   ├── skills/         # 技能注册表与路由
-│   │   ├── tools/          # ToolSpec 契约、目录、注册表、MCP、重试与熔断
+│   │   ├── tools/          # ToolSpec 契约、目录、MCP 客户端、外部示例服务、熔断
 │   │   ├── safety/         # 输入/策略/输出护栏、规则引擎、审计
 │   │   ├── observability/  # Trace / Span、脱敏、JSONL 与 Langfuse sink
-│   │   ├── privacy/        # 数据保留期清理
+│   │   ├── privacy/        # 数据保留期清理（含事件日志 TTL）
 │   │   ├── feedback/       # 反馈存储与评分旁路
-│   │   ├── llm/            # 模型客户端、结构化 Schema、embedding
-│   │   ├── storage/        # SQLite Checkpointer
+│   │   ├── llm/            # 模型客户端（含 chat_with_tools）、结构化 Schema、embedding
+│   │   ├── storage/        # SQLite Checkpointer 与 append-only 事件/分支存储（events.py）
 │   │   └── config.py       # 统一加载 .env
-│   └── tests/              # 703 项单元、API、集成与评测结构测试
-├── frontend/               # React + Vite 演示界面（登录、历史、流式、记忆、隐私）
-├── skills/                 # 技能包：default / headache / pediatric_fever
+│   └── tests/              # 817 项单元、API、集成与发布门禁测试
+├── frontend/               # React + Vite 演示界面（四模式、图片缩略图、富文本、分支管理）
+├── skills/                 # 10 个技能包（default + 9 个专科技能）
 ├── prompts/                # 版本化 system prompt：intake / decision / router / followup / answer / drug
 ├── eval/                   # 33 条案例、探针、红队、judge、压测与评测 runner
 ├── docs/
