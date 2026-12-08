@@ -33,6 +33,11 @@ def event_log_enabled() -> bool:
     return is_flag_enabled("EVENT_LOG_ENABLED", "1")
 
 
+def native_tool_loop_enabled() -> bool:
+    """NATIVE_TOOL_LOOP_ENABLED=1（默认）启用原生 Function Calling 多轮工具循环。"""
+    return is_flag_enabled("NATIVE_TOOL_LOOP_ENABLED", "1")
+
+
 def get_feature_flags() -> dict[str, bool]:
     """返回所有核心特性开关的当前生效状态。"""
     return {

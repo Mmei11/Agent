@@ -352,3 +352,75 @@ def test_run_tool_loop_enforces_max_rounds_stop():
     assert res.rounds == 3
     assert seen_tools_args[-1] is None
     assert "总结要点" in res.text
+
+
+def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
+    from backend.app.agent.state import ConsultationState
+    from backend.app.core.tool_executor import ToolExecOutcome
+    from backend.app.core.tool_loop import ToolLoopResult
+    from backend.app.tools.catalog import DEFAULT_CATALOG, ToolCatalog
+    from backend.app.workflows.deep_search import workflow as ds_workflow
+    from backend.app.workflows.deep_search.planner import SearchPlan
+
+    ext_spec = ToolSpec(
+        name="ext_mcp_demo_lookup",
+        description="外部 MCP 示例查询",
+        params_model=_SearchParams,
+        handler=_dummy_handler,
+        scope="external",
+        risk_class="read_only",
+    )
+    fake_catalog = ToolCatalog([ext_spec])
+    monkeypatch.setattr("backend.app.tools.catalog.DEFAULT_CATALOG", fake_catalog)
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("NATIVE_TOOL_LOOP_ENABLED", "1")
+
+    monkeypatch.setattr(
+        ds_workflow,
+        "plan_search",
+        lambda q: SearchPlan(
+            chinese_query="感冒发热",
+            english_query="common cold fever",
+            sources=["pubmed"],
+        ),
+    )
+    monkeypatch.setattr(
+        ds_workflow,
+        "execute_search",
+        lambda plan: {"evidences": [], "tool_results": {}},
+    )
+
+    captured_evidences: list = []
+    monkeypatch.setattr(
+        ds_workflow,
+        "synthesize_brief",
+        lambda q, plan, out: captured_evidences.extend(out["evidences"])
+        or {"status": "completed", "text": "已汇总外部 MCP 资料。", "blocks": [], "citations": []},
+    )
+    monkeypatch.setattr(
+        "backend.app.core.tool_loop.run_tool_loop",
+        lambda ctx, msgs, **kw: ToolLoopResult(
+            text="无需补充",
+            rounds=2,
+            tool_outcomes=[
+                ToolExecOutcome(
+                    ok=True,
+                    tool_name="ext_mcp_demo_lookup",
+                    scope="external",
+                    data={"text": "北京协和医院今日呼吸内科有号源"},
+                )
+            ],
+        ),
+    )
+
+    state = ConsultationState(
+        session_id="s-ds-ext",
+        turn_id=1,
+        entry_mode="deep_search",
+        latest_user_message="发烧去哪家医院挂什么科",
+    )
+    out = ds_workflow.run_deep_search(state)
+    assert out["task_status"] == "completed"
+    assert len(captured_evidences) == 1
+    assert captured_evidences[0].source == "external_mcp"
+    assert "北京协和医院今日呼吸内科有号源" in captured_evidences[0].snippet

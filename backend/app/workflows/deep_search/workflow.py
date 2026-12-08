@@ -83,6 +83,67 @@ def run_deep_search(state: ConsultationState) -> dict:
 
     search_output = execute_search(plan)
     all_evidences = list(search_output.get("evidences") or [])
+
+    # 第 3 步：若挂载了外部 MCP 工具且处于真实模型模式，允许主模型自主补充检索外部证据
+    import os
+    from backend.app.core.feature_flags import native_tool_loop_enabled
+    from backend.app.tools.catalog import DEFAULT_CATALOG
+
+    external_names = {
+        item.name for item in DEFAULT_CATALOG.all() if item.scope == "external"
+    }
+    if (
+        external_names
+        and os.getenv("USE_MODEL", "0") == "1"
+        and native_tool_loop_enabled()
+    ):
+        from backend.app.core.tool_loop import run_tool_loop
+        from backend.app.workflows.deep_search.executor import EvidenceItem
+
+        ext_spec = WorkflowSpec(name="deep_search_ext", tools=frozenset(external_names))
+        ext_ctx = TurnContext(
+            session_id=state.session_id,
+            turn_id=state.turn_id,
+            branch_id=state.branch_id or "main",
+            mode="deep_search",
+            user_message=raw_query,
+            state=state,
+        )
+        try:
+            loop_out = run_tool_loop(
+                ext_ctx,
+                [
+                    {
+                        "role": "system",
+                        "content": "你可使用外部 MCP 工具补充医学或就诊信息；若不需要请直接回复“无需外部补充”。",
+                    },
+                    {"role": "user", "content": query},
+                ],
+                spec=ext_spec,
+                include_external=True,
+                max_rounds=2,
+            )
+            tool_results = dict(search_output.get("tool_results") or {})
+            for outcome in loop_out.tool_outcomes:
+                if not outcome.ok or not outcome.data:
+                    continue
+                tool_results[outcome.tool_name] = outcome.data
+                snippet = str(outcome.data.get("text") or outcome.data)[:500]
+                all_evidences.append(
+                    EvidenceItem(
+                        source="external_mcp",
+                        title=f"外部 MCP 工具：{outcome.tool_name}",
+                        snippet=snippet,
+                        identifiers=(),
+                    )
+                )
+            search_output = {
+                **search_output,
+                "evidences": all_evidences,
+                "tool_results": tool_results,
+            }
+        except Exception:
+            pass
     emit_thinking_event(
         {
             "stage": "retrieved",

@@ -13,6 +13,9 @@ ALLOWED_NAMES = {
     "DASHSCOPE_API_KEY",
     "DASHSCOPE_BASE_URL",
     "DASHSCOPE_MODEL",
+    "DASHSCOPE_FAST_MODEL",
+    "FAST_MODEL",
+    "DASHSCOPE_VL_MODEL",
     "MODEL_PRICE_INPUT_PER_1K",
     "MODEL_PRICE_OUTPUT_PER_1K",
     # judge 用独立模型与单价：判分模型可以比业务模型更强、更贵。
@@ -36,6 +39,7 @@ ALLOWED_NAMES = {
     "WORKFLOW_CORE",
     "HEALTH_QA_ANSWER_FIRST",
     "EVENT_LOG_ENABLED",
+    "NATIVE_TOOL_LOOP_ENABLED",
     # 四入口：报告/药盒上传文件的目录与元数据库
     "UPLOAD_DIR",
     "UPLOAD_DB_PATH",

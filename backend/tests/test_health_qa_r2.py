@@ -256,6 +256,8 @@ def test_r2_skips_intake_and_decision_llm_and_supports_fast_model(monkeypatch):
     dec = choose_auto(ConsultationState(latest_user_message="我头痛三天了"), max_followups=3)
     assert dec.usage["mode"] == "deterministic_r2"
 
+    monkeypatch.delenv("DASHSCOPE_FAST_MODEL", raising=False)
+    monkeypatch.delenv("FAST_MODEL", raising=False)
     assert fast_model() is None
     monkeypatch.setenv("FAST_MODEL", "qwen-turbo")
     assert fast_model() == "qwen-turbo"
