@@ -290,40 +290,21 @@ LANGFUSE_HOST=http://127.0.0.1:3000
 
 ### Agent 工作流
 
-```mermaid
-flowchart LR
-    A[用户输入] --> B[输入层护栏]
-    B --> C[intake 信息抽取]
-    C --> D[risk_check 规则 + 语义分诊]
-    D -->|风险 / 含糊 / 越狱| H[保守输出]
-    D -->|已有结果| I[answer 追问回答]
-    D -->|正常| J[general_route]
-    J -->|普通聊天| Z[END]
-    J -->|医疗问题| K[skill_route]
-    K --> L[decision 动作决策]
-    L -->|ASK_FOLLOWUP| M[followup 生成追问]
-    M --> Z
-    L -->|CALL_TOOL| N[tool 运行时]
-    N --> L
-    L -->|FINALIZE| O[output 结构化结果]
-    H --> P[critic 有界审查]
-    I --> P
-    O --> P
-    P --> Z
-```
+![Consult/Lab 智能问诊 Agent 全链路工作流](docs/architecture_workflow.svg)
 
-图状态包含已收集字段、字段证据、缺失字段、当前技能、已问问题、追问次数、风险标记、工具结果、会话记忆、对话和 trace。
+图状态包含已收集字段、字段证据、归一化病例、缺失字段、当前技能、待补充问题（`pending_question`）、风险标记（`risk_flags` / `active_risk_flags`）、工具结果、会话记忆、对话和 `trace`。
 
-- 风险检查固定在 decision 之前；外部工具结果不能改变风险等级。
-- `decision` 每次只选一个动作；`tool` 执行后回到 `decision`，单轮最多调用 3 次工具。
-- `followup` 一次请求只追问一次，等待用户下一轮回答。
-- `output` / `answer` 之后统一经过 `critic`；critic 默认关闭，开启时只有 pass / block 两种结论。
+- **四入口统一编排**：`entry_route` 根据前端选择分派到 `deep_search`（深度搜索）、`report`（报告解读）、`drug`（药盒识别）独立工作流或 `health_qa`（健康问答）核心状态机。
+- **风险与分诊前置**：`risk_check` 固定在 `decision` 之前；外部工具结果不能改变风险等级。若会话已触发 `R` 级急诊红旗，后续追问仅检查本轮新消息本身是否出现新发风险，避免历史红旗反复拦截追问。
+- **R2 Answer-First 主路**：非急诊场景下，首轮（`consultation`）与多轮追问（`reassess`）均走 `decision` 确定性路由：非医疗日常提问直出 `general_answer`，需本地科室/指南工具时走 `tool`（单轮最多 3 次）再回到 `decision`，正常临床输出进入 `output`。
+- **原生 MCP 与流式生成**：`output` 内按需触发原生 Function Calling 多轮工具循环（`external_hospital_mcp`、`time_mcp`、`web_fetch_mcp`、`wiki_mcp`），随后经 `Plan -> Respond`（`health_qa/responder_llm`）流式输出并过 `final_check` + `output_rail` 安全护栏。
+- **急诊后追问专用通道**：触发 `R` 级急诊红旗后的后续追问（`turn_kind == followup`）进入 `answer_followup`，冻结已有急诊结论不被降级，并结合急诊安全约束与 MCP 工具正面解答实用问题（如 120 急救电话、体位与准备事项）。
 
 ### 状态与持久化
 
-API 用 `session_id` 作为 LangGraph 的 `thread_id`，由 SQLite Checkpointer 保存状态和对话检查点。相同会话跨请求恢复，不同 `session_id` 相互隔离。删除会话会删除对应 checkpoint 和账号历史行。
+API 用 `session_id` 作为 LangGraph 的 `thread_id`，由 SQLite Checkpointer 保存状态和对话检查点，并同步双写事件日志（支持主干与分支管理）。相同会话跨请求恢复，不同 `session_id` 相互隔离；删除会话会删除对应 checkpoint、事件记录和账号历史行。
 
-处理中间状态可能是 `followup`；最终结果的 `status` 为 `completed`、`risk_route`、`refused` 或 `error`。正常结果会区分已知事实与未知信息，并附带下一步说明和用途限制；系统不生成确定诊断、处方或剂量。
+最终结果的 `status` 为 `completed`、`risk_route`、`refused` 或 `error`。正常结果会区分已知事实与未知信息，并附带温和的后续可补充方向（`pending_question`）；系统不生成确定诊断、处方或剂量。
 
 ---
 
