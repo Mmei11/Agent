@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import os
 from typing import Any, Callable
 
 from backend.app.core.contracts import TurnContext, WorkflowSpec
+from backend.app.core.feature_flags import native_tool_loop_enabled
 from backend.app.core.hooks import HookBus
 from backend.app.core.tool_executor import ToolExecOutcome, execute_tool
 from backend.app.llm.client import LLMResult, ToolCallRequest, chat_with_tools
@@ -181,3 +183,57 @@ def run_tool_loop(
         messages=history,
         last_llm_result=last_llm,
     )
+
+
+def maybe_run_external_mcp_loop(
+    state: Any,
+    *,
+    system_prompt: str,
+    user_message: str | None = None,
+    mode: str = "health_qa",
+    max_rounds: int = 3,
+    allowed_external_only: bool = False,
+) -> ToolLoopResult | None:
+    """在真实模型模式下检测外部 MCP 工具并按需触发多轮循环；未触发工具则返回 None。"""
+    if os.getenv("USE_MODEL", "0") != "1" or not native_tool_loop_enabled():
+        return None
+    from backend.app.tools import catalog as catalog_mod
+
+    active_catalog = catalog_mod.DEFAULT_CATALOG
+    external_names = {
+        item.name for item in active_catalog.all() if item.scope == "external"
+    }
+    if not external_names:
+        return None
+
+    message = (user_message if user_message is not None else getattr(state, "latest_user_message", "") or "").strip()
+    if not message:
+        return None
+
+    spec = (
+        WorkflowSpec(name=f"{mode}_ext", tools=frozenset(external_names))
+        if allowed_external_only
+        else None
+    )
+    ctx = TurnContext(
+        session_id=str(getattr(state, "session_id", "") or ""),
+        turn_id=int(getattr(state, "turn_id", 0) or 0),
+        branch_id=str(getattr(state, "branch_id", "") or "main"),
+        mode=mode,
+        user_message=message,
+        state=state,
+    )
+    res = run_tool_loop(
+        ctx,
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": message},
+        ],
+        spec=spec,
+        catalog=active_catalog,
+        include_external=True,
+        max_rounds=max_rounds,
+    )
+    if not res.tool_outcomes or not res.text:
+        return None
+    return res

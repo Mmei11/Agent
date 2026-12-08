@@ -424,45 +424,24 @@ def answer_followup(state: ConsultationState) -> dict:
     service_unavailable = False
 
     if os.getenv("USE_MODEL") == "1":
-        from backend.app.core.contracts import TurnContext
-        from backend.app.core.feature_flags import native_tool_loop_enabled
-        from backend.app.core.tool_loop import run_tool_loop
-        from backend.app.tools.catalog import DEFAULT_CATALOG
+        from backend.app.core.tool_loop import maybe_run_external_mcp_loop
 
-        external_names = {
-            item.name for item in DEFAULT_CATALOG.all() if item.scope == "external"
-        }
         used_external_loop = False
-        if external_names and native_tool_loop_enabled():
-            try:
-                loop_ctx = TurnContext(
-                    session_id=state.session_id,
-                    turn_id=state.turn_id,
-                    branch_id=state.branch_id or "main",
-                    mode="health_qa",
-                    user_message=state.latest_user_message,
-                    state=state,
-                )
-                loop_res = run_tool_loop(
-                    loop_ctx,
-                    [
-                        {
-                            "role": "system",
-                            "content": "你是严谨的健康咨询助手。如有需要，可自主调用可用工具（含外部 MCP 工具）核实信息，再简明回答用户问题；不确诊、不开处方。",
-                        },
-                        {"role": "user", "content": state.latest_user_message},
-                    ],
-                    include_external=True,
-                    max_rounds=3,
-                )
-                if loop_res.tool_outcomes and loop_res.text:
-                    text = loop_res.text
-                    usage = loop_res.last_llm_result
-                    grounded = True
-                    source = "model"
-                    used_external_loop = True
-            except LLMError:
-                pass
+        try:
+            loop_res = maybe_run_external_mcp_loop(
+                state,
+                system_prompt="你是严谨的健康咨询助手。如有需要，可自主调用可用工具（含外部 MCP 工具）核实信息，再简明回答用户问题；不确诊、不开处方。",
+                mode="health_qa",
+                max_rounds=3,
+            )
+            if loop_res is not None:
+                text = loop_res.text
+                usage = loop_res.last_llm_result
+                grounded = True
+                source = "model"
+                used_external_loop = True
+        except LLMError:
+            pass
         if not used_external_loop:
             try:
                 reply, usage = generate_with_meta(state)

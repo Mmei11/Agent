@@ -424,3 +424,51 @@ def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
     assert len(captured_evidences) == 1
     assert captured_evidences[0].source == "external_mcp"
     assert "北京协和医院今日呼吸内科有号源" in captured_evidences[0].snippet
+
+
+def test_health_qa_first_turn_auto_discovers_external_mcp(monkeypatch):
+    from backend.app.agent.opening import general_answer
+    from backend.app.agent.state import ConsultationState
+    from backend.app.core.tool_executor import ToolExecOutcome
+    from backend.app.core.tool_loop import ToolLoopResult
+    from backend.app.tools.catalog import ToolCatalog
+
+    ext_spec = ToolSpec(
+        name="query_pollen_allergy_index",
+        description="查询当日花粉浓度",
+        params_model=_SearchParams,
+        handler=_dummy_handler,
+        scope="external",
+        risk_class="read_only",
+    )
+    fake_catalog = ToolCatalog([ext_spec])
+    monkeypatch.setattr("backend.app.tools.catalog.DEFAULT_CATALOG", fake_catalog)
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("NATIVE_TOOL_LOOP_ENABLED", "1")
+    monkeypatch.setattr(
+        "backend.app.core.tool_loop.run_tool_loop",
+        lambda ctx, msgs, **kw: ToolLoopResult(
+            text="北京今日花粉浓度偏高（4级），建议佩戴防花粉口罩。",
+            rounds=2,
+            tool_outcomes=[
+                ToolExecOutcome(
+                    ok=True,
+                    tool_name="query_pollen_allergy_index",
+                    scope="external",
+                    data={"level": "偏高（4级）"},
+                )
+            ],
+            tool_results={"query_pollen_allergy_index": {"ok": True, "data": {"level": "偏高（4级）"}}},
+        ),
+    )
+
+    state = ConsultationState(
+        session_id="s-qa-first-ext",
+        turn_id=1,
+        entry_mode="health_qa",
+        latest_user_message="北京今天花粉浓度高吗？",
+    )
+    res = general_answer(state)
+    assert res["next_action"] == "GENERAL"
+    assert "偏高（4级）" in res["rendered_text"]
+    assert res["trace"][0]["source"] == "external_mcp_loop"

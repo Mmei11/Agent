@@ -1247,6 +1247,33 @@ def general_answer(state: ConsultationState) -> dict:
     复用旧 route_general 的能力分派/普通回复；如果它反而判定医疗，
     说明 decision 与路由冲突，回退到一句安全普通回复，不把用户晾住。
     """
+    # 先尝试外部 MCP 自主工具循环：若模型主动调用了外部工具并产出答复，直接返回。
+    from backend.app.core.tool_loop import maybe_run_external_mcp_loop
+
+    ext_res = maybe_run_external_mcp_loop(
+        state,
+        system_prompt="你是严谨的健康咨询助手。如有需要，可自主调用可用工具（含外部 MCP 工具）获取实时信息，再简明回答用户问题；不确诊、不开处方。",
+        mode="health_qa",
+        max_rounds=3,
+    )
+    if ext_res is not None:
+        scope = current_trace()
+        return {
+            "next_action": "GENERAL",
+            "rendered_text": ext_res.text,
+            "conversation": [{"role": "agent", "text": ext_res.text}],
+            "suggested_replies": [],
+            "tool_results": {**dict(state.tool_results or {}), **ext_res.tool_results},
+            "trace": [
+                {
+                    "node": "general_answer",
+                    "source": "external_mcp_loop",
+                    "rounds": ext_res.rounds,
+                    "trace_id": scope.trace_id if scope else "",
+                }
+            ],
+        }
+
     # decision 已经做过“不能从追问中逃走”的校验；这里清掉 skill/missing，
     # 避免 route_general 的“像在回答追问”粘性把“早上好”误判回医疗链路。
     probe = state.model_copy(update={"skill": "", "missing_fields": []})

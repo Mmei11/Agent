@@ -537,27 +537,32 @@ def output(state: ConsultationState) -> dict:
         # 这轮只调用了外部工具且它不可用：降级为“暂无依据”，不打成 error。
         structured = build_unavailable_result(aux_errors[0][0])
     else:  # 正常路径 → 已知、未知、工具、下一步
+        from backend.app.core.tool_loop import maybe_run_external_mcp_loop
+
+        merged_tool_results = dict(state.tool_results or {})
+        ext_res = maybe_run_external_mcp_loop(
+            state,
+            system_prompt="你是严谨的健康咨询助手。如果内部工具不足以回答用户问题（如实时花粉、医院推荐等），请自主调用外部 MCP 工具补充信息后再给出简明建议；不确诊、不开处方。",
+            mode="health_qa",
+            max_rounds=3,
+            allowed_external_only=True,
+        )
+        if ext_res is not None:
+            merged_tool_results.update(ext_res.tool_results)
         structured = build_completed_result(
             state.collected_facts,
             state.missing_fields,
-            state.tool_results,
+            merged_tool_results,
             output_template=skill_for(state).manifest.output_template,
         )
+        if ext_res is not None:
+            structured["next_step"] = ext_res.text
         if aux_errors:
             note = "部分辅助依据暂时不可用，建议结合实际情况就诊。"
             limitations = structured.get("limitations", "")
             structured["limitations"] = (
                 f"{limitations}\n{note}" if limitations else note
             )
-
-    # 健康问答/深度搜索的附件本轮只保存，不做 OCR；明确告诉用户结论只依据文字。
-    if state.attachments and (state.entry_mode or "health_qa") in {
-        "health_qa",
-        "deep_search",
-    }:
-        note = "附件已保存，但当前版本暂不解析图片/PDF；以下结果仅依据文字描述。"
-        limitations = structured.get("limitations", "")
-        structured["limitations"] = f"{limitations}\n{note}" if limitations else note
 
     # 渲染文案（不含 limitations，先检查核心内容）
     rendered = render_text(structured)
