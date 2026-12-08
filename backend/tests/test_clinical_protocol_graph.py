@@ -40,8 +40,7 @@ def test_child_signal_reroutes_and_triggers_infant_fever_rule():
     assert "R101" not in second["rendered_text"]
 
 
-def test_pediatric_protocol_prefers_pediatrics_department(monkeypatch):
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
+def test_pediatric_protocol_prefers_pediatrics_department():
     app, config = _session("pediatric-department")
 
     for message in [
@@ -49,7 +48,7 @@ def test_pediatric_protocol_prefers_pediatrics_department(monkeypatch):
         "六个月",
         "三十八度五",
         "有咳嗽",
-        "精神好",
+        "精神好，建议挂什么科",
     ]:
         result = _send(app, config, message)
 

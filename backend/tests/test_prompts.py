@@ -3,7 +3,7 @@
 import pytest
 
 from backend.app import prompts
-from backend.app.agent import answer, decision_llm, followup_llm, intake_llm, router
+from backend.app.agent import answer, router
 from backend.app.drugs import answer_llm as drug_answer
 
 
@@ -15,7 +15,7 @@ def _reset_cache():
 
 
 def test_all_modules_load_prompt_from_file():
-    modules = (intake_llm, decision_llm, router, followup_llm, answer, drug_answer)
+    modules = (router, answer, drug_answer)
 
     for module in modules:
         text = prompts.load_prompt(module.PROMPT_NAME, module.PROMPT_VERSION)

@@ -85,7 +85,6 @@ def test_intake_rolls_up_long_conversation(monkeypatch):
     """长对话进入 intake 时触发摘要，并把结果写回 session_memory。"""
     monkeypatch.setenv("USE_MODEL", "1")
     monkeypatch.setenv("SUMMARY_ENABLED", "1")
-    import backend.app.agent.intake_llm as intake_llm
     import backend.app.memory.summary_llm as summary_llm
 
     usage = SimpleNamespace(
@@ -94,9 +93,6 @@ def test_intake_rolls_up_long_conversation(monkeypatch):
         output_tokens=1,
         latency_ms=1,
         cost_estimate=0.0,
-    )
-    monkeypatch.setattr(
-        intake_llm, "extract_facts_with_meta", lambda text: ({}, {}, usage)
     )
     monkeypatch.setattr(
         summary_llm,

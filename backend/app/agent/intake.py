@@ -118,47 +118,9 @@ def compute_missing(collected: dict, required_fields: list | None = None) -> lis
 
 
 def extract_facts_auto(message: str, meta: dict | None = None) -> tuple[dict, dict]:
-    """USE_MODEL=1 时走模型抽取，返回（字段值, 证据）；失败或未启用时回退关键词。
-
-    intake 是解析器，只解析本轮原话；多轮指代交给 decision / answer 处理。
-    meta 收集本次用了哪个抽取器和用量，由调用方写进 trace。
-    """
-    if os.getenv("USE_MODEL") == "1" and not health_qa_answer_first_enabled():
-        try:
-            from backend.app.agent.intake_llm import extract_facts_with_meta
-
-            facts, evidence, usage = extract_facts_with_meta(message)
-            # 模型的否定闸门会丢掉"暂无其他不适"；这里按原文补回。
-            _merge_absence_fact(facts, evidence, message)
-            _merge_background_absence_fact(facts, evidence, message)
-            if meta is not None:
-                meta.update(
-                    {
-                        "extractor": "llm",
-                        "usage": {
-                            "model": usage.model,
-                            "input_tokens": usage.input_tokens,
-                            "output_tokens": usage.output_tokens,
-                            "latency_ms": usage.latency_ms,
-                            "cost_estimate": usage.cost_estimate,
-                        },
-                    }
-                )
-            return facts, evidence
-        except Exception as exc:
-            # 模型层出任何问题都不能打断问诊，回退关键词并把原因留在 trace。
-            if meta is not None:
-                meta.update(
-                    {
-                        "extractor": "keyword",
-                        "fallback": True,
-                        "error": type(exc).__name__,
-                    }
-                )
-    elif meta is not None:
-        meta["extractor"] = (
-            "rule_r2" if health_qa_answer_first_enabled() else "keyword"
-        )
+    """R2 规则抽取：只解析本轮原话，返还（字段值, 证据）。"""
+    if meta is not None:
+        meta["extractor"] = "rule_r2"
     facts = extract_facts(message)
     _merge_absence_fact(facts, {}, message)
     _merge_background_absence_fact(facts, {}, message)
@@ -270,12 +232,9 @@ def intake(state: ConsultationState) -> dict:
     # 输出与检索使用归一化后的值；原始片段仍在 fact_evidence 里。
     collected = normalized_facts(collected, case)
     turn_id = state.turn_id + 1
-    answer_first = health_qa_answer_first_enabled()
-    department_intent = detect_department_intent(message) if answer_first else False
-    next_pending, bound_facts, answered_pending = (
-        resolve_pending_question(state.pending_question, message, new_facts, turn_id)
-        if answer_first
-        else (None, {}, False)
+    department_intent = detect_department_intent(message)
+    next_pending, bound_facts, answered_pending = resolve_pending_question(
+        state.pending_question, message, new_facts, turn_id
     )
     if bound_facts:
         material = True
@@ -296,12 +255,8 @@ def intake(state: ConsultationState) -> dict:
         else:
             missing = compute_missing(collected)
 
-    # R2：answer-first 模式下，已有结果后的后续提问/补充统一走重评估，直接解决用户当前轮次的问题。
-    reassess = (
-        continuing and not active_emergency
-        if answer_first
-        else continuing and material and not active_emergency
-    )
+    # R2：answer-first 模式下，已有结果后的非急诊后续提问/补充统一走重评估，直接解决用户当前轮次的问题。
+    reassess = continuing and not active_emergency
 
     memory = update_memory(
         state.session_memory,

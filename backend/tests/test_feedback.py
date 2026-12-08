@@ -145,20 +145,6 @@ def test_feedback_reason_is_redacted_in_store_and_score(tmp_path):
     assert "13800138000" not in content
 
 
-def test_suggested_replies_follow_the_question(monkeypatch):
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
-    session_id, first = _turn("头部不适")
-    # 第一轮追问持续时间，选项应该是时间范围。
-    assert first["suggested_replies"] == ["一天内", "两三天", "一周以上"]
-
-    second = client.post(
-        f"/sessions/{session_id}/messages", json={"message": "前两天开始的"}
-    ).json()
-    # 第二轮应换成下一字段的选项，且不是上一轮的残留。
-    assert second["suggested_replies"]
-    assert second["suggested_replies"] != first["suggested_replies"]
-
-
 def test_langfuse_score_uses_exactly_one_target(monkeypatch):
     """Langfuse v4 要求 traceId / sessionId 二选一。"""
 

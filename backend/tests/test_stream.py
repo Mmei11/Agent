@@ -60,9 +60,8 @@ def stream(client_: TestClient, session_id: str, message: str):
     return client_.post(f"/sessions/{session_id}/stream", json={"message": message})
 
 
-def test_stream_event_order_and_result_consistency(monkeypatch):
+def test_stream_event_order_and_result_consistency():
     """事件顺序固定：meta → node(start/end)* → result，且结果与 GET 一致。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     sid = client.post("/sessions", json={"initial_message": ""}).json()["session_id"]
 
     resp = stream(client, sid, "头部不适")
@@ -82,7 +81,7 @@ def test_stream_event_order_and_result_consistency(monkeypatch):
     starts = [e["data"]["node"] for e in events if e["event"] == "node" and e["data"]["phase"] == "start"]
     ends = [e["data"]["node"] for e in events if e["event"] == "node" and e["data"]["phase"] == "end"]
     assert starts == ends
-    assert {"intake", "risk_check", "decision", "followup"} <= set(starts)
+    assert {"intake", "risk_check", "decision", "output"} <= set(starts)
     assert set(starts) <= routes.STREAM_NODES
 
     # 节点摘要只含白名单字段，不把完整 state 或用户原话推给前端。
@@ -120,9 +119,8 @@ def test_stream_empty_message_400():
     assert stream(client, sid, "   ").status_code == 400
 
 
-def test_stream_finished_session_accepts_followup(monkeypatch):
-    """已经出结果后继续发送，流式返回追问回答，结果保持不变。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
+def test_stream_finished_session_accepts_followup():
+    """已经出结果后继续发送，流式返回重评估回答。"""
     sid = client.post(
         "/sessions",
         json={"initial_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史"},
@@ -136,7 +134,7 @@ def test_stream_finished_session_accepts_followup(monkeypatch):
     assert result["final_result"]["status"] == "completed"
     assert len(result["conversation"]) == 4
     assert any(
-        item["event"] == "node" and item["data"].get("node") == "answer"
+        item["event"] == "node" and item["data"].get("node") == "output"
         for item in events
     )
 

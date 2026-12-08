@@ -4,8 +4,6 @@ import pytest
 import yaml
 
 from backend.app.agent.decision import Decision, validate_decision
-from backend.app.agent.decision_llm import build_context
-from backend.app.agent.followup import followup
 from backend.app.agent.general import looks_like_followup_answer
 from backend.app.agent.intake import extract_facts
 from backend.app.agent.opening import route_general
@@ -152,22 +150,6 @@ def test_skill_route_stays_on_short_answer():
     assert result["trace"][0]["source"] == "sticky"
 
 
-def test_followup_uses_skill_priority_and_template():
-    state = ConsultationState(
-        skill="pediatric_fever",
-        missing_fields=["持续时间", "年龄", "测量值"],
-        asked_questions=[],
-        collected_facts={},
-    )
-
-    result = followup(state)
-
-    assert result["trace"][0]["skill"] == "pediatric_fever"
-    assert result["trace"][0]["selected_field"] == "年龄"
-    assert result["conversation"][0]["text"] == "孩子多大了，是几个月还是几岁？"
-    assert result["suggested_replies"]
-
-
 def test_intake_extracts_age_and_mental_status():
     facts = extract_facts("孩子三岁，精神还可以")
 
@@ -175,8 +157,7 @@ def test_intake_extracts_age_and_mental_status():
     assert "精神状态" in facts
 
 
-def test_graph_routes_pediatric_fever_into_skill_flow(monkeypatch):
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
+def test_graph_routes_pediatric_fever_into_skill_flow():
     from backend.app.agent.graph import build_graph
 
     app = build_graph()
@@ -185,8 +166,8 @@ def test_graph_routes_pediatric_fever_into_skill_flow(monkeypatch):
     )
 
     assert result["skill"] == "pediatric_fever"
-    assert result["next_action"] == "ASK_FOLLOWUP"
-    assert "持续多久" in result["conversation"][-1]["text"]
+    assert result["final_result"]["status"] == "completed"
+    assert result["next_action"] == "FINALIZE"
 
 
 def test_disabled_skills_graph_uses_default(monkeypatch):
@@ -225,22 +206,11 @@ def _install_limited_skill(tmp_path, monkeypatch, tools):
     reset_skills_cache()
 
 
-def test_decision_prompt_only_lists_skill_tools(tmp_path, monkeypatch):
-    _install_limited_skill(tmp_path, monkeypatch, ["guideline_retrieve"])
-    state = ConsultationState(
-        skill="limited", collected_facts={"主要症状": ["头痛"]}, missing_fields=[]
-    )
-
-    context = build_context(state, max_followups=3)
-
-    assert [entry["name"] for entry in context["tools"]] == ["guideline_retrieve"]
-
-
 def test_decision_rejects_tool_outside_whitelist(tmp_path, monkeypatch):
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     _install_limited_skill(tmp_path, monkeypatch, ["guideline_retrieve"])
     state = ConsultationState(
         skill="limited",
+        department_intent=True,
         collected_facts={"主要症状": ["头痛"]},
         missing_fields=[],
         followup_count=0,

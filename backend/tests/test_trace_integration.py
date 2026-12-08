@@ -77,14 +77,13 @@ def test_graph_nodes_emit_spans_and_link_trace_id():
     assert all(entry["trace_id"] == trace.trace_id for entry in result["trace"])
 
 
-def test_state_trace_keeps_only_summaries(monkeypatch):
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
+def test_state_trace_keeps_only_summaries():
     app = build_graph()
 
     with start_trace("sess-summary", 1, sink=MemorySink()):
         result = app.invoke(
             {
-                "latest_user_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史",
+                "latest_user_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史，建议挂什么科",
                 "session_id": "sess-summary",
             }
         )

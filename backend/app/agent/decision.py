@@ -142,9 +142,8 @@ def _default_tool(
 ) -> ToolSpec | None:
     """按目录顺序找当前技能允许、且还没调用过的只读工具。"""
     allowed = allowed_tools(state, skill_name)
-    answer_first = health_qa_answer_first_enabled()
-    include_on_request = state.department_intent if answer_first else True
-    if answer_first and state.department_intent and "department_route" in allowed:
+    include_on_request = state.department_intent
+    if state.department_intent and "department_route" in allowed:
         dept_spec = catalog.get("department_route")
         if dept_spec is not None and "department_route" not in state.tool_results:
             return dept_spec
@@ -166,15 +165,13 @@ def _resolve_tool(
     """把模型给的工具名解析成可执行的契约；不合法时按保守规则回退。"""
     if state.tool_call_count >= MAX_TOOL_CALLS:
         return None
-    answer_first = health_qa_answer_first_enabled()
     if not name:
-        # 模型说 CALL_TOOL 但没给名字：没有历史工具时用默认工具，否则收束。
         return None if state.tool_results else _default_tool(state, catalog, skill_name)
 
     spec = catalog.get(name)
     on_request_ok = (
         True
-        if not answer_first or spec is None or spec.activation != "on_request"
+        if spec is None or spec.activation != "on_request"
         else state.department_intent
     )
     if (
@@ -186,10 +183,9 @@ def _resolve_tool(
     ):
         return spec
 
-    if answer_first and spec is not None and spec.activation == "on_request" and not state.department_intent:
+    if spec is not None and spec.activation == "on_request" and not state.department_intent:
         return None
 
-    # 名字非法或已调用过：只在还没调用过任何工具时回退到默认工具。
     return _default_tool(state, catalog, skill_name) if not state.tool_results else None
 
 
@@ -240,23 +236,12 @@ def _can_ask(state: ConsultationState, skill_name: str = "") -> bool:
 def rule_action(
     state: ConsultationState, max_followups: int, skill_name: str = ""
 ) -> str:
-    """确定性规则：answer-first 模式不再强制追问或默认调用科室。"""
+    """R2 确定性规则：answer-first 模式不再强制追问或默认调用科室。"""
     if is_general_chat(state):
         return "GENERAL_ANSWER"
-    if health_qa_answer_first_enabled():
-        if state.department_intent and "department_route" not in state.tool_results:
-            return "CALL_TOOL"
-        if "guideline_retrieve" in allowed_tools(state, skill_name) and not state.tool_results:
-            return "CALL_TOOL"
-        return "FINALIZE"
-
-    under_limit = state.followup_count < max_followups
-    can_ask = _can_ask(state, skill_name)
-    tool_called = _tool_called(state, skill_name)
-
-    if under_limit and can_ask:
-        return "ASK_FOLLOWUP"
-    if not tool_called:
+    if state.department_intent and "department_route" not in state.tool_results:
+        return "CALL_TOOL"
+    if "guideline_retrieve" in allowed_tools(state, skill_name) and not state.tool_results:
         return "CALL_TOOL"
     return "FINALIZE"
 
@@ -291,44 +276,10 @@ def rule_decision(
 def choose_auto(
     state: ConsultationState, max_followups: int, suggested_skill: str = ""
 ) -> Decision:
-    """R2 health_qa 走确定性路由；其他场景 USE_MODEL=1 时问模型，失败回退规则。"""
-    if health_qa_answer_first_enabled() and (state.entry_mode or "health_qa") == "health_qa":
-        return replace(
-            rule_decision(state, max_followups, suggested_skill),
-            usage={"mode": "deterministic_r2"},
-        )
-    if os.getenv("USE_MODEL") != "1":
-        return replace(
-            rule_decision(state, max_followups, suggested_skill), usage={"mode": "mock"}
-        )
-
-    from backend.app.agent.decision_llm import choose_with_meta
-    from backend.app.llm.client import LLMError
-
-    try:
-        choice, usage = choose_with_meta(state, max_followups)
-    except LLMError as exc:
-        # 模型挂了也要把问诊走完；原因留在 trace，供事后定位。
-        return replace(
-            rule_decision(state, max_followups, suggested_skill),
-            usage={"mode": "model", "fallback": True, "error": str(exc)},
-        )
-
-    return Decision(
-        action=choice.action,
-        reason=choice.reason,
-        confidence=choice.confidence,
-        skill_name=choice.skill_name or suggested_skill,
-        tool_name=choice.tool_name or "",
-        tool_args=dict(choice.tool_args or {}),
-        usage={
-            "mode": "model",
-            "model": usage.model,
-            "input_tokens": usage.input_tokens,
-            "output_tokens": usage.output_tokens,
-            "latency_ms": usage.latency_ms,
-            "cost_estimate": usage.cost_estimate,
-        },
+    """R2 确定性路由：统一由规则决定动作与工具。"""
+    return replace(
+        rule_decision(state, max_followups, suggested_skill),
+        usage={"mode": "deterministic_r2"},
     )
 
 
@@ -432,34 +383,11 @@ def validate_decision(
             tool_args={},
         )
 
-    answer_first = health_qa_answer_first_enabled()
-    under_limit = state.followup_count < max_followups
-    can_ask = _can_ask(state, chosen_skill)
-
     if decision.action == "ASK_FOLLOWUP":
-        if answer_first:
-            # R2 answer-first：追问并入 respond，不走独立 followup 节点。
-            return replace(
-                decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}
-            )
-        if user_declined_followup(state.latest_user_message) or not (
-            under_limit and can_ask
-        ):
-            fallback = "FINALIZE" if state.tool_results else "CALL_TOOL"
-            return validate_decision(
-                replace(
-                    decision,
-                    action=fallback,
-                    skill_name=chosen_skill,
-                    tool_name="",
-                    tool_args={},
-                ),
-                state,
-                max_followups,
-                catalog,
-                chosen_skill,
-            )
-        return replace(decision, skill_name=chosen_skill, tool_name="", tool_args={})
+        # R2 answer-first：追问并入 respond，不走独立 followup 节点。
+        return replace(
+            decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}
+        )
 
     if decision.action == "CALL_TOOL":
         spec = _resolve_tool(decision.tool_name, state, catalog, chosen_skill)
@@ -480,38 +408,18 @@ def validate_decision(
             tool_args=_build_args(spec, decision.tool_args, state),
         )
 
-    # FINALIZE：answer-first 模式仅在用户显式问科室时补调 department_route，不再强制调工具。
-    if answer_first:
-        if state.department_intent and "department_route" not in state.tool_results:
-            dept_spec = catalog.get("department_route")
-            if dept_spec is not None and "department_route" in allowed_tools(state, chosen_skill):
-                return replace(
-                    decision,
-                    action="CALL_TOOL",
-                    reason=decision.reason or "用户询问科室方向",
-                    skill_name=chosen_skill,
-                    tool_name=dept_spec.name,
-                    tool_args=_build_args(dept_spec, {}, state),
-                )
-        return replace(
-            decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}
-        )
-
-    # 旧路径 FINALIZE：完成结果必须包含至少一次工具整理，没调过就先补一次。
-    if state.tool_results:
-        return replace(
-            decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}
-        )
-    spec = _default_tool(state, catalog, chosen_skill)
-    if spec is None:
-        return replace(
-            decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}
-        )
+    # FINALIZE：仅在用户显式问科室时补调 department_route。
+    if state.department_intent and "department_route" not in state.tool_results:
+        dept_spec = catalog.get("department_route")
+        if dept_spec is not None and "department_route" in allowed_tools(state, chosen_skill):
+            return replace(
+                decision,
+                action="CALL_TOOL",
+                reason=decision.reason or "用户询问科室方向",
+                skill_name=chosen_skill,
+                tool_name=dept_spec.name,
+                tool_args=_build_args(dept_spec, {}, state),
+            )
     return replace(
-        decision,
-        action="CALL_TOOL",
-        reason=decision.reason or "补齐工具结果",
-        skill_name=chosen_skill,
-        tool_name=spec.name,
-        tool_args=_build_args(spec, {}, state),
+        decision, action="FINALIZE", skill_name=chosen_skill, tool_name="", tool_args={}
     )

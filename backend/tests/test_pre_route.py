@@ -147,11 +147,11 @@ def test_graph_general_route_answers_without_field_question(monkeypatch):
 
 
 def test_graph_medical_route_still_asks_fields(monkeypatch):
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     monkeypatch.setenv("USE_MODEL", "0")
 
     app = build_graph()
     result = app.invoke({"latest_user_message": "我头痛"})
 
-    assert result["next_action"] == "ASK_FOLLOWUP"
-    assert "请问头痛持续多久了？" in result["conversation"][-1]["text"]
+    assert result["next_action"] == "FINALIZE"
+    assert result["final_result"]["status"] == "completed"
+    assert any(item["node"] == "output" for item in result["trace"])

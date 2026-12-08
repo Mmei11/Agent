@@ -65,30 +65,6 @@ def fake_usage():
     )
 
 
-def test_followup_after_result_keeps_result(tmp_path, monkeypatch):
-    """出结果后继续发送：结果不变，回答追加到对话里，不再走决策/工具。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
-    with get_saver(str(tmp_path / "answer.sqlite")) as saver:
-        app = build_graph(checkpointer=saver)
-        config = {"configurable": {"thread_id": "answer"}}
-
-        first = app.invoke(
-            {"latest_user_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史"},
-            config=config,
-        )
-        assert first["final_result"]["status"] == "completed"
-
-        second = app.invoke({"latest_user_message": "那需要注意什么"}, config=config)
-
-        assert second["final_result"]["status"] == "completed"
-        assert second["turn_kind"] == "followup"
-        assert len(second["conversation"]) == 4
-        assert "神经内科" in second["rendered_text"]
-
-        nodes = [entry["node"] for entry in second["trace"]]
-        assert nodes[-3:] == ["intake", "risk_check", "answer"]
-
-
 def test_answer_uses_model(monkeypatch):
     monkeypatch.setenv("USE_MODEL", "1")
 

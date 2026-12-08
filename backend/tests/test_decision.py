@@ -30,17 +30,6 @@ def _usage() -> LLMResult:
     )
 
 
-def test_rule_asks_when_missing_and_under_limit(monkeypatch):
-    """有缺失字段、没到上限 → 规则选 ASK_FOLLOWUP。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
-    state = ConsultationState(
-        missing_fields=["持续时间", "程度"],
-        asked_questions=[],
-        followup_count=0,
-    )
-    assert rule_action(state, max_followups=3) == "ASK_FOLLOWUP"
-
-
 def test_rule_calls_tool_when_no_more_questions():
     """没有可问的了 → 规则选 CALL_TOOL。"""
     state = ConsultationState(
@@ -172,59 +161,3 @@ def test_gate_keeps_rule_choice_without_confidence():
 
     assert action == "FINALIZE"
     assert downgraded is False
-
-
-def test_choose_auto_uses_rule_in_mock_mode(monkeypatch):
-    """未启用模型时不产生任何模型用量。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
-    state = ConsultationState(missing_fields=["持续时间"], followup_count=0)
-    result = choose_auto(state, max_followups=3)
-
-    assert result.action == "ASK_FOLLOWUP"
-    assert result.confidence is None
-    assert result.usage == {"mode": "mock"}
-
-
-def test_choose_auto_returns_model_reason_and_usage(monkeypatch):
-    """模型路径把动作、依据、置信度和用量一起带回来。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
-    monkeypatch.setenv("USE_MODEL", "1")
-    import backend.app.agent.decision_llm as decision_llm
-
-    monkeypatch.setattr(
-        decision_llm,
-        "choose_with_meta",
-        lambda state, max_followups: (
-            DecisionChoice(action="FINALIZE", reason="信息已足够", confidence=0.8),
-            _usage(),
-        ),
-    )
-
-    result = choose_auto(ConsultationState(), max_followups=3)
-
-    assert result.action == "FINALIZE"
-    assert result.reason == "信息已足够"
-    assert result.confidence == 0.8
-    assert result.usage["mode"] == "model"
-    assert result.usage["input_tokens"] == 120
-    assert result.usage["cost_estimate"] == 0.0002
-
-
-def test_choose_auto_falls_back_on_llm_error(monkeypatch):
-    """模型调用失败 → 规则兜底，trace 里标记 fallback。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
-    monkeypatch.setenv("USE_MODEL", "1")
-    import backend.app.agent.decision_llm as decision_llm
-
-    def boom(state, max_followups):
-        raise LLMError("model down", retryable=True)
-
-    monkeypatch.setattr(decision_llm, "choose_with_meta", boom)
-
-    state = ConsultationState(missing_fields=["持续时间"], followup_count=0)
-    result = choose_auto(state, max_followups=3)
-
-    assert result.action == "ASK_FOLLOWUP"
-    assert result.confidence is None
-    assert result.usage["fallback"] is True
-    assert result.usage["error"] == "model down"

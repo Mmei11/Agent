@@ -3,8 +3,6 @@
 原始结果留在 state 里给渲染和审计；只有进 prompt 的那一份被压缩。
 """
 
-from backend.app.agent.decision_llm import build_context
-from backend.app.agent.state import ConsultationState
 from backend.app.tools.catalog import prompt_tool_results
 from backend.app.tools.contract import TOOL_SUMMARY_MAX_CHARS
 from backend.app.tools.knowledge_tools import (
@@ -100,15 +98,3 @@ def test_prompt_tool_results_falls_back_to_clipped_json():
 
     assert len(summaries["external_tool"]) <= TOOL_SUMMARY_MAX_CHARS
     assert summaries["external_tool"].endswith("…")
-
-
-def test_decision_context_sees_summary_not_raw_hits():
-    raw = {"department": "神经内科", "hits": [_hit(content="不得进入 prompt 的正文" * 100)]}
-    state = ConsultationState(tool_results={"department_route": raw})
-
-    context = build_context(state, max_followups=3)
-
-    assert len(context["tool_results"]["department_route"]) <= TOOL_SUMMARY_MAX_CHARS
-    assert "不得进入 prompt 的正文" not in str(context["tool_results"])
-    # 原始结果没有被摘要覆盖，渲染层仍能拿到完整字段
-    assert state.tool_results["department_route"]["hits"][0]["department"] == "神经内科"

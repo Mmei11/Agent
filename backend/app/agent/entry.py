@@ -6,16 +6,10 @@
 
 from __future__ import annotations
 
-from backend.app.agent.general import is_guideline_question
-from backend.app.agent.opening import (
-    answer_guideline,
-    answer_health_topic,
-    answer_research,
-)
 from backend.app.agent.state import ConsultationState
 from backend.app.core.contracts import Plan, TurnContext
 from backend.app.core.hooks import HookBus
-from backend.app.core.respond import respond, workflow_core_enabled
+from backend.app.core.respond import respond
 from backend.app.core.safety_hooks import task_post_output_hooks
 from backend.app.observability import current_trace
 
@@ -192,127 +186,24 @@ def route_entry(state: ConsultationState) -> str:
 
 
 def deep_search(state: ConsultationState) -> dict:
-    """R3-B：优先委托给独立 deep_search 工作流插件；WORKFLOW_CORE=0 回退旧路径。"""
-    if workflow_core_enabled():
-        from backend.app.workflows.deep_search import run_deep_search
+    """委托给独立 deep_search 工作流插件。"""
+    from backend.app.workflows.deep_search import run_deep_search
 
-        return run_deep_search(state)
-
-    scope = current_trace()
-    trace_id = scope.trace_id if scope else ""
-    handlers = [answer_research, answer_health_topic]
-    if is_guideline_question(state.latest_user_message):
-        handlers.append(answer_guideline)
-    for handler in handlers:
-        result = handler(state, node="deep_search")
-        if result is None:
-            continue
-        text = str(result.get("rendered_text") or "").strip()
-        if not text:
-            continue
-        return {
-            "task_status": "completed",
-            "task_result": _task_result(
-                "deep_search",
-                "completed",
-                "深度搜索",
-                text,
-                blocks=[{"type": "text", "content": text}],
-            ),
-            "tool_results": result.get("tool_results", {}),
-            "trace": [
-                {
-                    "node": "deep_search",
-                    "ok": True,
-                    "tool": next(iter((result.get("tool_results") or {})), ""),
-                    "trace_id": trace_id,
-                }
-            ],
-        }
-
-    text = (
-        "没有匹配到可检索的文献/指南问题。请把问题写得更具体，"
-        "或确认外部检索工具已启用。"
-    )
-    return {
-        "task_status": "need_more_info",
-        "task_result": _task_result(
-            "deep_search", "need_more_info", "深度搜索", text
-        ),
-        "trace": [{"node": "deep_search", "ok": False, "trace_id": trace_id}],
-    }
+    return run_deep_search(state)
 
 
 def report(state: ConsultationState) -> dict:
-    """R3-C：优先委托给独立 report 工作流插件；WORKFLOW_CORE=0 回退旧占位路径。"""
-    if workflow_core_enabled():
-        from backend.app.workflows.report import run_report
+    """委托给独立 report 工作流插件。"""
+    from backend.app.workflows.report import run_report
 
-        return run_report(state)
-
-    names = _attachment_names(state.attachments)
-    text = (
-        f"已收到 {len(state.attachments)} 个文件（{names}）。"
-        "报告解读的 OCR 与指标提取将在下一阶段接入；当前不会输出解读，"
-        "以免在能力未验证时误读报告。你可以先保留这份报告，接入后再回来解读。"
-    )
-    return {
-        "task_status": "need_more_info",
-        "task_result": _task_result(
-            "report",
-            "need_more_info",
-            "报告解读",
-            text,
-            blocks=[
-                {"type": "list", "title": "已收到文件", "content": names},
-                {"type": "warning", "content": "当前版本尚未接入报告 OCR。"},
-            ],
-        ),
-        "trace": [
-            {
-                "node": "report",
-                "ok": False,
-                "attachment_count": len(state.attachments),
-                "trace_id": current_trace().trace_id if current_trace() else "",
-            }
-        ],
-    }
+    return run_report(state)
 
 
 def drug(state: ConsultationState) -> dict:
-    """R3-C：优先委托给独立 drug 工作流插件；WORKFLOW_CORE=0 回退旧占位路径。"""
-    if workflow_core_enabled():
-        from backend.app.workflows.drug import run_drug
+    """委托给独立 drug 工作流插件。"""
+    from backend.app.workflows.drug import run_drug
 
-        return run_drug(state)
-
-    names = _attachment_names(state.attachments)
-    text = (
-        f"已收到 {len(state.attachments)} 张药盒图片（{names}）。"
-        "药盒识别的 OCR 与药品匹配将在下一阶段接入；当前不会输出识别结果，"
-        "避免在能力未验证时认错药。"
-    )
-    return {
-        "task_status": "need_more_info",
-        "task_result": _task_result(
-            "drug",
-            "need_more_info",
-            "药盒识别",
-            text,
-            blocks=[
-                {"type": "list", "title": "已收到图片", "content": names},
-                {"type": "warning", "content": "当前版本尚未接入药盒 OCR。"},
-            ],
-        ),
-        "trace": [
-            {
-                "node": "drug",
-                "ok": False,
-                "attachment_count": len(state.attachments),
-                "trace_id": current_trace().trace_id if current_trace() else "",
-            }
-        ],
-    }
+    return run_drug(state)
 
 
 def task_output(state: ConsultationState) -> dict:
@@ -335,70 +226,47 @@ def task_output(state: ConsultationState) -> dict:
     }
     scope = current_trace()
     mode = state.entry_mode or "health_qa"
-    if workflow_core_enabled():
-        ctx = TurnContext(
-            session_id=state.session_id,
-            branch_id=state.branch_id or "main",
-            turn_id=state.turn_id,
-            mode=mode,
-            user_message=state.latest_user_message,
-            state=state,
-            attachments=list(state.attachments or []),
-            tool_results=dict(state.tool_results or {}),
-        )
-        plan = Plan(
-            action="respond",
-            question=state.pending_question,
-            meta={
-                "status": status,
-                "rendered_text": text,
-                "final_result": final_result,
-                "task_result": task_result,
-                "blocks": list(task_result.get("blocks") or []),
-                "suggested_replies": list(state.suggested_replies or []),
-            },
-        )
-        outcome = respond(ctx, plan, bus=HookBus(task_post_output_hooks()))
-        conversation_entry = dict(outcome.conversation_entry)
-        if task_result.get("citations"):
-            conversation_entry["citations"] = list(task_result["citations"])
-        if task_result.get("search_stats"):
-            conversation_entry["search_stats"] = dict(task_result["search_stats"])
-        return {
-            "task_status": status,
-            "task_result": outcome.task_result,
-            "rendered_text": outcome.rendered_text,
-            "final_result": outcome.final_result,
-            "pending_question": state.pending_question,
+    ctx = TurnContext(
+        session_id=state.session_id,
+        branch_id=state.branch_id or "main",
+        turn_id=state.turn_id,
+        mode=mode,
+        user_message=state.latest_user_message,
+        state=state,
+        attachments=list(state.attachments or []),
+        tool_results=dict(state.tool_results or {}),
+    )
+    plan = Plan(
+        action="respond",
+        question=state.pending_question,
+        meta={
+            "status": status,
+            "rendered_text": text,
+            "final_result": final_result,
+            "task_result": task_result,
+            "blocks": list(task_result.get("blocks") or []),
             "suggested_replies": list(state.suggested_replies or []),
-            "respond_message": outcome.message.model_dump(),
-            "conversation": [conversation_entry],
-            "trace": [
-                {
-                    "node": "task_output",
-                    "via_core": True,
-                    "task": mode,
-                    "status": status,
-                    "trace_id": scope.trace_id if scope else "",
-                }
-            ],
-        }
-
+        },
+    )
+    outcome = respond(ctx, plan, bus=HookBus(task_post_output_hooks()))
+    conversation_entry = dict(outcome.conversation_entry)
+    if task_result.get("citations"):
+        conversation_entry["citations"] = list(task_result["citations"])
+    if task_result.get("search_stats"):
+        conversation_entry["search_stats"] = dict(task_result["search_stats"])
     return {
         "task_status": status,
-        "task_result": task_result,
-        "rendered_text": text,
-        "final_result": final_result,
-        "conversation": [
-            {
-                "role": "agent",
-                "text": text,
-                "mode": mode,
-            }
-        ],
+        "task_result": outcome.task_result,
+        "rendered_text": outcome.rendered_text,
+        "final_result": outcome.final_result,
+        "pending_question": state.pending_question,
+        "suggested_replies": list(state.suggested_replies or []),
+        "respond_message": outcome.message.model_dump(),
+        "conversation": [conversation_entry],
         "trace": [
             {
                 "node": "task_output",
+                "via_core": True,
                 "task": mode,
                 "status": status,
                 "trace_id": scope.trace_id if scope else "",

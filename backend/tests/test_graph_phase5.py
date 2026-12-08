@@ -81,12 +81,24 @@ def test_risk_escalation_writes_audit(monkeypatch, tmp_path):
 
 def test_output_rail_replaces_violating_text(monkeypatch):
     """final_check 放行后，第二道 guardrails 仍要拦住越界文案。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
+    from backend.app.core.contracts import Plan
+
     monkeypatch.setattr(graph_module, "call_tool", _tool_without_source)
     monkeypatch.setattr(
         graph_module,
-        "render_text",
-        lambda structured: "确诊为普通感冒。\n\n本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+        "build_answer_first_plan",
+        lambda **kwargs: Plan(
+            action="respond",
+            assessment="确诊为普通感冒。",
+            meta={
+                "final_result": {
+                    "status": "completed",
+                    "next_step": "确诊为普通感冒。",
+                    "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+                },
+                "follow_up_prompts": [],
+            },
+        ),
     )
     app = build_graph()
     result = app.invoke(
@@ -94,8 +106,8 @@ def test_output_rail_replaces_violating_text(monkeypatch):
     )
 
     assert result["final_result"]["status"] == "error"
-    assert "超出安全边界" in result["final_result"]["detail"]
-    assert "确诊" not in result["rendered_text"]
+    assert "越界" in result["final_result"]["detail"]
+    assert "普通感冒" not in result["rendered_text"]
 
 
 def test_source_note_is_rendered_and_passes_citation(monkeypatch):

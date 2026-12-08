@@ -192,10 +192,10 @@ def test_output_urgent_is_not_vague():
     assert "不确定性" not in result["rendered_text"]
 
 
-def test_auxiliary_tool_error_does_not_poison_completed(monkeypatch):
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
+def test_auxiliary_tool_error_does_not_poison_completed():
     state = _state(
         risk_flags=[],
+        department_intent=True,
         collected_facts={"主要症状": ["头痛"]},
         missing_fields=[],
         tool_results={

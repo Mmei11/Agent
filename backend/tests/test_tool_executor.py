@@ -125,13 +125,7 @@ def test_graph_tool_node_works_with_core_and_fallback(monkeypatch):
         lambda name, args: ToolResult(ok=True, name=name, data={"no_match": False, "hits": []}, latency_ms=3),
     )
 
-    monkeypatch.setenv("WORKFLOW_CORE", "1")
     core_res = graph_module.tool(state)
     assert core_res["trace"][0]["via_core"] is True
     assert core_res["tool_call_count"] == 1
     assert "guideline_retrieve" in core_res["tool_results"]
-
-    monkeypatch.setenv("WORKFLOW_CORE", "0")
-    legacy_res = graph_module.tool(state)
-    assert "via_core" not in legacy_res["trace"][0]
-    assert legacy_res["tool_results"] == core_res["tool_results"]

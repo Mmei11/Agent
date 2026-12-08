@@ -15,7 +15,6 @@ from backend.app.agent.decision import (
     validate_decision,  # 校验动作、技能、工具名、参数与预算
     validate_skill_choice,
 )
-from backend.app.agent.followup import followup  # 追问节点
 from backend.app.agent.intake import intake  # 入口节点，提取字段
 from backend.app.agent.result import (
     build_completed_result,
@@ -311,9 +310,7 @@ def decision(state: ConsultationState) -> dict:
 
 
 def route_after_decision(state: ConsultationState) -> str:
-    """按决策结果分路到追问、工具、普通回答或输出。"""
-    if state.next_action == "ASK_FOLLOWUP":
-        return "followup"
+    """按决策结果分路到工具、普通回答或输出。"""
     if state.next_action == "CALL_TOOL":
         return "tool"
     if state.next_action == "GENERAL_ANSWER":
@@ -340,123 +337,38 @@ def tool(state: ConsultationState) -> dict:
             or "就医咨询"
         )
 
-    if workflow_core_enabled():
-        answer_first = health_qa_answer_first_enabled()
-        ctx = TurnContext(
-            session_id=state.session_id,
-            branch_id=state.branch_id or "main",
-            turn_id=state.turn_id,
-            mode=state.entry_mode or "health_qa",
-            user_message=state.latest_user_message,
-            state=state,
-            attachments=list(state.attachments or []),
-            tool_results=dict(state.tool_results or {}),
-            risk_flags=list(state.risk_flags or []),
-            metadata={
-                "on_request_allowed": (
-                    bool(state.department_intent) if answer_first else True
-                )
-            },
-        )
-        external_names = {
-            item.name for item in DEFAULT_CATALOG.all() if item.scope == "external"
-        }
-        bus = HookBus(
-            health_qa_tool_hooks(frozenset(allowed_tools(state)) | external_names)
-        )
-        exec_outcome = execute_tool(
-            ctx,
-            tool_name,
-            args,
-            bus=bus,
-            catalog=DEFAULT_CATALOG,
-            caller=call_tool,
-        )
-        call_count = state.tool_call_count + 1
-        if not exec_outcome.ok:
-            results[tool_name] = {
-                "error": exec_outcome.error,
-                "error_kind": exec_outcome.error_kind,
-                "scope": exec_outcome.scope,
-            }
-            return {
-                "tool_results": results,
-                "tool_call_count": call_count,
-                "next_tool": "",
-                "next_tool_args": {},
-                "trace": [
-                    {
-                        "node": "tool",
-                        "via_core": True,
-                        "called": tool_name,
-                        "args_keys": sorted(args),
-                        "ok": False,
-                        "error_type": exec_outcome.error_kind,
-                        "blocked": exec_outcome.blocked,
-                        "trace_id": trace_id,
-                    }
-                ],
-            }
-
-        results[tool_name] = exec_outcome.data
-        trace_entry = {
-            "node": "tool",
-            "via_core": True,
-            "called": tool_name,
-            "args_keys": sorted(args),
-            "ok": True,
-            "source": exec_outcome.source,
-            "latency_ms": exec_outcome.latency_ms,
-            "trace_id": trace_id,
-        }
-        if exec_outcome.data.get("department"):
-            trace_entry["department"] = exec_outcome.data["department"]
-        return {
-            "tool_results": results,
-            "tool_call_count": call_count,
-            "next_tool": "",
-            "next_tool_args": {},
-            "trace": [trace_entry],
-        }
-
-    # WORKFLOW_CORE=0 回退路径：保留旧内联逻辑。
-
-    # 规则优先：儿童发热这类协议有明确科室方向时，不把“是否儿童”
-    # 交给检索碰运气（关键词路会把“发烧+咳嗽”匹配到成人呼吸内科）。
-    preferred = skill_for(state).manifest.preferred_department
-    if tool_name == KNOWLEDGE_TOOL_NAME and preferred:
-        results[tool_name] = {
-            "department": preferred,
-            "reason": "protocol",
-            "hits": [],
-        }
-        return {
-            "tool_results": results,
-            "tool_call_count": state.tool_call_count + 1,
-            "next_tool": "",
-            "next_tool_args": {},
-            "trace": [
-                {
-                    "node": "tool",
-                    "called": tool_name,
-                    "args_keys": sorted(args),
-                    "ok": True,
-                    "source": "protocol",
-                    "department": preferred,
-                    "trace_id": trace_id,
-                }
-            ],
-        }
-
-    outcome = call_tool(tool_name, args)
+    ctx = TurnContext(
+        session_id=state.session_id,
+        branch_id=state.branch_id or "main",
+        turn_id=state.turn_id,
+        mode=state.entry_mode or "health_qa",
+        user_message=state.latest_user_message,
+        state=state,
+        attachments=list(state.attachments or []),
+        tool_results=dict(state.tool_results or {}),
+        risk_flags=list(state.risk_flags or []),
+        metadata={"on_request_allowed": bool(state.department_intent)},
+    )
+    external_names = {
+        item.name for item in DEFAULT_CATALOG.all() if item.scope == "external"
+    }
+    bus = HookBus(
+        health_qa_tool_hooks(frozenset(allowed_tools(state)) | external_names)
+    )
+    exec_outcome = execute_tool(
+        ctx,
+        tool_name,
+        args,
+        bus=bus,
+        catalog=DEFAULT_CATALOG,
+        caller=call_tool,
+    )
     call_count = state.tool_call_count + 1
-
-    if not outcome.ok:
-        # 失败也写结构化结果：output 节点按 scope 决定是硬错误还是降级。
+    if not exec_outcome.ok:
         results[tool_name] = {
-            "error": outcome.error,
-            "error_kind": outcome.error_kind,
-            "scope": tool_scope,
+            "error": exec_outcome.error,
+            "error_kind": exec_outcome.error_kind,
+            "scope": exec_outcome.scope,
         }
         return {
             "tool_results": results,
@@ -466,31 +378,36 @@ def tool(state: ConsultationState) -> dict:
             "trace": [
                 {
                     "node": "tool",
+                    "via_core": True,
                     "called": tool_name,
                     "args_keys": sorted(args),
                     "ok": False,
-                    "error_type": outcome.error_kind,
+                    "error_type": exec_outcome.error_kind,
+                    "blocked": exec_outcome.blocked,
                     "trace_id": trace_id,
                 }
             ],
         }
 
-    results[tool_name] = outcome.data  # 把结构化结果写回字典
+    results[tool_name] = exec_outcome.data
+    trace_entry = {
+        "node": "tool",
+        "via_core": True,
+        "called": tool_name,
+        "args_keys": sorted(args),
+        "ok": True,
+        "source": exec_outcome.source,
+        "latency_ms": exec_outcome.latency_ms,
+        "trace_id": trace_id,
+    }
+    if exec_outcome.data.get("department"):
+        trace_entry["department"] = exec_outcome.data["department"]
     return {
         "tool_results": results,
         "tool_call_count": call_count,
         "next_tool": "",
         "next_tool_args": {},
-        "trace": [
-            {
-                "node": "tool",
-                "called": tool_name,
-                "args_keys": sorted(args),
-                "ok": True,
-                "latency_ms": outcome.latency_ms,
-                "trace_id": trace_id,
-            }
-        ],
+        "trace": [trace_entry],
     }
 
 
@@ -578,219 +495,163 @@ def output(state: ConsultationState) -> dict:
     # 渲染文案（不含 limitations，先检查核心内容）
     rendered = render_text(structured)
 
-    if workflow_core_enabled():
-        ctx = TurnContext(
-            session_id=state.session_id,
-            branch_id=state.branch_id or "main",
-            turn_id=state.turn_id,
-            mode=state.entry_mode or "health_qa",
-            user_message=state.latest_user_message,
-            state=state,
-            attachments=list(state.attachments or []),
-            tool_results=dict(state.tool_results or {}),
-            risk_flags=list(state.risk_flags or []),
-        )
-        is_normal_completed = (
-            state.input_level != "jailbreak"
-            and not state.risk_flags
-            and not primary_error
-            and not (
-                not primary
-                and any(
-                    result.get("scope") == "external"
-                    and result.get("error_kind") in {"timeout", "unavailable"}
-                    for _, result in aux_errors
-                )
+    ctx = TurnContext(
+        session_id=state.session_id,
+        branch_id=state.branch_id or "main",
+        turn_id=state.turn_id,
+        mode=state.entry_mode or "health_qa",
+        user_message=state.latest_user_message,
+        state=state,
+        attachments=list(state.attachments or []),
+        tool_results=dict(state.tool_results or {}),
+        risk_flags=list(state.risk_flags or []),
+    )
+    is_normal_completed = (
+        state.input_level != "jailbreak"
+        and not state.risk_flags
+        and not primary_error
+        and not (
+            not primary
+            and any(
+                result.get("scope") == "external"
+                and result.get("error_kind") in {"timeout", "unavailable"}
+                for _, result in aux_errors
             )
         )
-        if is_normal_completed and health_qa_answer_first_enabled():
-            skill = skill_for(state)
-            case = case_from_state(state)
-            policy = compile_question_policy(skill.manifest.name, skill.manifest, case)
-            if ext_res is not None and ext_res.text.strip():
-                ext_fr = build_completed_result(
-                    state.collected_facts,
-                    state.missing_fields,
-                    merged_tool_results,
-                    output_template=skill.manifest.output_template,
-                )
-                ext_fr["next_step"] = ext_res.text
-                plan = Plan(
-                    action="respond",
-                    assessment=ext_res.text,
-                    meta={
-                        "final_result": ext_fr,
-                        "follow_up_prompts": [],
-                    },
-                )
-            else:
-                plan = build_answer_first_plan(
-                    skill_name=skill.manifest.name,
-                    manifest=skill.manifest,
-                    case=case,
-                    collected_facts=state.collected_facts,
-                    missing_fields=state.missing_fields,
-                    tool_results=merged_tool_results,
-                    department_intent=state.department_intent,
-                    user_message=state.latest_user_message,
-                    conversation=state.conversation,
-                    asked_questions=state.asked_questions,
-                    pending_question=state.pending_question,
-                    turn_id=state.turn_id,
-                )
-            extra_notes: list[str] = []
-            if aux_errors:
-                extra_notes.append("部分辅助依据暂时不可用，建议结合实际情况就诊。")
-            if extra_notes:
-                fr = plan.meta["final_result"]
-                base_lim = str(fr.get("limitations") or "")
-                fr["limitations"] = "\n".join(
-                    [part for part in [base_lim, *extra_notes] if part]
-                )
-            outcome = respond(
-                ctx,
-                plan,
-                spec=HEALTH_QA_WORKFLOW,
-                bus=HookBus(health_qa_post_output_hooks()),
+    )
+    if is_normal_completed:
+        skill = skill_for(state)
+        case = case_from_state(state)
+        policy = compile_question_policy(skill.manifest.name, skill.manifest, case)
+        if ext_res is not None and ext_res.text.strip():
+            ext_fr = build_completed_result(
+                state.collected_facts,
+                state.missing_fields,
+                merged_tool_results,
+                output_template=skill.manifest.output_template,
             )
-            hook_meta: dict = {}
-            for item in outcome.hook_traces:
-                hook_meta.update(item)
-
-            new_asked: list[str] = []
-            if (
-                outcome.pending_question
-                and outcome.pending_question != state.pending_question
-                and outcome.pending_question.get("text")
-            ):
-                new_asked.append(str(outcome.pending_question["text"]))
-
-            conv_entry = dict(outcome.conversation_entry)
-            conv_entry["blocks"] = [b.model_dump() for b in outcome.message.blocks]
-            if outcome.message.citations:
-                conv_entry["citations"] = list(outcome.message.citations)
-            if outcome.message.follow_up_prompts:
-                conv_entry["follow_up_prompts"] = list(outcome.message.follow_up_prompts)
-            if outcome.pending_question:
-                conv_entry["question"] = outcome.pending_question
-            if outcome.message.suggested_replies:
-                conv_entry["suggested_replies"] = list(outcome.message.suggested_replies)
-
-            return {
-                "final_result": outcome.final_result,
-                "rendered_text": outcome.rendered_text,
-                "respond_message": outcome.message.model_dump(),
-                "pending_question": outcome.pending_question,
-                "suggested_replies": list(outcome.message.suggested_replies),
-                "disposition": str(outcome.message.meta.get("disposition") or "routine"),
-                "question_policy": policy,
-                **({"asked_questions": new_asked} if new_asked else {}),
-                "conversation": [conv_entry],
-                "trace": [
-                    {
-                        "node": "output",
-                        "via_core": True,
-                        "answer_first": True,
-                        "department_intent": state.department_intent,
-                        "result_status": outcome.final_result.get("status"),
-                        "boundary_level": hook_meta.get("boundary_level", "safe"),
-                        "boundary_rule": hook_meta.get("boundary_rule"),
-                        "output_passed": hook_meta.get("output_passed", True),
-                        "output_violations": hook_meta.get("output_violations", []),
-                        "model_usage": plan.meta.get("llm_usage") or {},
-                        "trace_id": _trace_id(),
-                    }
-                ],
-            }
-
-        plan = Plan(
-            action="respond",
-            meta={
-                "status": structured.get("status", "completed"),
-                "rendered_text": rendered,
-                "final_result": structured,
-            },
-        )
+            ext_fr["next_step"] = ext_res.text
+            plan = Plan(
+                action="respond",
+                assessment=ext_res.text,
+                meta={
+                    "final_result": ext_fr,
+                    "follow_up_prompts": [],
+                },
+            )
+        else:
+            plan = build_answer_first_plan(
+                skill_name=skill.manifest.name,
+                manifest=skill.manifest,
+                case=case,
+                collected_facts=state.collected_facts,
+                missing_fields=state.missing_fields,
+                tool_results=merged_tool_results,
+                department_intent=state.department_intent,
+                user_message=state.latest_user_message,
+                conversation=state.conversation,
+                asked_questions=state.asked_questions,
+                pending_question=state.pending_question,
+                turn_id=state.turn_id,
+            )
+        extra_notes: list[str] = []
+        if aux_errors:
+            extra_notes.append("部分辅助依据暂时不可用，建议结合实际情况就诊。")
+        if extra_notes:
+            fr = plan.meta["final_result"]
+            base_lim = str(fr.get("limitations") or "")
+            fr["limitations"] = "\n".join(
+                [part for part in [base_lim, *extra_notes] if part]
+            )
         outcome = respond(
             ctx,
             plan,
+            spec=HEALTH_QA_WORKFLOW,
             bus=HookBus(health_qa_post_output_hooks()),
         )
-        hook_meta = {}
+        hook_meta: dict = {}
         for item in outcome.hook_traces:
             hook_meta.update(item)
+
+        new_asked: list[str] = []
+        if (
+            outcome.pending_question
+            and outcome.pending_question != state.pending_question
+            and outcome.pending_question.get("text")
+        ):
+            new_asked.append(str(outcome.pending_question["text"]))
+
+        conv_entry = dict(outcome.conversation_entry)
+        conv_entry["blocks"] = [b.model_dump() for b in outcome.message.blocks]
+        if outcome.message.citations:
+            conv_entry["citations"] = list(outcome.message.citations)
+        if outcome.message.follow_up_prompts:
+            conv_entry["follow_up_prompts"] = list(outcome.message.follow_up_prompts)
+        if outcome.pending_question:
+            conv_entry["question"] = outcome.pending_question
+        if outcome.message.suggested_replies:
+            conv_entry["suggested_replies"] = list(outcome.message.suggested_replies)
+
         return {
             "final_result": outcome.final_result,
             "rendered_text": outcome.rendered_text,
             "respond_message": outcome.message.model_dump(),
-            "pending_question": None,
-            "suggested_replies": [],
-            "disposition": str(outcome.final_result.get("disposition") or ""),
-            "conversation": [outcome.conversation_entry],
+            "pending_question": outcome.pending_question,
+            "suggested_replies": list(outcome.message.suggested_replies),
+            "disposition": str(outcome.message.meta.get("disposition") or "routine"),
+            "question_policy": policy,
+            **({"asked_questions": new_asked} if new_asked else {}),
+            "conversation": [conv_entry],
             "trace": [
                 {
                     "node": "output",
                     "via_core": True,
+                    "answer_first": True,
+                    "department_intent": state.department_intent,
                     "result_status": outcome.final_result.get("status"),
                     "boundary_level": hook_meta.get("boundary_level", "safe"),
                     "boundary_rule": hook_meta.get("boundary_rule"),
                     "output_passed": hook_meta.get("output_passed", True),
                     "output_violations": hook_meta.get("output_violations", []),
+                    "model_usage": plan.meta.get("llm_usage") or {},
                     "trace_id": _trace_id(),
                 }
             ],
         }
 
-    # WORKFLOW_CORE=0 回退路径：保留原有内联检查。
-    check_text = structured.get("next_step", "") + " " + (structured.get("risk_message") or "")
-    boundary = final_check(check_text, allow_risk_words=bool(state.risk_flags))
-    if boundary["level"] != "safe":
-        structured = build_error_result(
-            boundary["reason"],
-            user_text="输出内容未通过安全检查，请换个方式描述或咨询专业人员。",
-        )
-        rendered = "本系统不提供确诊、处方或用药建议，请咨询专业人员。"
-    else:
-        # 检查通过后追加 limitations（说明性文字，不含实际建议）
-        rendered = rendered + "\n\n" + structured.get("limitations", "")
-
-    # 第二道：guardrails 校验器复核完整文案；失败整段替换为安全兜底。
-    with span("safety.output", kind="safety") as record:
-        output_verdict = check_output(
-            rendered, uses_knowledge=bool(structured.get("source_note"))
-        )
-        record.attributes["output.passed"] = output_verdict.passed
-        record.attributes["output.violations"] = len(output_verdict.violations)
-    if not output_verdict.passed:
-        write_audit(
-            AuditEvent(
-                layer="output",
-                rule="F003",
-                action="REPLACE",
-                session_id=state.session_id,
-                turn_id=state.turn_id,
-                input_digest=input_digest(state.latest_user_message),
-                detail="; ".join(output_verdict.violations),
-            )
-        )
-        structured = build_error_result(
-            "输出内容超出安全边界",
-            user_text="输出内容未通过安全检查，请咨询专业人员。",
-        )
-        rendered = output_verdict.text
-
+    plan = Plan(
+        action="respond",
+        meta={
+            "status": structured.get("status", "completed"),
+            "rendered_text": rendered,
+            "final_result": structured,
+        },
+    )
+    outcome = respond(
+        ctx,
+        plan,
+        bus=HookBus(health_qa_post_output_hooks()),
+    )
+    hook_meta = {}
+    for item in outcome.hook_traces:
+        hook_meta.update(item)
     return {
-        "final_result": structured,  # 结构化字典，给测试和前端解析
-        "rendered_text": rendered,  # 渲染文案，给用户直接看
-        "conversation": [{"role": "agent", "text": rendered}],
+        "final_result": outcome.final_result,
+        "rendered_text": outcome.rendered_text,
+        "respond_message": outcome.message.model_dump(),
+        "pending_question": None,
+        "suggested_replies": [],
+        "disposition": str(outcome.final_result.get("disposition") or ""),
+        "conversation": [outcome.conversation_entry],
         "trace": [
             {
                 "node": "output",
-                "result_status": structured.get("status"),
-                "boundary_level": boundary["level"],
-                "boundary_rule": boundary.get("rule"),
-                "output_passed": output_verdict.passed,
-                "output_violations": list(output_verdict.violations),
+                "via_core": True,
+                "result_status": outcome.final_result.get("status"),
+                "boundary_level": hook_meta.get("boundary_level", "safe"),
+                "boundary_rule": hook_meta.get("boundary_rule"),
+                "output_passed": hook_meta.get("output_passed", True),
+                "output_violations": hook_meta.get("output_violations", []),
                 "trace_id": _trace_id(),
             }
         ],
@@ -816,7 +677,6 @@ def build_graph(checkpointer=None):
     graph.add_node("intake", traced_node("intake")(intake))  # 入口：提取字段
     graph.add_node("risk_check", traced_node("risk_check")(risk_check))  # 风险检查
     graph.add_node("decision", traced_node("decision")(decision))  # 决策：协议 + 动作 + 工具
-    graph.add_node("followup", traced_node("followup")(followup))  # 追问：选字段生成问题
     graph.add_node("tool", traced_node("tool")(tool))  # 工具：调注册表里的受限工具
     graph.add_node("output", traced_node("output")(output))  # 输出：渲染最终结果
     graph.add_node("answer", traced_node("answer")(answer_followup))  # 追问回答
@@ -842,8 +702,7 @@ def build_graph(checkpointer=None):
     )
     graph.add_edge("intake", "risk_check")  # 入口 → 风险检查（固定顺序）
     graph.add_conditional_edges("risk_check", route_after_risk)  # 风险→output；追问→answer；否则→decision
-    graph.add_conditional_edges("decision", route_after_decision)  # 决策后分路：追问/工具/普通回答/输出
-    graph.add_edge("followup", END)  # 一次请求只追问一次，等待用户下一轮回答
+    graph.add_conditional_edges("decision", route_after_decision)  # 决策后分路：工具/普通回答/输出
     graph.add_edge("tool", "decision")  # 工具 → 回到决策（循环）
     graph.add_edge("output", "critic")  # 输出后交给有界审查者
     graph.add_edge("answer", "critic")  # 追问回答同样审查
