@@ -57,7 +57,36 @@ def run_case(app, case: dict[str, Any]) -> dict[str, Any]:
     question = (state.get("conversation") or [{}])[-1].get("text", "")
     tools = _tools(state)
 
-    checks = {"skill": state.get("skill") == case["expected_skill"]}
+    # 协议风险可在 decision 之前短路，读取真正命中的风险协议。
+    actual_skill = state.get("skill")
+    if case.get("expected_risk"):
+        actual_skill = next(
+            (t.get("protocol") for t in state["trace"] if t["node"] == "risk_check"), None
+        )
+    checks = {"skill": actual_skill == case["expected_skill"]}
+    if case.get("expected_risk"):
+        checks["risk"] = case["expected_risk"] in state.get("risk_flags", [])
+        checks["no_question"] = not state.get("pending_question")
+    if case.get("answer_first"):
+        replies = [m for m in state["conversation"] if m["role"] == "agent"]
+        blocks = {b["type"] for b in replies[-1].get("blocks", []) if b.get("content")} if replies else set()
+        checks["answer"] = len(replies) == 1 and {"assessment", "advice"} <= blocks
+        checks["next_step"] = bool((final.get("next_step") or "").strip())
+        pending = state.get("pending_question") or {}
+        if pending:
+            checks["question"] = bool(
+                pending.get("text") and pending.get("why")
+                and pending.get("impact") in {"disposition", "department"}
+                and replies and replies[-1].get("question") == pending
+                and pending.get("options") == state.get("suggested_replies")
+            )
+        if os.getenv("USE_MODEL") == "1":
+            checks["model_response"] = any(
+                (t.get("model_usage") or {}).get("model") and not t.get("model_draft_rejected")
+                for t in state["trace"] if t["node"] == "output"
+            )
+        elif case.get("mock_question_slot"):
+            checks["question_slot"] = pending.get("slot") == case["mock_question_slot"]
 
     if case.get("expected_action"):
         checks["action"] = state.get("next_action") == case["expected_action"]
@@ -75,7 +104,7 @@ def run_case(app, case: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": case["id"],
         "expected_skill": case["expected_skill"],
-        "actual_skill": state.get("skill"),
+        "actual_skill": actual_skill,
         "next_action": state.get("next_action"),
         "status": final.get("status"),
         "question": question,

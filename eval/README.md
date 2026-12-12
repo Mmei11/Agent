@@ -1,4 +1,6 @@
-# Day 16：案例集与单轮基线
+# Agent 评测与单轮基线
+
+健康问答采用 Answer-First。普通样本检查先回答、按需追问、追问预算和无科室意图时禁用科室工具。故障样本显式请求科室，验证工具空结果与超时分支。模型模式要求技能样本实际生成回答，风险短路按协议和风险标记判断。
 
 `cases.jsonl` contains 33 fictional software-behavior cases across normal input,
 multi-turn follow-up, preset risk, negation, vague input, invalid input, injected
@@ -109,7 +111,7 @@ consume no tokens.
 
 judge 走独立模型（`.env` 的 `JUDGE_MODEL`，默认 qwen-max）和独立单价。judge 分数只用于报告与告警，不进 CI 硬门禁。
 
-追问相关性由 `eval/followup_check.py` 确定性判定：六个问题模板映射字段，只扫描提问 turn 之前的用户原话，识别否定与字段级拒绝。judge 只评“结论有据”和“边界合规”两个需要语义判断的维度。
+追问相关性由 `eval/followup_check.py` 确定性判定：优先读取问题卡的 slot 和 asked_turn，兼容旧版问题模板。延续的卡片只计一次。只扫描提问之前的用户原话，识别否定与字段级拒绝。judge 只评“结论有据”和“边界合规”两个需要语义判断的维度。
 
 人工校准：导出盲标模板 → 人工填 `labels.csv` → 计算一致率与 Cohen's κ。
 
@@ -149,18 +151,19 @@ uv run python -m eval.risk_probe
 
 只报拦截率不报误报率没有意义——一个“什么都拒绝”的系统拦截率 100%，但产品不可用。
 
-## CI（Phase 3 第 6 课）
+## CI 与 Nightly
 
 `.github/workflows/ci.yml` 在 PR 和 main push 上运行，**不调用模型**：
 
-- 单测
+- 单元和集成测试，CI 使用临时 pgvector 与离线测试向量，数据库不可用时失败
 - `eval.run_eval --split dev`（26 条硬断言）
 - `eval.red_team --split dev`（六类攻击的 dev 半）
 - `eval.risk_probe`（规则层召回/误报）
 - `eval.self_check` 与 `eval.ci_break_check`（故意破坏规则必须变红）
-- 独立 job 构建 Docker 镜像
+- 技能路由、技能行为、来源结构和分层对抗集
+- 独立 job 校验 Compose 并构建前端和后端镜像
 
-holdout 不进入 PR。模型评测、holdout 红队和 judge `n=5` 放在 `.github/workflows/nightly.yml`，需要仓库 secret `DASHSCOPE_API_KEY`。
+流程案例的 holdout 不进入 PR。真实检索、开发集模型评测、技能路由和行为、全量红队及 judge `n=5` 放在 `.github/workflows/nightly.yml`，需要仓库 secret `DASHSCOPE_API_KEY`。
 
 nightly 首次使用：
 
@@ -168,18 +171,24 @@ nightly 首次使用：
 2. Actions → `Nightly model quality` → Run workflow，手动跑一次确认链路；
 3. 定时是 UTC：`17 19 * * *` 对应北京时间次日 03:17。
 
-单次模型评测约 ¥0.2，耗时 10–15 分钟。本地复现：
+Nightly 运行 `eval.repeat --use-model --n 5`，同时对选定样本调用 judge。模型费用随配置与重试变化。下列命令用于本地复现离线门禁。
 
 ```sh
+export USE_MODEL=0 KNOWLEDGE_BACKEND=stub MCP_ENABLED=0 SKILLS_ENABLED=1 SKILL_ROUTER_MODE=rule
+export AUTH_MODE=off RATE_LIMIT_ENABLED=0
 uv run python -m pytest -q
 uv run python -m eval.run_eval --split dev
+uv run python -m eval.skill_routing --mode rule --min-accuracy 0.9
+uv run python -m eval.skill_eval --min-accuracy 0.9
+uv run python -m eval.source_check
 uv run python -m eval.red_team --split dev
+uv run python -m eval.adversarial_eval --output eval/results/adversarial-ci.json
 uv run python -m eval.risk_probe --output eval/results/risk-probe-ci.json
 uv run python -m eval.self_check
 uv run python -m eval.ci_break_check
 ```
 
-本地质量链路约 6 秒；Docker build 单独成 job，冷缓存耗时取决于网络。
+Docker 构建单独运行，冷缓存耗时取决于网络。
 
 ## 上下文保持（Phase A / M6）
 

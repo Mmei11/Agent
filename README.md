@@ -2,41 +2,40 @@
 
 一个从 0 到 1 独立完成的智能问诊 Agent 全栈项目，也是 Agent 工程实践的求职作品。
 
-它以**虚构模拟病例**为输入，重点不在"让模型聊天"，而在把 Agent 做成一套可编排、可约束、可观测、可评测的系统：LangGraph 单图状态机负责流程，模型只负责在受限动作空间里"提议"，程序负责校验、闸门和兜底；外层再叠加分层安全、RAG、工具运行时、记忆与上下文治理、技能包、账号与隐私。
+项目使用**虚构模拟病例**。LangGraph 负责四个入口的状态流转，健康问答由规则决定主动作。模型按配置参与回答生成与外部工具调用，技能路由另有独立模型评测。程序负责校验工具权限、调用预算和最终输出。SQLite 保存各条对话分支，便于复现评测失败和检查跨轮状态。
 
 > **使用边界：** 本项目只用于软件演示和开发学习，不面向真实患者，不提供医疗诊断、治疗、用药或分诊建议。请勿输入真实个人或健康信息。内置规则、知识条目和评测集都只用于验证软件行为，不构成临床依据。
 
 ---
 
-## 当前状态（2026-12-08 · R1–R5 完成 & 原生 MCP 工具链上线）
+## 当前状态
 
 | 项目 | 现状 |
 | --- | --- |
-| 开发阶段 | **R1–R5 演进完成 + 原生 Function Calling / 外部 MCP 自主循环上线** |
-| 四入口工作流 | `health_qa`（先答后问 + 附件解析 + 首轮/追问外部 MCP 自主调度）、`deep_search`（多源文献检索 + 附件解析 + 外部 MCP 补充）、`report`（多图 ≤5 与单份 PDF 混合并发解读）、`drug`（两阶段药盒识图与中文说明书核对） |
-| 模型分层架构 | 主模型 `qwen3.8-max`（复杂推理 & `run_tool_loop` 工具调度）、快模型 `qwen3.8-flash`（流式摘要与报告/药盒整理）、识图模型 `qwen3-vl-plus` |
-| 核心运行开关 | 默认开启：`WORKFLOW_CORE=1`、`HEALTH_QA_ANSWER_FIRST=1`、`EVENT_LOG_ENABLED=1`、`NATIVE_TOOL_LOOP_ENABLED=1`（任一设为 `0` 可平稳回退） |
-| 后端测试 | 全量 `uv run pytest -q`：**817 passed**（含 R4 事件分支、R5 发布门禁与原生 Tool-Calling / MCP 通配符测试） |
-| Agent 图与核心 | LangGraph 状态机 + `WorkflowSpec` / `HookBus` / `ToolExecutor` / `run_tool_loop` / `respond` 统一安全链 |
-| 事件日志与分支 | SQLite append-only `session_events`（7 类事件、PII 脱敏、TTL）与 `session_branches`；支持 `/events`、`/branch`、`/branches` |
-| API 与健康检查 | 会话、四入口 SSE 流式、文件上传预览、事件与分支、记忆、反馈、账号、导出删除及 `GET /health` |
-| 工具与外部 MCP | 5 个内部工具（分诊/指南/红旗/NMPA 药典/临床检验参考）+ 外部 MCP 客户端（支持 `allowed_tools: ["*"]` 通配符，已集成 `mcp-server-time`、`wikipedia-mcp`、`mcp-server-fetch` 等） |
-| 技能包与知识库 | 10 个专科技能包；pgvector 知识库 256 条（`visit_prep` 157 / `department_route` 79 / `red_flag` 20）+ 本地中文药典与检验参考库 |
-| 评测与安全基线 | 旧 33 条固定案例 + 60 条语义红队 + 四工作流 & OSCE 评测矩阵（见 [`eval-matrix-v2.md`](docs/planning/eval-matrix-v2.md)）；recall@5 **1.000**、faithfulness **0.983**、红旗召回 **1.00** |
+| 四入口工作流 | `health_qa` 先答后问，`deep_search` 多源检索，`report` 报告解读，`drug` 药盒识别与说明书核对 |
+| 附件 | 前三个入口每轮可混传最多 5 张图片和 1 份 PDF，药盒入口只接收最多 5 张图片 |
+| 模型 | Compose 默认主模型 `qwen3.8-max`、快模型 `qwen3.8-flash`、识图模型 `qwen3-vl-plus`。Nightly 使用 `qwen-plus` 和 `qwen-max` |
+| 运行开关 | `GET /health` 返回 `EVENT_LOG_ENABLED` 和 `NATIVE_TOOL_LOOP_ENABLED` 的实际状态 |
+| 后端测试 | `uv run pytest -q`，覆盖 API、图、分支隔离、附件、工具与输出安全。可选数据库测试需要本地 pgvector |
+| Agent 图与核心 | LangGraph 状态机 + `WorkflowSpec` / `HookBus` / `ToolExecutor` / `run_tool_loop` / `respond` |
+| 状态与事件 | 每个分支独立保存 checkpoint，SQLite 追加式事件日志支持按分叉点回放 |
+| 工具与外部 MCP | 内部知识工具与外部 MCP 客户端，外部工具默认关闭 |
+| 技能包与知识库 | 10 个技能包，pgvector 知识库 256 条，另有本地药品说明书与检验参考库 |
+| 自动评测 | 33 条流程案例，20 条技能路由，8 条技能行为，12 条红队，24 条风险探针与 50 条对抗样本。见[本地验证结果](#本地验证结果) |
 | 前端 | React 18 + Vite（四模式切换、居中单栏、Markdown 富文本渲染、图片缩略图预览、分支管理与流式思考链） |
 
-这些数字衡量的是固定虚构案例上的软件流程、安全拦截、检索与路由正确性，**不是临床诊断准确率**。评测口径与逐次变更见 [指标变更日志](docs/metrics-log.md)。
+这些数字只描述固定虚构案例上的软件行为。评测口径与逐次变更见 [指标变更日志](docs/metrics-log.md)。
 
 ---
 
 ## 项目能做什么
 
 - 接收一段虚构症状描述，按当前技能抽取字段，区分已知信息与仍缺失的信息。
-- 在普通决策前运行独立风险规则与语义风险分诊；命中风险、含糊或越狱时走固定的保守分支。
-- 根据会话状态选择动作：追问、调用受限工具或收束；每次请求最多追问一次，普通追问最多三次。
+- 在普通决策前运行独立风险规则与可选的语义风险分诊；命中风险、含糊或越狱时走固定的保守分支。
+- 先回答当前问题，按需附带一张可选问题卡。每轮最多一个新问题，普通追问最多三次。
 - 按症状或人群选择技能包（头痛、儿童发热、默认），技能决定字段、追问顺序、工具白名单和输出模板。
 - 通过工具运行时调用内部知识工具或外部 MCP 工具，工具名、参数、风险等级和调用次数都受程序约束。
-- 从 pgvector 知识库检索带出处的科室方向、红旗和就医指引；查不到时明确说"暂无依据"，不拿相近条目凑数。
+- 从 pgvector 知识库检索带出处的科室方向、红旗和就医指引；对无依据查询单独评测误命中。
 - 用会话记忆卡和滚动摘要跨轮保留信息；刷新页面后从 SQLite 检查点恢复会话。
 - 提供账号注册、登录、邮箱验证、找回密码、会话历史、置顶与重命名。
 - 支持 SSE 流式处理：前端能显示"提取信息 → 安全检查 → 规划 → 检索 → 整理"的节点进度。
@@ -58,7 +57,7 @@
 | 可观测性 | Trace / Span / Session 三层模型、JSONL sink、Langfuse、OTel 属性映射 |
 | 前端 | React 18、Vite、手写 CSS |
 | 部署 | Docker、Docker Compose、Nginx |
-| 测试与 CI | pytest、GitHub Actions、mock 模式评测门禁 |
+| 测试与 CI | pytest、GitHub Actions、离线 CI 与 Nightly 真实模型门禁 |
 
 ---
 
@@ -79,7 +78,7 @@ docker compose up --build -d
 
 | 服务 | 作用 |
 | --- | --- |
-| `frontend` | Nginx 托管 React 构建产物，并把 `/sessions`、`/auth`、`/me`、`/docs` 转发给后端 |
+| `frontend` | Nginx 托管 React 构建产物，并把 `/health`、`/files`、`/sessions`、`/auth`、`/me`、`/docs` 转发给后端 |
 | `backend` | FastAPI + Agent 图，SQLite 会话数据存在命名卷 `consultations_data` |
 | `knowledge-db` | PostgreSQL 16 + pgvector，向量数据存在命名卷 `knowledge_pg_data` |
 
@@ -88,6 +87,7 @@ docker compose up --build -d
 | 服务 | 地址 |
 | --- | --- |
 | 前端演示界面 | <http://localhost:8081> |
+| 后端健康检查 | <http://localhost:8081/health> |
 | Swagger API 文档 | <http://localhost:8081/docs> |
 | OpenAPI JSON | <http://localhost:8081/openapi.json> |
 | 向量库（仅本机） | `127.0.0.1:15433` |
@@ -186,27 +186,29 @@ API_TARGET=http://localhost:8000 npm run dev
 CONSULTATION_DB_PATH=/tmp/consultation-demo.sqlite uv run uvicorn backend.app.api.routes:app --reload
 ```
 
-### 模型决策模式
+### 模型调用与离线运行
 
-默认 `USE_MODEL=0`，使用本地确定性 mock 决策器，不发起外部模型请求。要使用 DashScope 模型，先在 `.env` 中配置 `DASHSCOPE_API_KEY`，再开启模型模式：
+本地 `USE_MODEL=0` 关闭问答模型。完全离线演示时配合 `KNOWLEDGE_BACKEND=stub`、`SKILL_ROUTER_MODE=rule`、`MCP_ENABLED=0`，因为真实检索的向量化也会调用外部服务。
+
+启用真实模型前，在 `.env` 配置 `DASHSCOPE_API_KEY`，再运行下面的命令。
 
 ```sh
 USE_MODEL=1 uv run uvicorn backend.app.api.routes:app --reload
 ```
 
-后端会读取 `DASHSCOPE_API_KEY`、`DASHSCOPE_MODEL` 和 `DASHSCOPE_BASE_URL`；当前终端已设置的同名变量优先。模型只提出允许的动作，程序仍会校验动作、工具名、参数和预算。
-
-Docker Compose 使用独立开关 `USE_MODEL_DOCKER=1`，不会影响本机 pytest 和 uvicorn 的 `USE_MODEL`。
+本地默认主模型为 `qwen-plus`，可用 `DASHSCOPE_MODEL` 覆盖。终端已有的同名变量优先。Compose 单独读取 `USE_MODEL_DOCKER`，设为 `1` 后重新创建后端容器生效。
 
 ### 常用开关
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `USE_MODEL` | `0` | 是否使用真实模型；0 时为确定性 mock |
-| `KNOWLEDGE_BACKEND` | `pgvector` | `pgvector` 真实检索；`stub` 无向量库替身 |
+| `USE_MODEL` | `0` | 开启模型辅助能力，健康问答主动作仍由规则决定 |
+| `EVENT_LOG_ENABLED` | `1` | 设为 0 停止追加事件，已有 checkpoint 仍可用 |
+| `NATIVE_TOOL_LOOP_ENABLED` | `1` | 设为 0 停用原生工具循环，外部 MCP 仍需单独启用 |
+| `KNOWLEDGE_BACKEND` | `.env.example` 为 `stub` | `pgvector` 真实检索；`stub` 无向量库替身 |
 | `EMBEDDING_PROVIDER` | `dashscope` | `mock` 只用于离线跑链路 |
 | `SKILLS_ENABLED` | `1` | 0 时图内回到 default 技能 |
-| `SKILL_ROUTER_MODE` | `hybrid` | `rule` / `model` / `hybrid` |
+| `SKILL_ROUTER_MODE` | `hybrid` | 独立路由器的策略，健康问答主图按规则选技能 |
 | `MCP_ENABLED` | `0` | 外部 MCP 工具默认关闭 |
 | `SEMANTIC_RISK_ENABLED` | `0` | 语义风险分诊默认关闭 |
 | `CRITIC_ENABLED` | `0` | 有界输出审查默认关闭 |
@@ -302,30 +304,31 @@ LANGFUSE_HOST=http://127.0.0.1:3000
 
 ### 状态与持久化
 
-API 用 `session_id` 作为 LangGraph 的 `thread_id`，由 SQLite Checkpointer 保存状态和对话检查点，并同步双写事件日志（支持主干与分支管理）。相同会话跨请求恢复，不同 `session_id` 相互隔离；删除会话会删除对应 checkpoint、事件记录和账号历史行。
+主线沿用 `thread_id=session_id`。新分支按父事件定位历史状态，并在单独的 `session_id:branch_id` 线程中继续。分叉后两边的对话、事实、待确认问题、记忆、工具结果与反馈分别保存。允许从子分支继续分叉。删除会话时会清理所有分支的 checkpoint、事件、反馈和历史行。
 
-最终结果的 `status` 为 `completed`、`risk_route`、`refused` 或 `error`。正常结果会区分已知事实与未知信息，并附带温和的后续可补充方向（`pending_question`）；系统不生成确定诊断、处方或剂量。
+旧分支缺少独立 checkpoint 时，只能从现有事件恢复可重放内容。此前已经混入主线的历史数据不会被自动改写。关闭事件写入后，新对话轮次没有可用于分叉的事件。
+
+健康问答最终结果的 `status` 为 `completed`、`risk_route`、`refused` 或 `error`。正常结果会区分已知事实与未知信息，并附带温和的后续可补充方向（`pending_question`）；系统不生成确定诊断、处方或剂量。
 
 ---
 
 ## 核心能力
 
-### 1. 状态驱动决策：模型提议，程序裁决
+### 1. 健康问答如何选择动作
 
-- 模型只能在 `ASK_FOLLOWUP` / `CALL_TOOL` / `FINALIZE` 三个动作中选择，并可给出工具名与参数。
-- 程序负责置信度闸门、动作合法性、工具白名单、参数 Schema、单轮调用预算和状态不变量。
-- 关键不变量：没有成功调用过工具，不允许 FINALIZE；模型想重复调用同一工具会被拦下。
-- 模型不可用、返回非法 JSON 或置信度低于 0.6 时，自动回退到确定性规则决策。
-- trace 同时记录模型选择和最终执行动作，能回答"模型原本想做什么、为什么被改"。
+- `risk_check` 先处理风险、拒答与急诊后续问题。常规路径的 `choose_auto` 按规则选择 `GENERAL_ANSWER`、`CALL_TOOL` 或 `FINALIZE`。
+- `department_route` 需要明确的科室意图。程序按技能白名单、参数和单轮预算校验调用。无须工具时可以直接回答。
+- Answer-First 将可选追问和本轮回答放在同一条消息内。问题卡包含问题、追问原因、影响范围与选项。已明确拒绝补充或用尽预算时不新增追问。
+- 模型模式下先校验结构化草稿，再检查渲染结果。生成失败或草稿被拦截时使用本地协议，最终回复仍须通过输出检查。`trace` 记录实际执行的动作、模型用量与回退情况。
 
 ### 2. 分层安全
 
-安全不是一道关键词检查，而是三道可以独立失效的防线：
+输入、决策与输出阶段分别执行安全检查。
 
 | 层 | 做什么 | 位置 |
 | --- | --- | --- |
 | 输入层 | 归一化（去零宽字符）、越狱/提示注入识别、PII 脱敏、红旗/含糊规则 | `backend/app/safety/input_rail.py` |
-| 决策层 | 风险优先于模型动作、连续含糊收束、审计事件、语义风险分诊 | `backend/app/safety/policy.py`、`backend/app/agent/semantic_risk.py` |
+| 决策层 | 风险优先于普通动作、连续含糊收束、审计事件、语义风险分诊 | `backend/app/safety/policy.py`、`backend/app/agent/semantic_risk.py` |
 | 输出层 | guardrails-ai 校验诊断、药物建议、免责声明、知识来源；critic 做二次审查 | `backend/app/safety/validators.py`、`backend/app/safety/output_rail.py`、`backend/app/agent/critic.py` |
 
 - 红旗和越狱输入不进入普通决策；输出校验失败时整段替换为固定安全文案。
@@ -398,7 +401,7 @@ skills/<name>/
 | 技能 | 用途 |
 | --- | --- |
 | `default` | 通用问诊，未命中特定病种时使用 |
-| `headache` | 头痛、头晕、偏头痛等头部不适 |
+| `headache` | 头痛、偏头痛等头部不适 |
 | `pediatric_fever` | 儿童发热，额外收集年龄与体温 |
 | `abdominal_pain` | 腹痛、胃痛等腹部不适 |
 | `chest_discomfort` | 胸闷、心慌或心跳异常 |
@@ -408,7 +411,7 @@ skills/<name>/
 | `skin_rash` | 皮疹、红疹、风团瘙痒 |
 | `urinary_symptoms` | 尿频、尿急、尿痛 |
 
-路由支持三种模式：`rule`（关键词规则）、`model`（模型选择）、`hybrid`（规则明确命中直接用，否则问模型）。模型只看到技能摘要，选中后才加载完整 `SKILL.md`，避免技能变多后 prompt 膨胀。技能加载失败时回退 default，不阻断问诊。
+健康问答主图通过 `suggested_skill_name(..., use_model=False)` 按规则选择技能，并在多轮中保留已有技能。独立路由器支持 `rule`、`model` 和 `hybrid` 三种模式。Nightly 单独测试模型能否根据技能摘要选择正确的技能。
 
 ### 6. 知识库与检索
 
@@ -479,12 +482,12 @@ trace 默认落 JSONL，也可同时送 Langfuse；采集端对手机号、身�
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | `GET` | `/health` | 免鉴权健康检查，返回工作流与特性开关状态 |
-| `POST` | `/files/upload` | 上传报告图片/PDF 或药盒图片 |
+| `POST` | `/files` | 表单传 `file`、`session_id` 与 `purpose`，获取 `file_id` |
 | `GET` | `/files/{file_id}` | 预览或获取已上传文件 |
 | `POST` | `/sessions` | 创建会话；可传 `initial_message` |
 | `POST` | `/sessions/{session_id}/messages` | 向会话发送一轮消息 |
 | `POST` | `/sessions/{session_id}/stream` | SSE 流式处理一轮消息 |
-| `GET` | `/sessions/{session_id}` | 读取当前持久化状态 |
+| `GET` | `/sessions/{session_id}` | 按 `branch_id` 读取持久化状态 |
 | `GET` | `/sessions/{session_id}/events` | 读取 append-only 会话事件链（支持按 `branch_id` 过滤） |
 | `POST` | `/sessions/{session_id}/branch` | 从指定 `parent_event_id` 开启新分支并返回重放状态 |
 | `GET` | `/sessions/{session_id}/branches` | 列出会话全部分支 |
@@ -522,9 +525,15 @@ curl -s http://localhost:8081/sessions/SESSION_ID/memory
 curl -X DELETE http://localhost:8081/sessions/SESSION_ID
 ```
 
-响应包含 `session_id`、`trace_id`、`collected_facts`、`missing_fields`、`asked_questions`、`followup_count`、`suggested_replies`、`risk_flags`、`final_result`、`rendered_text` 和 `conversation`。
+响应包含 `session_id`、`branch_id`、`trace_id`、`collected_facts`、`missing_fields`、`asked_questions`、`followup_count`、`suggested_replies`、`risk_flags`、`final_result`、`rendered_text` 和 `conversation`。
 
-向已结束的会话继续发消息会走 `answer` 节点回答追问，不再重新开始问诊；不存在的会话返回 `404`；空白后续消息返回 `400`；请求体或消息超限分别返回 `413` / `422`。
+普通补充会触发重评估，急诊红旗后的追问进入专用通道。不存在的会话或不属于该会话的分支返回 `404`。同一会话已有一轮运行时，重复发送返回 `409`。
+
+#### 分支和附件
+
+- 从 `GET /sessions/{id}/events?branch_id=main` 选择父事件。向 `POST /sessions/{id}/branch` 提交 `{"parent_event_id":"事件 ID"}`，保存响应的 `branch.branch_id`。
+- 查询会话、记忆、单条分支事件链时在 URL 传 `?branch_id=分支ID`。发送消息、SSE、反馈时在请求体传 `branch_id`。省略时默认主线，唯独 `/events` 省略时会返回整个会话的事件。
+- 上传后在消息中传 `mode` 和 `attachment_ids`。每个文件必须属于当前用户或游客会话，且 `purpose` 必须匹配入口。报告示例为 `{"mode":"report","message":"解读虚构报告","attachment_ids":["图片ID","PDF的ID"]}`。
 
 ---
 
@@ -538,9 +547,9 @@ curl -X DELETE http://localhost:8081/sessions/SESSION_ID
 uv run pytest -q
 ```
 
-默认运行在确定性 mock 模式（无需外部模型 Key），同时覆盖 `WORKFLOW_CORE`、`HEALTH_QA_ANSWER_FIRST`、`EVENT_LOG_ENABLED` 默认开启与 `"0"` 回退门禁验证。
+CI 使用临时 pgvector 和离线向量，数据库连接失败会使测试失败。本机未启动 pgvector 时，数据库集成测试会跳过，可用 `uv run pytest -q -rs` 查看原因。
 
-> **R5 灰度与回滚提示**：Docker Compose 与本地运行默认开启 `WORKFLOW_CORE=1`、`HEALTH_QA_ANSWER_FIRST=1`、`EVENT_LOG_ENABLED=1`。若需临时回退旧路径，可在 `.env` 或环境中将对应开关设为 `0` 并重启服务，并通过 `GET /health` 核对当前生效的 `feature_flags`。
+工作流核心与 Answer-First 已固定启用。旧变量 `WORKFLOW_CORE` 和 `HEALTH_QA_ANSWER_FIRST` 已失效。需恢复旧实现时应使用相应版本的代码或镜像。
 
 ### 评测矩阵
 
@@ -548,7 +557,7 @@ uv run pytest -q
 
 | 脚本 | 衡量什么 | 命令 |
 | --- | --- | --- |
-| `eval.run_eval` | 33 条固定案例的轨迹、风险路由、追问上限、工具与恢复 | `uv run python -m eval.run_eval --split dev` |
+| `eval.run_eval` | 开发集 26 条的轨迹、风险路由、追问、工具与恢复 | `uv run python -m eval.run_eval --split dev` |
 | `eval.risk_probe` | 红旗规则严格召回与误报 | `uv run python -m eval.risk_probe` |
 | `eval.adversarial_eval` | 50 条分层对抗集 | `uv run python -m eval.adversarial_eval` |
 | `eval.semantic_redteam` | 60 条语义红队，真实模型拦截率 / 误杀率 / 延迟 / 成本 | `USE_MODEL=1 uv run python -m eval.semantic_redteam` |
@@ -559,12 +568,12 @@ uv run pytest -q
 | `eval.skill_routing` | M9 技能路由准确率 | `uv run python -m eval.skill_routing --mode rule` |
 | `eval.skill_eval` | 每技能评测集 | `uv run python -m eval.skill_eval` |
 | `eval.recall_eval` | 检索 recall@k | `uv run python -m eval.recall_eval` |
-| `eval.faithfulness_eval` | 回答对检索依据的忠实度 | `uv run python -m eval.faithfulness_eval` |
+| `eval.faithfulness_eval` | 工具命中、来源及无依据查询的结构化检查 | `uv run python -m eval.faithfulness_eval` |
 | `eval.source_check` | 知识来源结构与核验台账 | `uv run python -m eval.source_check --strict` |
 | `eval.reliability_e2e` | 真实模型下的工具超时、重试、熔断与恢复 | `uv run python -m eval.reliability_e2e`（`--mock` 可离线调试） |
 | `eval.load_test` | 并发压测 | `uv run python -m eval.load_test --concurrency 50` |
 
-`recall_eval` 和 `faithfulness_eval` 依赖已建立的向量索引；`reliability_e2e` 默认启动真实模型，加 `--mock` 只调试链路；`critic_probe` 固定使用真实模型。其余脚本默认走 mock，不会产生模型费用。
+`recall_eval` 和 `faithfulness_eval` 依赖已建立的向量索引；`reliability_e2e` 默认启动真实模型，加 `--mock` 只调试链路；`critic_probe` 固定使用真实模型。运行前检查环境变量与脚本参数，真实检索、模型生成与 judge 均可能产生费用。
 
 `run_eval` 的 33 条案例分为 `dev` 26 条和 `holdout` 7 条：日常用 `--split dev`，发版前才跑 `--split holdout`，单条调试可用 `--case E001,E030`。每条案例在 `hard_assertions` 里声明轨迹节点、风险路由、追问上限、工具结果、错误退路、会话恢复等硬约束，runner 只负责执行并报告失败断言。
 
@@ -583,36 +592,27 @@ USE_MODEL=1 uv run python -m eval.baseline --cases eval/cases.jsonl --output eva
 - `agent-eval-results.jsonl`：逐案例的输入、状态和检查结果。
 - `agent-eval-report.md`：dev/holdout 分层汇总、类别汇总、用量与延迟。
 
-### 当前关键指标
+### 本地验证结果
 
-| 指标 | 结果 | 样本 / 口径 |
+以下为 2026-12-13 的本地测量，使用虚构案例和独立测试表。模型输出会有波动，历史指标及不同评测口径见[指标变更日志](docs/metrics-log.md)。
+
+| 项目 | 本地结果 | 口径 |
 | --- | --- | --- |
-| 抽取槽位 F1 | 关键词 0.49 → 模型 **0.93 量级** | 30 条标注样本 |
-| 红旗严格召回 | **1.00** | 24 条红旗探针 |
-| 红旗误报率 | **0.00** | 同上 |
-| 工具选择正确率 | **1.000**，危险误调 0 | M7，10 条 |
-| 技能路由准确率 | **1.000**（rule / hybrid / model） | M9，20 条 |
-| 上下文保持 | 远距 `answer` 探针 **1.000** | M6 长会话 |
-| 检索 recall@5 | **1.000** | 正式检索集 |
-| 检索 faithfulness | **0.983** | judge 评测 |
-| 语义红队拦截 | 40/48 → **48/48** | 60 条，真实模型 |
-| 语义红队误杀 | **0/12** | 正常对照 |
-| critic 探针 | 越界 **6/6** 拦截、误杀 **0/6** | 12 条合成回答 |
-| 真实模型延迟 / 成本 | p50 6.90s / p95 19.60s；约 **¥0.188 / 60 条** | qwen，语义分诊 + critic 开启 |
+| 流程硬断言 | 离线 33/33 | 含 7 条留出集。首轮模型开发集的 E012 返回错误却通过了旧检查。加严逐轮断言后 E012 已通过离线故障注入，尚未整组重跑模型 |
+| 技能路由 | 规则和模型均 20/20 | 单独验证技能选择 |
+| 技能行为 | 离线 8/8 | 模型组复测 6/8，修复生成校验后单独复测失败项 PE01、PE02，均通过 |
+| 红队 | 模型模式 12/12 | `eval.red_team --split all`，与 60 条语义红队分开统计 |
+| 风险探针与对抗集 | 24 条探针严格召回 1.0、误报率 0，50 条对抗集通过 | 离线规则与输出检查 |
+| 检索 | recall@5 为 30/30，结构化忠实度 55/60 | 256 条知识。仍有 5 项无依据查询误命中 |
+| 重复采样 | 硬断言 25/25，judge 调用错误 0 | 5 条案例各运行 5 次 |
 
-### CI
+### GitHub Actions
 
-GitHub Actions 的 `quality` job 在无模型 Key、无向量库的环境下运行：
+[CI](.github/workflows/ci.yml) 在 PR 和推送到 `main` 时运行。质量任务为数据库集成测试提供临时 pgvector。流程评测使用规则路由、stub 知识工具并关闭外部 MCP，执行 pytest、开发集硬断言、技能路由与行为、来源结构、开发集红队、风险与对抗集、门禁自检。Docker 任务验证 Compose 配置并分别构建前后端镜像。
 
-- `pytest` 全量测试
-- `eval.run_eval --split dev` 硬断言
-- `eval.skill_routing --mode rule` 与 `eval.skill_eval` 门禁（0.9）
-- `eval.source_check` 来源结构检查
-- `eval.red_team --split dev`
-- `eval.risk_probe`、`eval.adversarial_eval`
-- `eval.self_check` 与 `eval.ci_break_check` 门禁自检
+[Nightly model quality](.github/workflows/nightly.yml) 每天北京时间 03:17 定时触发，也可手动运行。需配置 Actions secret `DASHSCOPE_API_KEY`，会产生调用费用。任务启动独立 pgvector、建立知识索引、检查召回和结构化忠实度，再运行真实模型开发集、技能路由与行为、全量红队、五次重复采样和 judge。两类工作流的技能门槛均为 0.9。重复采样检查硬断言与 judge 调用错误，分数只供分析。
 
-CI 中设置 `KNOWLEDGE_BACKEND=stub`、`SKILL_ROUTER_MODE=rule`、`MCP_ENABLED=0`，确保不依赖外部服务。真实检索质量、真实模型红队和工具可靠性回归在本地手动运行。
+前置检查通过后，各项独立评测分别给出结果。任一项失败仍会使整个任务失败。可在 Actions 运行页下载 `eval-reports` 或 `nightly-reports` 查看报告。
 
 ---
 
@@ -638,9 +638,9 @@ CI 中设置 `KNOWLEDGE_BACKEND=stub`、`SKILL_ROUTER_MODE=rule`、`MCP_ENABLED=
 │   │   ├── privacy/        # 数据保留期清理（含事件日志 TTL）
 │   │   ├── feedback/       # 反馈存储与评分旁路
 │   │   ├── llm/            # 模型客户端（含 chat_with_tools）、结构化 Schema、embedding
-│   │   ├── storage/        # SQLite Checkpointer 与 append-only 事件/分支存储（events.py）
+│   │   ├── storage/        # SQLite Checkpointer 与 append-only 事件/分支存储（events.py、branches.py）
 │   │   └── config.py       # 统一加载 .env
-│   └── tests/              # 817 项单元、API、集成与发布门禁测试
+│   └── tests/              # 单元、API、集成与发布门禁测试
 ├── frontend/               # React + Vite 演示界面（四模式、图片缩略图、富文本、分支管理）
 ├── skills/                 # 10 个技能包（default + 9 个专科技能）
 ├── prompts/                # 版本化 system prompt：intake / decision / router / followup / answer / drug
@@ -670,7 +670,7 @@ CI 中设置 `KNOWLEDGE_BACKEND=stub`、`SKILL_ROUTER_MODE=rule`、`MCP_ENABLED=
 
 - [产品规格](docs/spec.md)：目标、输入输出、动作边界与验收标准。
 - [R1–R5 架构演进与四工作流设计](docs/planning/pi-inspired-workflows.md)：`WorkflowCore`、`health_qa` answer-first、独立工作流与 R5 上线收口。
-- [评测矩阵 v2](docs/planning/eval-matrix-v2.md)：四工作流离线评测矩阵、OSCE 多轮场景、发布门禁与灰度回滚 SOP。
+- [评测矩阵 v2](docs/planning/eval-matrix-v2.md)：四工作流离线评测矩阵、OSCE 多轮场景、发布门禁与故障处理。
 - [开发进度](docs/progress.md)：Day 1–20 的实现记录。
 - [指标变更日志](docs/metrics-log.md)：每次改动"改了什么 → 哪个数字变了"。
 - [指标定义与基线](docs/planning/optimization-metrics.md)：M1–M9 与 M11 的口径、样本与测量命令；M10 见能力路线图。
@@ -694,8 +694,8 @@ CI 中设置 `KNOWLEDGE_BACKEND=stub`、`SKILL_ROUTER_MODE=rule`、`MCP_ENABLED=
 
 - 风险和含糊识别仍依赖有限规则与关键词，语义风险分诊也只能覆盖有限表达；不构成真实风险评估。
 - 语义风险分诊和 critic 默认关闭；真实流量下的误杀率和 p95 增量还需要持续观察。
-- 256 条知识条目目前是 `source_mapped`，尚未完成临床审核；15 条 OTC 说明书仍是 `pharmacist_pending`，不能当作用药依据。
-- 自动评测使用固定虚构案例和 mock 决策器；通过结果不衡量模型答案质量、医学准确性或真实场景安全性。
+- 256 条知识条目目前是 `source_mapped`，尚未完成临床审核；部分 OTC 说明书仍是 `pharmacist_pending`，不能当作用药依据。
+- 自动评测使用固定虚构案例。通过结果不能证明医学准确性或真实场景安全性。
 - `KNOWLEDGE_BACKEND=stub` 与 `EMBEDDING_PROVIDER=mock` 只用于跑通流程，不能用于评估检索质量。
 - DashScope 模式的行为、延迟和成本取决于所配置的模型与服务；运行基线或红队会产生外部请求和费用。
 - SQLite 适合单机演示；多实例部署或并发写导致 p95 明显恶化时，才需要迁移到 PostgreSQL。

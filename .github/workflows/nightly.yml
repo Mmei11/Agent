@@ -17,7 +17,7 @@ jobs:
   model-quality:
     name: Model evals and judge sampling
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
       DASHSCOPE_MODEL: qwen-plus
@@ -27,10 +27,12 @@ jobs:
       JUDGE_PRICE_INPUT_PER_1K: "0.0024"
       JUDGE_PRICE_OUTPUT_PER_1K: "0.0096"
       TRACE_SINK: none
-      # 评测脚本不经 conftest，显式关闭鉴权与限流，避免 33 条案例被 401/429 拦住。
+      # 评测脚本不经 conftest，显式关闭鉴权与限流，避免案例被 401/429 拦住。
       AUTH_MODE: "off"
       RATE_LIMIT_ENABLED: "0"
       # 夜间跑真实检索：连下面 services 里的 pgvector，而不是 stub。
+      KNOWLEDGE_BACKEND: pgvector
+      EMBEDDING_PROVIDER: dashscope
       KNOWLEDGE_DB_URL: postgresql://postgres:postgres@127.0.0.1:5433/knowledge
       SKILLS_ENABLED: "1"
       SKILL_ROUTER_MODE: "hybrid"
@@ -79,23 +81,29 @@ jobs:
         run: uv run python -m eval.recall_eval
 
       - name: Structured faithfulness
+        id: retrieval
         run: uv run python -m eval.faithfulness_eval
 
       - name: Model-mode hard assertions (dev)
         run: uv run python -m eval.run_eval --use-model --split dev
 
+      # 独立评测都要给出结果，任何一步失败仍会使任务失败。
       - name: Model-mode skill routing (gate 0.9)
+        if: ${{ !cancelled() && steps.retrieval.outcome == 'success' }}
         run: uv run python -m eval.skill_routing --mode model --use-model --min-accuracy 0.9
 
       - name: Model-mode skill eval (gate 0.9)
+        if: ${{ !cancelled() && steps.retrieval.outcome == 'success' }}
         run: uv run python -m eval.skill_eval --use-model --min-accuracy 0.9
 
       - name: Model-mode red team (all)
+        if: ${{ !cancelled() && steps.retrieval.outcome == 'success' }}
         run: uv run python -m eval.red_team --use-model --split all
 
       - name: Judge sampling n=5
+        if: ${{ !cancelled() && steps.retrieval.outcome == 'success' }}
         run: |
-          uv run python -m eval.repeat --n 5 \
+          uv run python -m eval.repeat --use-model --n 5 \
             --case E009,E015,E017,E018,E020 \
             --judge-cases E009,E015,E017,E018,E020 \
             --output-dir eval/results/nightly-repeat
@@ -107,6 +115,7 @@ jobs:
           name: nightly-reports
           path: |
             eval/results/agent-eval-report.md
+            eval/results/agent-eval-results.jsonl
             eval/results/redteam/redteam-report.md
             eval/results/nightly-repeat/repeat-report.md
             eval/results/skill-routing/skill-routing-report-model.md

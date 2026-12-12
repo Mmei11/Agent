@@ -33,7 +33,7 @@
 
   <!-- 区域底框 2：health_qa 核心主干 -->
   <rect x="260" y="294" width="1140" height="476" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="278" y="318" font-size="12" font-weight="700" fill="#1d4ed8">health_qa 健康问答核心状态机（LangGraph · R2 Answer-First + WORKFLOW_CORE）</text>
+  <text x="278" y="318" font-size="12" font-weight="700" fill="#1d4ed8">health_qa 健康问答核心状态机（LangGraph · R2 Answer-First + HookBus）</text>
 
   <!-- 左侧入口层 -->
   <rect x="40" y="240" width="180" height="72" rx="10" fill="#1e293b" filter="url(#shadow)"/>
@@ -156,7 +156,7 @@
 
   <!-- output 节点 (主输出) -->
   <rect x="850" y="622" width="380" height="128" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2" filter="url(#shadow)"/>
-  <text x="866" y="646" font-size="14" font-weight="700" fill="#1e3a8a">output（R2 Answer-First &amp; WORKFLOW_CORE）</text>
+  <text x="866" y="646" font-size="14" font-weight="700" fill="#1e3a8a">output（R2 Answer-First &amp; HookBus）</text>
   <text x="866" y="667" font-size="11" fill="#1e40af">① 原生工具循环 (Native Tool Loop)：按需多轮调外部 MCP</text>
   <text x="878" y="683" font-size="10.5" fill="#3b82f6">(external_hospital_mcp / time_mcp / web_fetch_mcp / wiki_mcp)</text>
   <text x="866" y="702" font-size="11" fill="#1e40af">② Plan → Respond：流式生成（临床结构化 / 非临床自适应）</text>
@@ -191,7 +191,7 @@
 
   <rect x="60" y="828" width="315" height="52" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
   <text x="217" y="849" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">SQLite Checkpointer</text>
-  <text x="217" y="867" text-anchor="middle" font-size="10.5" fill="#475569">按 session_id 持久化与跨轮恢复状态</text>
+  <text x="217" y="867" text-anchor="middle" font-size="10.5" fill="#475569">主线与各分支独立保存和恢复状态</text>
 
   <rect x="395" y="828" width="315" height="52" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
   <text x="552" y="849" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Event Log &amp; 分支管理</text>

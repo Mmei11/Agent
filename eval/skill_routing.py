@@ -202,7 +202,7 @@ def main() -> int:
         encoding="utf-8",
     )
     print(f"M9 N/A：{reason}；报告：{report_path}")
-    return 0
+    return 1
 
 
 if __name__ == "__main__":

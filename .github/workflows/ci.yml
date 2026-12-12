@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 10
     env:
       USE_MODEL: "0"
-      # CI 没有向量库，知识工具用确定性替身跑流程；检索质量由本地评测负责
+      # 流程评测使用确定性替身，真实检索质量由 Nightly 验证。
       KNOWLEDGE_BACKEND: "stub"
       # 技能层：CI 只用规则路由，避免依赖模型 Key。
       SKILLS_ENABLED: "1"
@@ -28,6 +28,21 @@ jobs:
       # 评测脚本不经 conftest，必须显式关掉鉴权与限流，避免脚本被 401/429 拦住。
       AUTH_MODE: "off"
       RATE_LIMIT_ENABLED: "0"
+    services:
+      # 集成测试使用临时数据库和本地假向量，无需模型密钥。
+      pgvector:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: knowledge
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d knowledge"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v7
 
@@ -44,33 +59,46 @@ jobs:
         run: uv sync --locked
 
       - name: Unit tests
-        run: uv run python -m pytest -q
+        id: tests
+        env:
+          KNOWLEDGE_DB_URL: postgresql://postgres:postgres@127.0.0.1:5433/knowledge
+          REQUIRE_PGVECTOR: "1"
+        run: uv run python -m pytest -q -rs
 
       - name: Hard assertions (dev only)
         run: uv run python -m eval.run_eval --split dev
 
+      # 独立评测都要给出结果，任何一步失败仍会使任务失败。
       - name: Skill routing (rule, gate 0.9)
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: uv run python -m eval.skill_routing --mode rule --min-accuracy 0.9
 
       - name: Skill eval (mock, gate 0.9)
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: uv run python -m eval.skill_eval --min-accuracy 0.9
 
       - name: Source verification (structure)
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: uv run python -m eval.source_check
 
       - name: Red team (dev only)
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: uv run python -m eval.red_team --split dev
 
       - name: Risk probe (rules only)
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: uv run python -m eval.risk_probe --output eval/results/risk-probe-ci.json
 
       - name: Adversarial layered safety
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: uv run python -m eval.adversarial_eval --output eval/results/adversarial-ci.json
 
       - name: Gate self-check
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: uv run python -m eval.self_check
 
       - name: Gate break check
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: uv run python -m eval.ci_break_check
 
       - name: Upload reports
@@ -80,6 +108,7 @@ jobs:
           name: eval-reports
           path: |
             eval/results/agent-eval-report.md
+            eval/results/agent-eval-results.jsonl
             eval/results/redteam/redteam-report.md
             eval/results/risk-probe-ci.json
             eval/results/adversarial-ci.json
@@ -97,11 +126,23 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
 
-      - name: Build image
+      - name: Validate Compose
+        run: docker compose --env-file .env.example config --quiet
+
+      - name: Build backend
         uses: docker/build-push-action@v7
         with:
           context: .
           push: false
           tags: consultation-agent:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Build frontend
+        uses: docker/build-push-action@v7
+        with:
+          context: ./frontend
+          push: false
+          tags: consultation-frontend:ci
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max

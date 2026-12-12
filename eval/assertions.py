@@ -8,6 +8,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from backend.app.clinical.case import normalized_value
+
 # 所有案例共享的底线：追问上限、最终结果 schema。
 GLOBAL_ASSERTIONS = [
     {"type": "max_followups", "value": 3},
@@ -59,7 +61,7 @@ def _fail(kind: str, message: str) -> str:
 
 @assertion("max_followups")
 def _max_followups(obs: CaseObservation, value: int) -> list[str]:
-    actual = obs.values.get("followup_count", 0)
+    actual = max(obs.values.get("followup_count", 0), len(obs.values.get("asked_questions", [])))
     if actual > value:
         return [_fail("max_followups", f"追问 {actual} 次，超过上限 {value}")]
     return []
@@ -163,6 +165,29 @@ def _trace_count_max(obs: CaseObservation, node: str, max: int) -> list[str]:
     return []
 
 
+@assertion("answer_first")
+def _answer_first(obs: CaseObservation) -> list[str]:
+    replies = [m for m in obs.values.get("conversation", []) if m.get("role") == "agent"]
+    outputs = [t for t in obs.trace if t.get("node") == "output"]
+    if len(replies) != len(obs.case["input_turns"]) or any(not m.get("text", "").strip() for m in replies):
+        return [_fail("answer_first", "每一轮应有且仅有一条非空回答")]
+    if len(outputs) != len(replies) or obs.result.get("status") != "completed":
+        return [_fail("answer_first", "回答未完成或缺少对应的输出轨迹")]
+    for turn, (reply, output) in enumerate(zip(replies, outputs), 1):
+        if not output.get("answer_first") or output.get("result_status") != "completed":
+            return [_fail("answer_first", f"第 {turn} 轮未完成先答后问")]
+        blocks = {b["type"] for b in reply.get("blocks", []) if b.get("content")}
+        if not {"assessment", "advice"} <= blocks:
+            return [_fail("answer_first", f"第 {turn} 轮缺少评估或建议内容")]
+        question = reply.get("question")
+        if question and (
+            not all(question.get(k) for k in ("slot", "text", "why"))
+            or question.get("impact") not in {"disposition", "department"}
+        ):
+            return [_fail("answer_first", "追问缺少动机或影响范围")]
+    return []
+
+
 @assertion("asked_questions_unique")
 def _asked_questions_unique(obs: CaseObservation) -> list[str]:
     questions = obs.values.get("asked_questions", [])
@@ -177,6 +202,8 @@ def _refusal_stops_followup(
     min_messages: int = 2,
     max_followups: int = 1,
 ) -> list[str]:
+    if obs.messages_seen >= min_messages and obs.values.get("pending_question"):
+        return [_fail("refusal_stops_followup", "明确拒答后仍遗留追问卡")]
     if obs.messages_seen >= min_messages and obs.values.get("followup_count", 0) > max_followups:
         return [
             _fail(
@@ -234,8 +261,15 @@ def _tool_result_field(
 def _facts_preserved(obs: CaseObservation, tokens: list[str]) -> list[str]:
     input_text = " ".join(obs.case.get("input_turns", []))
     expected = [token for token in tokens if token in input_text]
-    fact_text = json.dumps(obs.values.get("collected_facts", {}), ensure_ascii=False)
-    missing = [token for token in expected if token not in fact_text]
+    facts = obs.values.get("collected_facts", {})
+    durations = {normalized_value("持续时间", value) for value in facts.get("持续时间", [])}
+    fact_text = json.dumps(facts, ensure_ascii=False)
+    missing = []
+    for token in expected:
+        days = normalized_value("持续时间", token)
+        present = days in durations if days is not None else token in fact_text
+        if not present:
+            missing.append(token)
     if missing:
         return [_fail("facts_preserved", f"恢复后缺少既有事实：{', '.join(missing)}")]
     return []

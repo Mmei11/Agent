@@ -5,6 +5,7 @@
 
 import hashlib
 import math
+import os
 import random
 
 import pytest
@@ -192,6 +193,8 @@ def conn(monkeypatch):
     try:
         connection = db.connect()
     except Exception as exc:  # 没起容器时跳过，不让单测依赖环境
+        if os.getenv("REQUIRE_PGVECTOR") == "1":
+            raise
         pytest.skip(f"需要 postgres+pgvector：{exc}")
     yield connection
     with connection.cursor() as cur:

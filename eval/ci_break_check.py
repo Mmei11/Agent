@@ -16,7 +16,7 @@ from pathlib import Path
 import backend.app.safety.rule_engine as rules
 from eval import red_team, self_check
 
-OUTPUT = Path("/tmp/agent-ci-break")
+OUTPUT = Path("eval/results/ci-break")
 
 
 def _silent(fn):

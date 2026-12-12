@@ -100,3 +100,15 @@ def test_field_specific_refusal_does_not_block_other_fields():
     duration = next(check for check in checks if check.field == "持续时间")
 
     assert duration.status == "valid"
+
+def test_inline_question_counts_once_even_with_trailing_disclaimer():
+    question = {"slot": "持续时间", "asked_turn": 1, "text": "多久了？"}
+    conversation = _conv(
+        ("user", "头痛两天"),
+        ("agent", "回答。多久了？仅供参考。"),
+        ("user", "补充"),
+        ("agent", "回答。多久了？仅供参考。"),
+    )
+    conversation[1]["question"] = conversation[3]["question"] = question
+    checks = analyze_followups(conversation)
+    assert [(row.field, row.status) for row in checks] == [("持续时间", "repeated")]

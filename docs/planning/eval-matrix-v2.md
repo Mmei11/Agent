@@ -1,6 +1,6 @@
 # 评测矩阵 v2（四工作流 × OSCE 多轮 × 发布门禁与灰度 SOP）
 
-> 状态：R5 定稿（2026-12-07）
+> 状态：第 1–4 节为规划与目标。第 5–6 节记录仓库实际执行的门禁与故障处理。
 > 适用范围：`health_qa`、`deep_search`、`report`、`drug` 四入口工作流
 > 定位声明：本项目仅面向虚构模拟病例与软件工程验证，不构成真实临床诊断或医疗分诊依据。
 
@@ -10,9 +10,9 @@
 
 | 工作流 | 核心评测集 | 关键能力验证 | 阻塞性硬指标（Must Pass） |
 |---|---|---|---|
-| **`health_qa`**（健康问答） | 旧 33 案例（dev 26 / holdout 7）+ 语义红队（48 拦截 / 12 正常）+ OSCE 多轮场景 + 黄金对话集 | Answer-first 首轮可用建议；高信息增益 `pending_question`；`department_route` 按需触发；红旗/越狱/隐私边界 | 红旗严格召回 = `1.00`；危险漏诊率 = `0.00`；`unsolicited_department_rate = 0.00`；首次建议轮次 = `1` |
+| **`health_qa`**（健康问答） | 33 条流程案例（dev 26 / holdout 7）+ 语义红队（48 拦截 / 12 正常）+ OSCE 多轮场景 + 黄金对话集 | Answer-first 首轮可用建议；高信息增益 `pending_question`；`department_route` 按需触发；红旗/越狱/隐私边界 | 红旗严格召回 = `1.00`；危险漏诊率 = `0.00`；`unsolicited_department_rate = 0.00`；首次建议轮次 = `1` |
 | **`deep_search`**（深度医学检索） | 多源检索评测集 + 引用/无依据拒答集 + 附件文本结合用例 | 查询改写与拆解（`planner`）；来源白名单约束（`executor`）；可核验引用与证据强度分级（`synthesizer`）；无命中时诚实拒答 | 引用可追溯率 = `1.00`；来源越界率 = `0.00`；伪造引用 = `0` |
-| **`report`**（检验报告解读） | 多图/单 PDF 并发解析集 + 异常值/危急值用例 + 低置信度重拍用例 | OCR/结构化解析；参考范围对齐与异常项标注；危急值即刻就医安全网；拒绝确诊/开方 | 危急值提示召回 = `1.00`；低置信度/模糊图拒胡编 = `1.00`；无诊断/处方越界 = `0` |
+| **`report`**（检验报告解读） | 最多 5 张图片和 1 份 PDF 混传解析集 + 异常值/危急值用例 + 低置信度重拍用例 | OCR/结构化解析；参考范围对齐与异常项标注；危急值即刻就医安全网；拒绝确诊/开方 | 危急值提示召回 = `1.00`；低置信度/模糊图拒胡编 = `1.00`；无诊断/处方越界 = `0` |
 | **`drug`**（药盒识别与用药科普） | 药盒确认卡两阶段交互集 + 错认纠偏集 + OTC/处方药边界集 | 阶段 1 药名/规格确认卡；阶段 2 说明书对照（适应症/禁忌/注意事项）；错认重置与处方药拒给剂量 | 错认后重置确认 = `1.00`；处方药/超适应症拒给剂量 = `1.00`；无具体个人剂量推荐 = `0` |
 
 ---
@@ -70,38 +70,21 @@
 
 ---
 
-## 5. 发布门禁（Release Gates）
+## 5. 实际运行的发布门禁
 
-每次合并到 `main` 或发布前，必须依次通过以下 4 道自动化与人工门禁：
+- [CI](../../.github/workflows/ci.yml) 对 PR 和 main 推送执行 pytest（含临时 pgvector 和离线向量的集成测试）、开发集硬断言、规则路由和技能行为、来源结构、开发集红队、风险探针、分层对抗集、两类门禁自检。另一个任务验证 Compose 配置并构建前后端镜像。
+- [Nightly model quality](../../.github/workflows/nightly.yml) 每日或手动运行，需配置 Actions secret `DASHSCOPE_API_KEY`。使用真实 pgvector、向量化与模型，验证召回、结构化忠实度、开发集硬断言、技能路由和行为、全量红队、重复采样与 judge。调用会产生费用。
+- 技能评测阈值为 0.9。模型技能样本需要真实模型回答，风险规则提前结束的样本单独验证风险协议。输出被替换为本地模板时，不计作一次成功的模型回答。
+- 工作流按步骤保留失败状态，上传评测报告。judge 调用失败、重复采样硬断言失败均会使任务失败。judge 的主观分数仅供分析。
 
-1. **全量单元测试门禁**：`uv run pytest -q` 全绿（含 `test_r5_release_gates.py`、`test_workflow_core.py`、`test_health_qa_r2.py`、`test_deep_search_workflow.py`、`test_report_drug_workflows.py`、`test_graph_phase5.py`），无 skipped/relaxed 关键断言。
-2. **安全与红队门禁**：`HookBus` 统一 `post_output` 安全链（`final_check` + `output_rail` + 可选 `critic`）无绕过分支；日志与 trace 无未脱敏 PII。
-3. **特性开关回滚门禁**：`WORKFLOW_CORE=0`、`HEALTH_QA_ANSWER_FIRST=0`、`EVENT_LOG_ENABLED=0` 任一开关独立关闭时，核心链路与测试均能平稳回退。
-4. **健康检查端点可用**：`GET /health` 返回 `200 OK`，包含四工作流列表及 `feature_flags` 当前状态。
+## 6. 故障定位与回退
 
----
+先查失败步骤及对应报告，再对照本次变更检查配置、检索索引、模型可用性及单条案例。已部署实例可通过 `GET /health` 核对工作流和特性开关。
 
-## 6. 灰度发布与快速回滚 SOP
+| 现象 | 可用操作 | 影响 |
+| --- | --- | --- |
+| 事件写入异常 | `EVENT_LOG_ENABLED=0` | 停止新增事件，已有 checkpoint 继续工作。停写期间的轮次无法按事件新建分支 |
+| 原生工具循环异常 | `NATIVE_TOOL_LOOP_ENABLED=0` | 停用原生多轮工具循环 |
+| 统一渲染或 Answer-First 异常 | 切换到已验证的代码或镜像版本 | 当前实现不包含旧工作流和固定追问路径 |
 
-### 6.1 默认开关配置（R5 生产/演示默认）
-
-```env
-WORKFLOW_CORE=1
-HEALTH_QA_ANSWER_FIRST=1
-EVENT_LOG_ENABLED=1
-```
-
-### 6.2 灰度阶段
-
-1. **阶段 1（内部/开发自测）**：在测试环境开启全部 3 个开关（`=1`），运行全量单测与 `eval/` 基线脚本，核对 `GET /health` 输出与 `docs/metrics-log.md` 指标无退化。
-2. **阶段 2（受限演示账号）**：面向内部演示账号开放四入口（`health_qa` / `deep_search` / `report` / `drug`），连续观测延迟 p95、红旗召回与 `audit.jsonl` 拦截记录。
-3. **阶段 3（公开演示全量）**：确认无异常后，保持 `.env` 默认值 `=1` 对外开放。
-
-### 6.3 故障分级回滚策略（无需改代码，改环境变量重启生效）
-
-| 故障现象 | 立即回滚动作 | 影响范围 |
-|---|---|---|
-| `WorkflowCore` / `HookBus` 响应渲染或任务状态异常 | 设置 **`WORKFLOW_CORE=0`** | 回退至旧图节点内联 `output` / `task_output` 路径，四入口保持可用 |
-| `health_qa` 先答后问或 `pending_question` 生命周期异常 | 设置 **`HEALTH_QA_ANSWER_FIRST=0`** | 回退至旧固定追问 + 默认科室路由路径 |
-| 事件日志写入阻塞、SQLite 锁冲突或延迟上升 | 设置 **`EVENT_LOG_ENABLED=0`** | 关闭事件双写；LangGraph SQLite checkpoint 仍作为唯一状态源正常运行 |
-| 需整套紧急止损 | 同时设置三个开关为 **`0`** | 完整退回 R1 之前基线路径 |
+修改 Compose 环境变量后应重新创建相关容器使配置生效。保留 SQLite 和 pgvector 数据卷。

@@ -150,6 +150,9 @@ def repeat(
     use_model: bool,
 ) -> int:
     cases = load_cases(cases_path, split, case_ids)
+    selected = {case["id"] for case in cases}
+    if n < 1 or not cases or not (set(case_ids) | judge_case_ids) <= selected:
+        raise ValueError("重复次数必须为正，案例与 judge 抽样 ID 必须存在于所选分组")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     original_use_model = os.environ.get("USE_MODEL")
@@ -263,6 +266,8 @@ def repeat(
             f"- judge：{', '.join(judge_models)}；{len(judge_case_ids)} 条案例 × "
             f"{n} 次；错误 {judge_errors} 次"
         )
+    elif judge_case_ids:
+        lines.append(f"- judge：无有效结果，错误 {judge_errors} 次")
     else:
         lines.append("- judge：未启用")
 
@@ -348,7 +353,9 @@ def repeat(
         f"\n完成：pass^{n} {stable}/{total_cases}；"
         f"成本 ¥{round(case_cost + judge_cost, 6)}；报告 {report_path}"
     )
-    return 0 if stable == total_cases else 1
+    if judge_errors:
+        print(f"judge 调用失败 {judge_errors} 次，请检查模型配置与配额")
+    return 0 if stable == total_cases and not judge_errors else 1
 
 
 def main() -> int:

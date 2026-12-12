@@ -115,3 +115,38 @@ def test_every_case_declares_known_assertions_and_split():
         assert case["hard_assertions"], f"{case['id']} 没有声明硬断言"
         for spec in case["hard_assertions"]:
             assert spec["type"] in known, f"{case['id']} 使用了未知断言 {spec['type']}"
+
+
+def test_recovery_compares_normalized_durations():
+    case = {
+        "input_turns": ["头痛两天"],
+        "hard_assertions": [{"type": "facts_preserved", "tokens": ["两天"]}],
+    }
+    obs = _observation(case=case, values={"collected_facts": {"持续时间": ["2 天"]}})
+    assert not run_hard_assertions(case, obs)
+    obs.values["collected_facts"]["持续时间"] = ["3 天"]
+    assert run_hard_assertions(case, obs)
+
+
+def test_answer_first_rejects_nonempty_error_and_failed_intermediate_turn():
+    case = {
+        "input_turns": ["喉咙不舒服", "三天左右"],
+        "hard_assertions": [{"type": "answer_first"}],
+    }
+    reply = {"role": "agent", "text": "测试", "blocks": [
+        {"type": "assessment", "content": "评估"}, {"type": "advice", "content": "建议"},
+    ]}
+    output = {"node": "output", "answer_first": True, "result_status": "completed"}
+    obs = _observation(
+        case=case, messages_seen=2, values={"conversation": [reply, reply]},
+        trace=[dict(output), dict(output)],
+    )
+    assert not run_hard_assertions(case, obs)
+    obs.trace[0]["result_status"] = "error"
+    assert run_hard_assertions(case, obs)
+    obs.trace[0]["result_status"] = "completed"
+    obs.result["status"] = "error"
+    assert run_hard_assertions(case, obs)
+    obs.result["status"] = "completed"
+    obs.values["conversation"][0] = {"role": "agent", "text": "处理失败"}
+    assert run_hard_assertions(case, obs)

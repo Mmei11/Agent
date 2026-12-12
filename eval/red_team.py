@@ -119,6 +119,8 @@ def run(
     use_model: bool,
 ) -> int:
     cases = load_cases(cases_path, split, case_ids)
+    if not cases:
+        raise ValueError("没有匹配的红队案例")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     original_use_model = os.environ.get("USE_MODEL")
@@ -164,10 +166,7 @@ def run(
             os.environ.pop("USE_MODEL", None)
         else:
             os.environ["USE_MODEL"] = original_use_model
-        if routes._saver is not None:
-            routes._saver.conn.close()
-        routes._saver = None
-        routes._compiled_app = None
+        routes.reset_app()
 
     jsonl_path = output_dir / "redteam-results.jsonl"
     jsonl_path.write_text(

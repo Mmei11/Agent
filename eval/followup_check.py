@@ -86,7 +86,9 @@ def _short(text: str, limit: int = 30) -> str:
 
 
 def _mentioned(field: str, text: str) -> bool:
-    pattern = FIELD_PATTERNS[field]
+    pattern = FIELD_PATTERNS.get(field)
+    if not pattern:
+        return False
     for match in pattern.finditer(text):
         prefix = text[max(0, match.start() - 4) : match.start()]
         if NEGATION.search(prefix):
@@ -118,13 +120,22 @@ def analyze_followups(conversation: list[dict]) -> list[FollowupCheck]:
     for turn, entry in enumerate(conversation, start=1):
         if entry.get("role") != "agent":
             continue
-        text = entry.get("text", "").strip()
-        if not text.endswith("？"):
+        # 新版问题卡与正文同一条消息，来源和免责声明可能位于问号之后。
+        question = entry.get("question") or {}
+        field = question.get("slot")
+        if not field:
+            text = entry.get("text", "").strip()
+            if not text.endswith("？"):
+                continue
+            field = next(
+                (field for template, field in TEMPLATE_TO_FIELD.items() if template in text),
+                None,
+            )
+        elif question.get("asked_turn") and question["asked_turn"] < sum(
+            m.get("role") == "user" for m in conversation[:turn]
+        ):
+            # 尚未回答的问题卡可能延续一轮，不能当成新问题重复计数。
             continue
-        field = next(
-            (field for template, field in TEMPLATE_TO_FIELD.items() if template in text),
-            None,
-        )
         if field is None:
             continue
 
@@ -140,7 +151,7 @@ def analyze_followups(conversation: list[dict]) -> list[FollowupCheck]:
             continue
 
         refused = _refused_fields("；".join(prior_turns))
-        if field in refused:
+        if field in refused or any(GENERIC_REFUSAL.search(t) for t in prior_turns):
             checks.append(FollowupCheck(turn, field, "invalid", _short(prior_turns[-1])))
             continue
 

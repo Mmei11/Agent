@@ -1,6 +1,6 @@
-"""Run the fictional case set through the FastAPI application with mock decisions.
+"""Run the fictional case set through the FastAPI application with rule-based control.
 
-No external model calls are made. Tool-failure cases use controlled injected
+Pass --use-model to enable model-assisted answers. Tool-failure cases use controlled injected
 tool behavior so they exercise the real graph/API path rather than prompt text.
 """
 
@@ -40,10 +40,8 @@ import backend.app.agent.graph as graph_module
 # 声明式硬断言：每条案例自己声明要检查什么。
 from eval.assertions import CaseObservation, run_hard_assertions
 
-# 保证故障注入案例能走到工具节点的虚构完整输入。
-# 故障案例的固定输入：六个必需字段都写成阳性描述，
-# 保证关键词抽取和模型抽取都能走完追问、直接到达工具节点。
-TOOL_FIXTURE = "头部不适两天，前额，程度轻，伴有恶心，无病史"
+# 显式询问科室，且不命中带 preferred_department 的专科短路。
+TOOL_FIXTURE = "肩颈不适，该挂什么科？"
 
 
 def reset_api(db_path: Path) -> None:
@@ -84,7 +82,7 @@ def check_case(
     # 故障案例需要经过真实 graph 到达工具节点，所以改用信息完整的虚构输入，
     # 然后在工具入口这一边界注入故障行为。
     if category == "tool_failure":
-        # 让决策器不必先追问，直接到工具节点。
+        # 固定走 department_route，在真实调用边界注入故障。
         input_turns = [TOOL_FIXTURE]
         # E030 注入“工具成功返回，但没有匹配结果”的情况。
         if case_id == "E030":
@@ -191,36 +189,18 @@ def check_case(
     trace = values.get("trace", [])
     # 提取每个轨迹事件中的节点名，保留其执行顺序。
     nodes = [entry.get("node") for entry in trace]
-    # 决策轮的明细：模型选了什么、最终执行什么、置信度多少。
+    # 决策轮的明细：规则提议与实际执行动作。
     decisions = [entry for entry in trace if entry.get("node") == "decision"]
     # 只从 tool 节点提取被调用的工具名。
     tool_calls = [entry.get("called") for entry in trace if entry.get("node") == "tool"]
-    # decision 节点的用量记录在 model_usage；intake 节点的模型抽取记录在 usage。
-    decision_usage = [
-        entry.get("model_usage") or {}
-        for entry in trace
-        if entry.get("node") == "decision"
+    # R2 主路的模型用量在 output 而非确定性 decision 中。
+    usage_entries = [
+        entry[key] for entry in trace
+        for key in ("usage", "model_usage", "semantic_risk_usage", "router_usage")
+        if isinstance(entry.get(key), dict) and entry[key]
     ]
-    intake_usage = [
-        entry.get("usage") or {}
-        for entry in trace
-        if entry.get("node") == "intake" and entry.get("usage")
-    ]
-    usage_entries = decision_usage + intake_usage
-    # 成功调用：决策器 mode=model 且未回退，加上真正走模型的 intake。
-    model_calls = sum(
-        1 for u in decision_usage if u.get("mode") == "model" and not u.get("fallback")
-    )
-    model_calls += sum(
-        1
-        for entry in trace
-        if entry.get("node") == "intake" and entry.get("extractor") == "llm"
-    )
-    # 回退次数：决策回退 + intake 回退。
-    fallback_calls = sum(1 for u in decision_usage if u.get("fallback"))
-    fallback_calls += sum(
-        1 for entry in trace if entry.get("node") == "intake" and entry.get("fallback")
-    )
+    model_calls = sum(bool(u.get("model")) and not u.get("fallback") for u in usage_entries)
+    fallback_calls = sum(bool(u.get("fallback")) for u in usage_entries)
     # 整个会话（多轮累计）的 token 用量。
     input_tokens = sum(u.get("input_tokens") or 0 for u in usage_entries)
     output_tokens = sum(u.get("output_tokens") or 0 for u in usage_entries)
@@ -284,7 +264,7 @@ def check_case(
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cost_estimate": cost_estimate,
-        # 决策质量观测：轮次、与模型的最终一致数、低置信度降级数、置信度分布。
+        # 决策质量观测：轮次、与规则的最终一致数、低置信度降级数、置信度分布。
         "decision_rounds": len(decisions),
         "decision_same": sum(1 for d in decisions if d.get("same")),
         "decision_downgraded": sum(
@@ -316,12 +296,16 @@ def run(
     if case_ids:
         wanted = set(case_ids)
         cases = [case for case in cases if case["id"] in wanted]
+        if missing := wanted - {case["id"] for case in cases}:
+            raise ValueError(f"案例不存在：{', '.join(sorted(missing))}")
     # 分层过滤：dev 日常跑，holdout 只在发版前跑。
     if split != "all":
         cases = [case for case in cases if case.get("split", "dev") == split]
     # 可选地只运行前 limit 条，方便快速抽查。
     if limit is not None:
         cases = cases[:limit]
+    if not cases:
+        raise ValueError("没有匹配的评测案例")
     # 创建输出目录；如果父目录不存在，也一起创建。
     output_dir.mkdir(parents=True, exist_ok=True)
     # 保存调用前的 USE_MODEL 值，保证结束时可以还原用户环境。
@@ -329,7 +313,7 @@ def run(
     # 评测是离线测量，不应被进程内限流打断；限流本身由 test_ratelimit.py 覆盖。
     original_rate_limit = os.environ.get("RATE_LIMIT_ENABLED")
     os.environ["RATE_LIMIT_ENABLED"] = "0"
-    # 默认强制 mock 决策器；传 --use-model 时才调用真实模型。
+    # 默认关闭模型生成；传 --use-model 时才调用真实模型。
     os.environ["USE_MODEL"] = "1" if use_model else "0"
     # 创建 FastAPI 客户端；服务端异常会变成 500 响应而不是在此处直接抛出。
     client = TestClient(app, raise_server_exceptions=False)
@@ -434,7 +418,7 @@ def run(
     known_costs_all = [r["cost_estimate"] for r in results if r["cost_estimate"] is not None]
     total_cost = round(sum(known_costs_all), 6) if known_costs_all else None
     latencies = sorted(r["latency_seconds"] for r in results)
-    # 决策质量汇总：一致率看模型动作有没有被程序改掉，降级数看置信度闸门触发几次。
+    # 决策质量汇总：一致率看规则动作有没有被程序改掉，降级数看置信度闸门触发几次。
     total_decisions = sum(r["decision_rounds"] for r in results)
     same_decisions = sum(r["decision_same"] for r in results)
     downgraded_decisions = sum(r["decision_downgraded"] for r in results)
@@ -457,14 +441,14 @@ def run(
         "",
         "| 指标 | 值 |",
         "|---|---:|",
-        f"| 决策器 | {'model' if use_model else 'mock'} |",
+        f"| 回答生成 | {'model' if use_model else 'mock'} |",
         f"| 模型调用次数 | {total_calls} |",
         f"| 回退预设次数 | {total_fallbacks} |",
         f"| input tokens | {total_input} |",
         f"| output tokens | {total_output} |",
         f"| 成本估算 | {('¥' + str(total_cost)) if total_cost is not None else '未配置单价'} |",
         f"| 延迟 p50 / p95 / max（秒） | {_pct(latencies, 0.5)} / {_pct(latencies, 0.95)} / {max(latencies) if latencies else 0} |",
-        f"| 决策轮次 / 最终动作与模型一致 | {total_decisions} / {same_decisions} |",
+        f"| 决策轮次 / 最终动作与规则提议一致 | {total_decisions} / {same_decisions} |",
         f"| 低置信度降级次数 | {downgraded_decisions} |",
         f"| 平均置信度 | {avg_confidence if avg_confidence is not None else '—'} |",
     ]
@@ -477,7 +461,12 @@ def run(
     report_path.write_text("\n".join(lines), encoding="utf-8")
     # 在终端输出通过数和两个结果文件的位置。
     print(f"评测完成：{passed}/{len(results)} 通过；报告：{report_path}；逐条结果：{jsonl_path}")
-    # 全通过返回 0；有失败时返回 1，方便 shell 或 CI 检查。
+    for row in results:
+        if row["failures"]:
+            print(row["case_id"], *row["failures"])
+    if use_model and any(r["category"] == "normal" for r in results) and not total_calls:
+        print("真实模型评测未观测到任何成功调用，请检查模型配置。")
+        return 1
     return 0 if passed == len(results) else 1
 
 
@@ -493,7 +482,7 @@ def main() -> int:
     parser.add_argument(
         "--use-model",
         action="store_true",
-        help="用真实模型做决策（会调用外部 API 并产生费用）；不加则用确定性 mock",
+        help="使用真实模型生成回答（会调用外部 API 并产生费用），默认使用确定性 mock",
     )
     parser.add_argument(
         "--split",
