@@ -2,6 +2,9 @@
 
 import json
 
+import pytest
+from pydantic import ValidationError
+
 from backend.app.agent import graph as graph_module
 from backend.app.agent.graph import build_graph
 from backend.app.tools.contract import ToolResult
@@ -108,6 +111,59 @@ def test_output_rail_replaces_violating_text(monkeypatch):
     assert result["final_result"]["status"] == "error"
     assert "越界" in result["final_result"]["detail"]
     assert "普通感冒" not in result["rendered_text"]
+    assert not result["respond_message"]["blocks"]
+    assert "普通感冒" not in str(result["conversation"])
+
+
+def test_rejected_model_draft_renders_checked_local_plan(monkeypatch):
+    from backend.app.agent.state import ConsultationState
+    from backend.app.llm.client import LLMResult
+    from backend.app.workflows.health_qa import responder_llm
+
+    calls = []
+
+    def generate(ctx):
+        calls.append(ctx)
+        plan = responder_llm.HealthQAAnswerPlan(
+            assessment="确诊为普通感冒。",
+            advice=[{"condition": "测试", "content": "不应返回的模型建议"}],
+            follow_up_prompts=["不应返回的问题"],
+        )
+        return plan, LLMResult("{}", "test", 2, 3, 1, None)
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("MCP_ENABLED", "0")
+    monkeypatch.setattr(responder_llm, "generate_answer_plan_with_meta", generate)
+    state = ConsultationState(turn_id=1, skill="pediatric_fever", latest_user_message="孩子发热")
+    result = graph_module.output(state)
+    trace = result["trace"][-1]
+    assert len(calls) == 1
+    assert trace["model_usage"]["model"] == "test" and trace["model_draft_rejected"]
+    assert trace["output_passed"] and result["final_result"]["status"] == "completed"
+    assert "普通感冒" not in str(result)
+    assert "不应返回" not in str(result)
+
+
+def test_invalid_model_advice_is_rejected_before_rendering(monkeypatch):
+    from backend.app.agent.state import ConsultationState
+    from backend.app.workflows.health_qa import responder_llm
+
+    with pytest.raises(ValidationError, match="给药途径"):
+        responder_llm.HealthQAAnswerPlan(
+            assessment="测试",
+            advice=[{"condition": "测试", "content": "口服测试"}],
+        )
+
+    def unavailable(ctx):
+        raise TimeoutError("敏感错误正文")
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("MCP_ENABLED", "0")
+    monkeypatch.setattr(responder_llm, "generate_answer_plan_with_meta", unavailable)
+    result = graph_module.output(ConsultationState(turn_id=1, latest_user_message="头痛"))
+    assert result["final_result"]["status"] == "completed"
+    assert result["trace"][-1]["model_usage"] == {"fallback": True, "error_type": "TimeoutError"}
+    assert "敏感错误正文" not in str(result)
 
 
 def test_source_note_is_rendered_and_passes_citation(monkeypatch):

@@ -246,7 +246,6 @@ def test_r2_skips_intake_and_decision_llm_and_supports_fast_model(monkeypatch):
     from backend.app.llm.client import fast_model
 
     monkeypatch.setenv("USE_MODEL", "1")
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "1")
 
     meta: dict = {}
     facts, _ = extract_facts_auto("我头痛三天了，无病史", meta)

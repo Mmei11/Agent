@@ -1,4 +1,4 @@
-"""Day 5-10：问诊 Agent 状态图。决策器支持模型和预设两种模式。案例均为虚构。"""
+"""Day 5-10：问诊 Agent 状态图。主动作由规则选择，模型按需辅助生成与工具调用。案例均为虚构。"""
 
 from dataclasses import replace
 
@@ -7,11 +7,12 @@ from langgraph.graph import END, START, StateGraph  # LangGraph 图的组件
 # 从 decision.py 导入决策相关函数
 from backend.app.agent.decision import (
     Decision,  # 决策结果（动作 + 技能 + 工具 + 参数）
-    choose_auto,  # 模型决策，未启用或失败时回退规则
+    choose_auto,  # R2 确定性决策
     gate_decision,  # 置信度不足时收回决定权
     max_followups_for_skill,
     missing_for_skill,
     query_from_facts,  # 把已收集字段拼成检索问句
+    user_declined_followup,
     validate_decision,  # 校验动作、技能、工具名、参数与预算
     validate_skill_choice,
 )
@@ -46,7 +47,7 @@ from backend.app.clinical import triage as clinical_triage
 from backend.app.clinical.case import case_from_state
 from backend.app.core.contracts import Plan, TurnContext
 from backend.app.core.hooks import HookBus
-from backend.app.core.respond import respond, workflow_core_enabled
+from backend.app.core.respond import respond
 from backend.app.core.safety_hooks import health_qa_post_output_hooks
 from backend.app.core.tool_executor import execute_tool
 from backend.app.observability import current_trace, span, traced_node
@@ -55,7 +56,6 @@ from backend.app.workflows.health_qa.hooks import health_qa_tool_hooks
 from backend.app.workflows.health_qa.policy import (
     SHORT_ANSWER_WORDS,
     compile_question_policy,
-    health_qa_answer_first_enabled,
 )
 from backend.app.workflows.health_qa.responder import build_answer_first_plan
 from backend.app.workflows.health_qa.workflow import HEALTH_QA_WORKFLOW
@@ -67,13 +67,14 @@ from backend.app.tools.catalog import DEFAULT_CATALOG
 from backend.app.tools.knowledge_tools import DEPARTMENT_ROUTE
 from backend.app.tools.registry import call_tool
 
-MAX_FOLLOWUPS = 3  # 默认追问上限；协议可以用 max_questions 覆盖
+MAX_FOLLOWUPS = 3  # 普通追问全局上限，技能可设置更低的预算。
 
 
 def max_followups_for(state: ConsultationState, skill_name: str = "") -> int:
-    """临床协议可以定义自己的追问上限，避免全局 3 次压扁所有主诉。"""
+    """同时遵守普通追问上限与协议预算。"""
     try:
-        return (
+        return min(
+            MAX_FOLLOWUPS,
             max_followups_for_skill(state, skill_name or state.skill or "default", MAX_FOLLOWUPS)
         )
     except Exception:
@@ -244,7 +245,7 @@ def route_after_risk(state: ConsultationState) -> str:
 
 
 def decision(state: ConsultationState) -> dict:
-    """决策节点：模型（或规则）同时选择临床协议和动作，程序再校验。
+    """决策节点：按规则选择临床协议和动作，程序再校验。
 
     trace 记录建议协议、模型选择、策略层是否覆盖、最终协议/动作、是否被降级。
     """
@@ -523,6 +524,24 @@ def output(state: ConsultationState) -> dict:
         skill = skill_for(state)
         case = case_from_state(state)
         policy = compile_question_policy(skill.manifest.name, skill.manifest, case)
+
+        def make_plan(use_model: bool | None = None) -> Plan:
+            return build_answer_first_plan(
+                use_model=use_model,
+                skill_name=skill.manifest.name,
+                manifest=skill.manifest,
+                case=case,
+                collected_facts=state.collected_facts,
+                missing_fields=state.missing_fields,
+                tool_results=merged_tool_results,
+                department_intent=state.department_intent,
+                user_message=state.latest_user_message,
+                conversation=state.conversation,
+                asked_questions=state.asked_questions,
+                pending_question=state.pending_question,
+                turn_id=state.turn_id,
+            )
+
         if ext_res is not None and ext_res.text.strip():
             ext_fr = build_completed_result(
                 state.collected_facts,
@@ -540,35 +559,35 @@ def output(state: ConsultationState) -> dict:
                 },
             )
         else:
-            plan = build_answer_first_plan(
-                skill_name=skill.manifest.name,
-                manifest=skill.manifest,
-                case=case,
-                collected_facts=state.collected_facts,
-                missing_fields=state.missing_fields,
-                tool_results=merged_tool_results,
-                department_intent=state.department_intent,
-                user_message=state.latest_user_message,
-                conversation=state.conversation,
-                asked_questions=state.asked_questions,
-                pending_question=state.pending_question,
-                turn_id=state.turn_id,
+            plan = make_plan()
+
+        def render(candidate: Plan):
+            # 追问已合并到单条回复，模型和规则生成的问题共用预算。
+            if candidate.question and (
+                user_declined_followup(state.latest_user_message)
+                or (candidate.question != state.pending_question
+                    and len(state.asked_questions) >= max_followups_for(state))
+            ):
+                candidate.question = None
+                candidate.meta.get("extra_meta", {})["pending"] = False
+            if aux_errors:
+                fr = candidate.meta["final_result"]
+                fr["limitations"] = "\n".join(filter(None, [
+                    str(fr.get("limitations") or "").strip(),
+                    "部分辅助依据暂时不可用，建议结合实际情况就诊。",
+                ]))
+            return respond(
+                ctx, candidate, spec=HEALTH_QA_WORKFLOW,
+                bus=HookBus(health_qa_post_output_hooks()),
             )
-        extra_notes: list[str] = []
-        if aux_errors:
-            extra_notes.append("部分辅助依据暂时不可用，建议结合实际情况就诊。")
-        if extra_notes:
-            fr = plan.meta["final_result"]
-            base_lim = str(fr.get("limitations") or "")
-            fr["limitations"] = "\n".join(
-                [part for part in [base_lim, *extra_notes] if part]
-            )
-        outcome = respond(
-            ctx,
-            plan,
-            spec=HEALTH_QA_WORKFLOW,
-            bus=HookBus(health_qa_post_output_hooks()),
-        )
+
+        outcome = render(plan)
+        model_usage = plan.meta.get("llm_usage") or {}
+        rejected_draft = bool(model_usage.get("model") and outcome.message.status == "error")
+        if rejected_draft:
+            # 模型草稿被拦截后只尝试一次本地协议，重新经过完整输出检查。
+            # 不重试模型，不把原草稿的文本、blocks 或追问带入最终消息。
+            outcome = render(make_plan(use_model=False))
         hook_meta: dict = {}
         for item in outcome.hook_traces:
             hook_meta.update(item)
@@ -600,6 +619,7 @@ def output(state: ConsultationState) -> dict:
             "suggested_replies": list(outcome.message.suggested_replies),
             "disposition": str(outcome.message.meta.get("disposition") or "routine"),
             "question_policy": policy,
+            "followup_count": len(state.asked_questions) + len(new_asked),
             **({"asked_questions": new_asked} if new_asked else {}),
             "conversation": [conv_entry],
             "trace": [
@@ -613,7 +633,8 @@ def output(state: ConsultationState) -> dict:
                     "boundary_rule": hook_meta.get("boundary_rule"),
                     "output_passed": hook_meta.get("output_passed", True),
                     "output_violations": hook_meta.get("output_violations", []),
-                    "model_usage": plan.meta.get("llm_usage") or {},
+                    "model_usage": model_usage,
+                    "model_draft_rejected": rejected_draft,
                     "trace_id": _trace_id(),
                 }
             ],

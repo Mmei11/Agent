@@ -247,3 +247,70 @@ def test_api_events_branch_and_branches_end_to_end():
         json={"parent_event_id": "evt-not-exist", "title": "bad"},
     )
     assert bad_branch.status_code == 404
+
+
+@pytest.mark.parametrize("endpoint", ["messages", "stream"])
+def test_branch_continuation_isolated_across_restarts_and_nested_forks(endpoint):
+    from backend.tests.test_stream import read_events
+
+    client = TestClient(app)
+    first = client.post("/sessions", json={"initial_message": "头部不适"}).json()
+    sid = first["session_id"]
+    url = f"/sessions/{sid}"
+    anchor = event_store.list_events(sid)[-1]["event_id"]
+
+    def send(text, branch="main"):
+        response = client.post(f"{url}/{endpoint}", json={"message": text, "branch_id": branch})
+        assert response.status_code == 200
+        if endpoint == "stream":
+            frames = read_events(response)
+            assert frames[-1]["event"] == "result"
+            return frames[-1]["data"]
+        return response.json()
+
+    def fork(event_id):
+        return client.post(url + "/branch", json={"parent_event_id": event_id}).json()["branch"]["branch_id"]
+
+    main = send("持续两天，前额，主线独有")
+    branch = fork(anchor)
+    routes.reset_app()
+    initial = client.get(url, params={"branch_id": branch}).json()
+    assert initial["conversation"] == first["conversation"]
+    assert initial["pending_question"] == first["pending_question"]
+    child = send("程度轻，分支独有", branch)
+    assert child["turn_id"] == main["turn_id"] == 2
+    assert child["branch_id"] == branch
+    assert "持续时间" not in child["collected_facts"]
+    assert "主线独有" not in str(child)
+    assert client.get(url).json() == main
+    child_anchor = event_store.list_events(sid, branch_id=branch)[-1]["event_id"]
+    send("再次补充，发热", branch)
+    nested = fork(child_anchor)
+    routes.reset_app()
+    assert client.get(url, params={"branch_id": nested}).json()["conversation"] == child["conversation"]
+    assert "分支独有" not in str(send("继续主线"))
+    assert "分支独有" in str(send("继续分支", nested)["conversation"])
+    assert "发热" not in client.get(url, params={"branch_id": nested}).json()["collected_facts"]["主要症状"]
+    other = client.post("/sessions", json={}).json()["session_id"]
+    for bad in ("br-missing", branch):
+        assert client.post(f"/sessions/{other}/{endpoint}", json={"message": "测试", "branch_id": bad}).status_code == 404
+    assert client.get(f"{url}:{branch}").status_code == 404
+    assert client.delete(url).status_code == 200
+    assert client.get(url, params={"branch_id": branch}).status_code == 404
+    assert not event_store.list_events(sid)
+    assert not event_store.list_branches(sid)
+    for bid in [branch, nested]:
+        assert not routes.get_app().get_state({"configurable": {"thread_id": f"{sid}:{bid}"}}).values
+
+
+def test_user_message_fork_does_not_include_later_answer_or_question():
+    client = TestClient(app)
+    first = client.post("/sessions", json={"initial_message": "头痛两天"}).json()
+    sid = first["session_id"]
+    user = event_store.list_events(sid)[0]
+    assert first["pending_question"]
+    branch = client.post(f"/sessions/{sid}/branch", json={"parent_event_id": user["event_id"]}).json()
+    state = client.get(f"/sessions/{sid}", params={"branch_id": branch["branch"]["branch_id"]}).json()
+    assert state["conversation"] == first["conversation"][:1]
+    assert not state["pending_question"]
+    assert state["collected_facts"] == first["collected_facts"]

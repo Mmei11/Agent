@@ -60,8 +60,6 @@ def test_empty_external_answer_falls_back_to_answer_first(monkeypatch):
     from backend.app.core import tool_loop
     from backend.app.core.contracts import Plan
 
-    monkeypatch.setenv("WORKFLOW_CORE", "1")
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "1")
     monkeypatch.setattr(
         tool_loop,
         "maybe_run_external_mcp_loop",

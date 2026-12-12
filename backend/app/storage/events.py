@@ -1,7 +1,7 @@
 """R4：append-only 事件日志与分支存储层。
 
 设计原则：
-1. 事件表 `session_events` 仅支持追加（append-only），禁止修改或删除单条事件（仅允许按 DATA_RETENTION_DAYS 做 TTL 批量清理）。
+1. 事件表 `session_events` 仅支持追加（append-only），禁止修改或删除单条事件（仅允许按保留期批量清理或删除整个会话）。
 2. 所有写入在落盘前执行 PII 脱敏（复用 observability.redact）。
 3. `EVENT_LOG_ENABLED=0` 时跳过写入；任何写入异常均捕获并记 warning/审计，绝不阻断问诊主流程。
 """
@@ -39,11 +39,6 @@ VALID_EVENT_TYPES = frozenset(
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
-
-
-def event_log_enabled() -> bool:
-    """EVENT_LOG_ENABLED=0 时关闭事件双写，不影响主流程。"""
-    return os.getenv("EVENT_LOG_ENABLED", "1") != "0"
 
 
 def _db_path(db_path: str | None = None) -> str:
@@ -276,6 +271,8 @@ def safe_append_event(
     db_path: str | None = None,
 ) -> dict[str, Any] | None:
     """安全双写入口：关闭或异常时绝不阻断主流程。"""
+    from backend.app.core.feature_flags import event_log_enabled
+
     if not session_id or not event_log_enabled():
         return None
     try:
@@ -623,13 +620,67 @@ def purge_expired_events(
             return count
 
         conn.execute("DELETE FROM session_events WHERE created_at < ?", (cutoff,))
-        conn.execute(
-            """
+        # 活跃会话的旧分支即使不再有事件，也可能保留独立 checkpoint。
+        # 保留映射，确保该分支仍可访问并在会话删除时一并清理。
+        has_checkpoints = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkpoints'"
+        ).fetchone()
+        sql = """
             DELETE FROM session_branches
-            WHERE created_at < ?
-              AND branch_id NOT IN (SELECT DISTINCT branch_id FROM session_events)
-            """,
-            (cutoff,),
-        )
+            WHERE created_at < ? AND NOT EXISTS (
+                SELECT 1 FROM session_events e
+                WHERE e.session_id = session_branches.session_id
+                  AND e.branch_id = session_branches.branch_id
+            )
+        """
+        if has_checkpoints:
+            sql += """
+                AND NOT EXISTS (
+                    SELECT 1 FROM checkpoints c
+                    WHERE c.thread_id = CASE
+                        WHEN session_branches.parent_event_id IS NULL THEN session_branches.session_id
+                        ELSE session_branches.session_id || ':' || session_branches.branch_id
+                    END
+                )
+            """
+        conn.execute(sql, (cutoff,))
         conn.commit()
     return count
+
+
+def branch_exists(session_id: str, branch_id: str) -> bool:
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT 1 FROM session_branches WHERE session_id = ? AND branch_id = ? AND parent_event_id IS NOT NULL",
+            (session_id, branch_id),
+        ).fetchone() is not None
+
+
+def delete_session_events(session_id: str) -> None:
+    """仅在删除整个会话时清理其所有事件和分支。"""
+    with _connect() as conn:
+        conn.execute("DELETE FROM session_events WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM session_branches WHERE session_id = ?", (session_id,))
+        conn.commit()
+
+
+def record_completed_turn(values: dict) -> None:
+    """单次写入图最终输出，避免嵌套 respond 重复记录或留下 critic 替换前的文本。"""
+    sid = values.get("session_id")
+    if not sid:
+        return
+    target = dict(branch_id=values.get("branch_id") or "main", turn_id=values["turn_id"])
+    final = values.get("final_result") or {}
+    common = {
+        "mode": values.get("entry_mode", "health_qa"),
+        "status": final.get("status"),
+        "pending_question": values.get("pending_question"),
+        "final_result": final,
+    }
+    text = values.get("rendered_text", "")
+    safe_append_event(sid, "assistant_message", {
+        **common, "text": text, "suggested_replies": values.get("suggested_replies", []),
+    }, **target)
+    safe_append_event(sid, "task_state", {
+        **common, "rendered_text": text, "risk_flags": values.get("risk_flags", []),
+    }, **target)

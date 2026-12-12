@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from backend.app.core.feature_flags import health_qa_answer_first_enabled
 import re
 from typing import Any
 
@@ -63,9 +62,6 @@ FIELD_WHY_MAP: dict[str, str] = {
     "伴随表现": "是否伴随呼吸、神经或消化道症状会影响处置级别与就医方向。",
     "持续时间": "症状持续时间长短会影响观察边界与是否需要门诊评估。",
 }
-
-
-# 保留模块内导出：health_qa_answer_first_enabled 统一由 feature_flags 提供。
 
 
 def detect_department_intent(text: str) -> bool:

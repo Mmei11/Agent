@@ -267,7 +267,9 @@ def build_answer_first_plan(
                     chosen_question = None
             else:
                 chosen_question = None
-        except Exception:
+        except Exception as exc:
+            # 只记录错误类型，禁止把包含输入或凭据的异常正文写进 trace。
+            llm_usage = {"fallback": True, "error_type": type(exc).__name__}
             if chosen_question is None and turn_id > 0:
                 chosen_question = select_answer_first_question(
                     skill_name=skill_name,

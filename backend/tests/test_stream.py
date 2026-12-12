@@ -231,3 +231,24 @@ def test_stream_emits_chunk_events_during_llm_stream(monkeypatch):
     assert "META" not in joined
     result = next(item["data"] for item in events if item["event"] == "result")
     assert result["final_result"]["status"] == "completed"
+
+
+def test_stream_does_not_preview_rejected_advice_split_across_chunks(monkeypatch):
+    from backend.app.llm.client import LLMResult
+    from backend.app.workflows.health_qa import responder_llm
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("SKILL_ROUTER_MODE", "rule")
+
+    def fake_chat_stream(messages, **kwargs):
+        chunks = ["### 初步判定\n测试。\n### 建议方案\n", "- 测试：口", "服测试。\n", "<!-", "- META:{} -->"]
+        for chunk in chunks:
+            kwargs["on_delta"](chunk)
+        return LLMResult("".join(chunks), "test", 1, 1, 1, None)
+
+    monkeypatch.setattr(responder_llm, "chat_stream", fake_chat_stream)
+    sid = client.post("/sessions", json={}).json()["session_id"]
+    events = read_events(stream(client, sid, "头痛三天"))
+    assert "口服测试" not in str(events)
+    assert "META" not in str(events)
+    assert events[-1]["data"]["final_result"]["status"] == "completed"

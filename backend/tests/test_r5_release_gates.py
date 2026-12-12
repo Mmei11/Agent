@@ -14,79 +14,33 @@ from backend.app.core.feature_flags import (
     FEATURE_FLAG_DEFAULTS,
     event_log_enabled,
     get_feature_flags,
-    health_qa_answer_first_enabled,
-    workflow_core_enabled,
+    native_tool_loop_enabled,
 )
 from backend.app.core.hooks import HookBus
-from backend.app.core.respond import (
-    respond,
-    workflow_core_enabled as respond_workflow_core_enabled,
-)
+from backend.app.core.respond import respond
 from backend.app.core.safety_hooks import health_qa_post_output_hooks
-from backend.app.workflows.health_qa.policy import (
-    health_qa_answer_first_enabled as policy_answer_first_enabled,
-)
 from eval.risk_probe import DEFAULT_PROBES, evaluate, load_probes, summarize
 
 
 def test_default_feature_flags_enabled_and_whitelisted(monkeypatch):
-    """R5 默认特性开关应全部开启，且已加入 config.ALLOWED_NAMES。"""
-    for key in ("WORKFLOW_CORE", "HEALTH_QA_ANSWER_FIRST", "EVENT_LOG_ENABLED"):
+    for key in ("NATIVE_TOOL_LOOP_ENABLED", "EVENT_LOG_ENABLED"):
         monkeypatch.delenv(key, raising=False)
         assert key in ALLOWED_NAMES
         assert FEATURE_FLAG_DEFAULTS[key] == "1"
-
-    assert workflow_core_enabled() is True
-    assert respond_workflow_core_enabled() is True
-    assert health_qa_answer_first_enabled() is True
-    assert policy_answer_first_enabled() is True
-    assert event_log_enabled() is True
-    assert get_feature_flags() == {
-        "WORKFLOW_CORE": True,
-        "HEALTH_QA_ANSWER_FIRST": True,
-        "EVENT_LOG_ENABLED": True,
-    }
+    assert native_tool_loop_enabled()
+    assert event_log_enabled()
+    assert set(get_feature_flags()) == set(FEATURE_FLAG_DEFAULTS)
 
 
-def test_each_feature_flag_can_rollback_independently(monkeypatch):
-    """任一开关设为 "0" 时，可独立平稳回退且不影响其他开关或主图执行。"""
-    monkeypatch.setenv("WORKFLOW_CORE", "0")
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "1")
-    monkeypatch.setenv("EVENT_LOG_ENABLED", "1")
-    assert workflow_core_enabled() is False
-    assert health_qa_answer_first_enabled() is True
-    assert event_log_enabled() is True
-
-    # WORKFLOW_CORE=0 回退旧路径后，图仍能正常执行
-    compiled = build_graph()
-    out_legacy_core = compiled.invoke(
-        {"latest_user_message": "头疼两天了", "entry_mode": "health_qa"}
-    )
-    assert out_legacy_core.get("rendered_text")
-    assert out_legacy_core.get("final_result", {}).get("status")
-
-    # HEALTH_QA_ANSWER_FIRST=0 回退旧追问 + 默认科室路径
-    monkeypatch.setenv("WORKFLOW_CORE", "1")
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
-    assert workflow_core_enabled() is True
-    assert health_qa_answer_first_enabled() is False
-    out_legacy_qa = compiled.invoke(
-        {"latest_user_message": "发烧两天", "entry_mode": "health_qa"}
-    )
-    assert (
-        out_legacy_qa.get("followup_question")
-        or out_legacy_qa.get("rendered_text")
-        or out_legacy_qa.get("conversation")
-    )
-
-    # EVENT_LOG_ENABLED=0 仅关闭事件双写，其余开关维持开启
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "1")
-    monkeypatch.setenv("EVENT_LOG_ENABLED", "0")
-    assert get_feature_flags() == {
-        "WORKFLOW_CORE": True,
-        "HEALTH_QA_ANSWER_FIRST": True,
-        "EVENT_LOG_ENABLED": False,
-    }
+def test_retired_flags_do_not_advertise_a_rollback(monkeypatch):
+    for key in ("WORKFLOW_CORE", "HEALTH_QA_ANSWER_FIRST"):
+        monkeypatch.setenv(key, "0")
+        assert key not in ALLOWED_NAMES
+        assert key not in get_feature_flags()
+    result = build_graph().invoke({"latest_user_message": "头痛两天"})
+    output = next(t for t in result["trace"] if t["node"] == "output")
+    assert output["via_core"] and output["answer_first"]
+    assert "department_route" not in result["tool_results"]
 
 
 def test_unified_post_output_safety_chain_clean_and_blocks_unsafe():
@@ -143,9 +97,8 @@ def test_unified_post_output_safety_chain_clean_and_blocks_unsafe():
 
 def test_health_endpoint_reports_workflows_and_feature_flags(monkeypatch):
     """健康检查端点 GET /health 应可用并返回四工作流与开关状态。"""
-    monkeypatch.delenv("WORKFLOW_CORE", raising=False)
-    monkeypatch.delenv("HEALTH_QA_ANSWER_FIRST", raising=False)
-    monkeypatch.delenv("EVENT_LOG_ENABLED", raising=False)
+    monkeypatch.setenv("NATIVE_TOOL_LOOP_ENABLED", "0")
+    monkeypatch.setenv("EVENT_LOG_ENABLED", "1")
 
     client = TestClient(app)
     resp = client.get("/health")
@@ -154,8 +107,7 @@ def test_health_endpoint_reports_workflows_and_feature_flags(monkeypatch):
     assert body["status"] == "ok"
     assert body["workflows"] == ["deep_search", "drug", "health_qa", "report"]
     assert body["feature_flags"] == {
-        "WORKFLOW_CORE": True,
-        "HEALTH_QA_ANSWER_FIRST": True,
+        "NATIVE_TOOL_LOOP_ENABLED": False,
         "EVENT_LOG_ENABLED": True,
     }
 

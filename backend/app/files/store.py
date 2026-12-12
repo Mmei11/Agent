@@ -18,6 +18,8 @@ from backend.app.config import load_env_file
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_PDF_BYTES = 20 * 1024 * 1024
 DEFAULT_TTL_HOURS = 24
+MAX_IMAGES = 5
+MAX_PDFS = 1
 
 PURPOSES = {"report", "drug", "health_qa", "deep_search"}
 
@@ -56,6 +58,19 @@ class FileRecord:
 
 class UploadError(ValueError):
     """文件校验失败；message 可以直接给用户看。"""
+
+
+def attachment_error(mode: str, kinds: list[str]) -> str | None:
+    """API 与图共用每轮附件规则。图片与 PDF 的配额分别计算。"""
+    if mode == "drug" and any(kind != "image" for kind in kinds):
+        return "药盒识别只接受图片"
+    if any(kind not in {"image", "pdf"} for kind in kinds):
+        return "只支持图片或 PDF"
+    if kinds.count("image") > MAX_IMAGES:
+        return f"图片最多 {MAX_IMAGES} 张"
+    if kinds.count("pdf") > MAX_PDFS:
+        return f"PDF 最多 {MAX_PDFS} 份"
+    return None
 
 
 def _now() -> datetime:

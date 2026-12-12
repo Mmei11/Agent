@@ -1,8 +1,4 @@
-"""四入口 Phase 1：入口分派与任务输出。
-
-健康问答继续走原图；深度搜索复用现有外部工具；报告/药盒本轮只做
-文件接收与路由骨架，OCR/识别放到下一阶段。
-"""
+"""四入口任务分派与输出适配。"""
 
 from __future__ import annotations
 
@@ -11,7 +7,9 @@ from backend.app.core.contracts import Plan, TurnContext
 from backend.app.core.hooks import HookBus
 from backend.app.core.respond import respond
 from backend.app.core.safety_hooks import task_post_output_hooks
+from backend.app.files.store import attachment_error
 from backend.app.observability import current_trace
+from backend.app.storage.events import safe_append_event
 
 VALID_MODES = {"health_qa", "deep_search", "report", "drug"}
 
@@ -44,7 +42,23 @@ def _attachment_names(attachments: list) -> str:
 
 
 def entry_route(state: ConsultationState) -> dict:
-    """校验入口模式与附件；健康问答不写 trace，保持既有测试行为。"""
+    result = _route(state)
+    mode = result["entry_mode"]
+    if mode != "health_qa":
+        # 健康问答在 intake 中记录，其他工作流不经过该节点。
+        turn_id = state.turn_id + 1
+        result.update(turn_id=turn_id, pending_question=None, suggested_replies=[])
+        message = (result.get("conversation") or [{}])[0]
+        safe_append_event(
+            state.session_id, "user_message",
+            {"text": message.get("text", state.latest_user_message), "mode": mode,
+             "pending_question": None, "attachments_count": len(state.attachments)},
+            branch_id=state.branch_id or "main", turn_id=turn_id,
+        )
+    return result
+
+
+def _route(state: ConsultationState) -> dict:
     mode = state.entry_mode or "health_qa"
     if mode not in VALID_MODES:
         mode = "health_qa"
@@ -121,17 +135,8 @@ def entry_route(state: ConsultationState) -> dict:
         }
 
     kinds = [str(item.get("kind") or "") for item in attachments]
-    if mode == "report":
-        pdf_count = kinds.count("pdf")
-        image_count = kinds.count("image")
-        invalid = (
-            any(kind not in {"pdf", "image"} for kind in kinds)
-            or pdf_count > 1
-            or image_count > 5
-        )
-    else:
-        invalid = any(kind != "image" for kind in kinds) or len(attachments) > 5
-    if invalid:
+    error = attachment_error(mode, kinds)
+    if error:
         label = "报告解读" if mode == "report" else "药盒识别"
         return {
             "entry_mode": mode,
@@ -140,7 +145,7 @@ def entry_route(state: ConsultationState) -> dict:
                 mode,
                 "need_more_info",
                 label,
-                "文件不符合要求：报告支持最多 1 份 PDF 与最多 5 张图片混合上传；药盒只支持最多 5 张图片。",
+                f"文件不符合要求，{error}。",
             ),
             "conversation": [
                 {"role": "user", "text": text or f"请{label}", "mode": mode}

@@ -20,7 +20,6 @@ from backend.app.skills.registry import DEFAULT_NAME, list_skill_summaries
 from backend.app.skills.router import route_rule
 from backend.app.tools.catalog import DEFAULT_CATALOG, ToolCatalog
 from backend.app.tools.contract import ToolSpec
-from backend.app.workflows.health_qa.policy import health_qa_answer_first_enabled
 
 # 低于这个分数，模型的动作不执行，改由规则决策。
 MIN_CONFIDENCE = 0.6

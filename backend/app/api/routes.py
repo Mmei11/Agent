@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field  # 定义请求和响应的数据结构
 from sse_starlette.sse import EventSourceResponse  # Phase 6：服务端发送事件流
 
-from backend.app.agent.graph import build_graph  # 组装 LangGraph 状态图
+from backend.app.agent.graph import MAX_FOLLOWUPS, build_graph  # 组装 LangGraph 状态图
 from backend.app.accounts import security  # 账号密码校验
 from backend.app.accounts import store as account_store  # Phase 7：会话归属
 from backend.app.api import inflight  # Phase 6 L3.3：会话在途与流计数
@@ -55,6 +55,7 @@ from backend.app.observability import current_trace, start_trace  # 一次请求
 from backend.app.observability.instrument import summarize_node_result  # 节点摘要白名单
 from backend.app.observability.redact import redact_text  # 反馈原因脱敏
 from backend.app.observability.request_trace import RequestTraceMiddleware  # 请求级 trace
+from backend.app.storage import branches as branch_store
 from backend.app.storage import events as event_store  # R4：事件日志与分支
 from backend.app.storage.saver import DEFAULT_DB_PATH, create_saver  # SQLite saver
 
@@ -100,6 +101,7 @@ app.include_router(accounts_router)
 @app.get("/health")
 def health_check():
     """健康检查端点：返回服务状态、四入口工作流列表与核心特性开关状态。"""
+    load_env_file()
     return {
         "status": "ok",
         "workflows": sorted(ENTRY_MODES),
@@ -262,6 +264,7 @@ class FileUploadResponse(BaseModel):
 class FeedbackRequest(BaseModel):
     """反馈请求：评分 + 可选原因。"""
 
+    branch_id: str = "main"
     rating: Literal["helpful", "unhelpful"]
     reason: str = Field(default="", max_length=200)
 
@@ -302,6 +305,7 @@ class SessionResponse(BaseModel):
     asked_questions 显示追问历史，final_result 显示最终结果。
     """
     session_id: str  # 会话 ID，前端保存用于后续请求
+    branch_id: str = "main"
     trace_id: str = ""  # 本轮请求的观测 id，可用于跳转完整轨迹
     entry_mode: str = "health_qa"
     attachments: list = []
@@ -334,27 +338,9 @@ def _resolve_attachments(
     """校验附件归属、用途与数量，返回可进图的元数据（不含二进制）。"""
     if mode not in ENTRY_MODES:
         raise HTTPException(status_code=400, detail="不支持的任务模式")
-    if mode in {"health_qa", "deep_search"}:
-        if len(file_ids) > 6:
-            raise HTTPException(status_code=400, detail="最多上传 5 张图片和 1 份 PDF")
-        records = []
-        for file_id in file_ids:
-            record = file_store.get_record(file_id)
-            if record is None:
-                raise HTTPException(status_code=404, detail="附件不存在或已过期")
-            if record.owner_key != owner_key:
-                raise HTTPException(status_code=403, detail="无权使用该附件")
-            if record.purpose != mode:
-                raise HTTPException(status_code=400, detail="附件用途与当前模式不匹配")
-            records.append(record)
-        if sum(record.kind == "image" for record in records) > 5:
-            raise HTTPException(status_code=400, detail="图片最多 5 张")
-        if sum(record.kind == "pdf" for record in records) > 1:
-            raise HTTPException(status_code=400, detail="PDF 最多 1 份")
-        return [record.public() for record in records]
-
-    if len(file_ids) > 5:
-        raise HTTPException(status_code=400, detail="最多上传 5 个文件")
+    max_files = file_store.MAX_IMAGES + (0 if mode == "drug" else file_store.MAX_PDFS)
+    if len(file_ids) > max_files:
+        raise HTTPException(status_code=400, detail=f"最多上传 {max_files} 个文件")
 
     records = []
     for file_id in file_ids:
@@ -367,17 +353,9 @@ def _resolve_attachments(
             raise HTTPException(status_code=400, detail="附件用途与当前模式不匹配")
         records.append(record)
 
-    kinds = [record.kind for record in records]
-    if mode == "report":
-        if "pdf" in kinds and len(records) > 1:
-            raise HTTPException(
-                status_code=400, detail="报告解读只接受 1 份 PDF 或多张图片，不能混合"
-            )
-        if "pdf" not in kinds and len(records) > 5:
-            raise HTTPException(status_code=400, detail="报告图片最多 5 张")
-    if mode == "drug" and any(kind != "image" for kind in kinds):
-        raise HTTPException(status_code=400, detail="药盒识别只接受图片")
-
+    error = file_store.attachment_error(mode, [record.kind for record in records])
+    if error:
+        raise HTTPException(status_code=400, detail=error)
     return [record.public() for record in records]
 
 
@@ -520,6 +498,8 @@ def _create_session_sync(
         graph.update_state(config, {"session_id": session_id})
 
     values = _read_values(graph, config)
+    if message or attachments:
+        event_store.record_completed_turn(values)
     account_store.record_session(session_id, user_id, _title_from_values(values))
     return values
 
@@ -563,7 +543,7 @@ def _run_turn_sync(
     branch_id: str = "main",
 ) -> dict:
     """前置检查 + 调图放在同一个线程里，保证用的是同一个 saver 连接。"""
-    config, turn_id = _prepare_turn_sync(session_id)
+    config, turn_id = _prepare_turn_sync(session_id, branch_id)
     graph = get_app()
 
     with start_trace(
@@ -580,7 +560,8 @@ def _run_turn_sync(
             config=config,
         )
 
-    account_store.touch_session_record(session_id, _title_from_values(values))
+    event_store.record_completed_turn(values)
+    account_store.touch_session_record(session_id, _title_from_values(values) if branch_id == "main" else "")
     return values
 
 
@@ -606,8 +587,6 @@ async def stream_message(
         raise HTTPException(status_code=400, detail="请先上传文件")
     check_message_length(message)
 
-    config, turn_id = await _run_sync(_prepare_turn_sync, session_id)
-
     # 先占连接名额，再占会话；任何一步失败都要把前一步释放掉。
     caller_id = caller_key(caller, request)
     if not inflight.open_stream(caller_id):
@@ -626,6 +605,7 @@ async def stream_message(
 
     queue: asyncio.Queue = asyncio.Queue()
     try:
+        config, turn_id = await _run_sync(_prepare_turn_sync, session_id, req.branch_id)
         task = asyncio.create_task(
             _stream_turn(
                 config,
@@ -739,8 +719,9 @@ async def _stream_turn(
                             )
 
                 state = graph.get_state(config)
+                event_store.record_completed_turn(state.values)
                 account_store.touch_session_record(
-                    session_id, _title_from_values(state.values)
+                    session_id, _title_from_values(state.values) if branch_id == "main" else ""
                 )
                 push("result", _to_response(session_id, state.values).model_dump())
             except Exception:
@@ -768,13 +749,20 @@ def _on_background_done(task: asyncio.Task) -> None:
         logger.warning("stream background task failed: %r", error)
 
 
-def _prepare_turn_sync(session_id: str):
+def _session_config(session_id: str, branch_id: str = "main") -> dict:
+    try:
+        return branch_store.config_for(get_app(), session_id, branch_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _prepare_turn_sync(session_id: str, branch_id: str = "main"):
     """校验会话可继续，返回 config 和本轮 turn_id。
 
     同步接口与流式接口共用同一套前置检查，避免两条路径行为不一致。
     """
     graph = get_app()
-    config = {"configurable": {"thread_id": session_id}}
+    config = _session_config(session_id, branch_id)
 
     snapshot = graph.get_state(config)
     if snapshot is None or not snapshot.values:
@@ -791,17 +779,17 @@ def _prepare_turn_sync(session_id: str):
     response_model=SessionResponse,
     dependencies=[Depends(rate_limit)],
 )
-async def get_session(session_id: str):
+async def get_session(session_id: str, branch_id: str = "main"):
     """查看会话当前状态，不处理新消息。
 
     前端可以用这个接口刷新页面后恢复会话显示。
     """
-    values = await _run_sync(_read_state_sync, session_id)
+    values = await _run_sync(_read_state_sync, session_id, branch_id)
     return _to_response(session_id, values)
 
 
-def _read_state_sync(session_id: str) -> dict:
-    config = {"configurable": {"thread_id": session_id}}
+def _read_state_sync(session_id: str, branch_id: str = "main") -> dict:
+    config = _session_config(session_id, branch_id)
     return _read_values(get_app(), config)
 
 
@@ -810,13 +798,13 @@ def _read_state_sync(session_id: str) -> dict:
     response_model=SessionMemoryResponse,
     dependencies=[Depends(rate_limit)],
 )
-async def get_session_memory(session_id: str):
+async def get_session_memory(session_id: str, branch_id: str = "main"):
     """查看会话记忆卡：只读的非字段细节视图。
 
     事实与结论仍以 GET /sessions/{session_id} 为准；这里只回答
     “系统跨轮记住了哪些不进字段的细节”。
     """
-    values = await _run_sync(_read_state_sync, session_id)
+    values = await _run_sync(_read_state_sync, session_id, branch_id)
     return memory_payload(session_id, values)
 
 
@@ -849,9 +837,10 @@ def _get_session_events_sync(session_id: str, branch_id: str | None = None) -> d
 )
 async def create_session_branch(session_id: str, req: CreateBranchRequest):
     """R4：从指定事件节点开新分支，并返回分支详情与重放状态摘要。"""
-    return await _run_sync(
-        _create_session_branch_sync, session_id, req.parent_event_id, req.title
-    )
+    with inflight.session_guard(session_id):
+        return await _run_sync(
+            _create_session_branch_sync, session_id, req.parent_event_id, req.title
+        )
 
 
 def _create_session_branch_sync(
@@ -859,6 +848,7 @@ def _create_session_branch_sync(
 ) -> dict:
     try:
         result = event_store.create_branch(session_id, parent_event_id, title)
+        _session_config(session_id, result["branch"]["branch_id"])
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -907,19 +897,21 @@ async def delete_session(session_id: str):
 
 
 def _delete_session_sync(session_id: str) -> None:
-    _current_saver().delete_thread(session_id)
+    _session_config(session_id)
+    branch_store.delete_session(_current_saver(), session_id)
+    feedback_store.delete_for_sessions([session_id])
 
 
 @app.post("/sessions/{session_id}/feedback", dependencies=[Depends(rate_limit)])
 async def submit_feedback(session_id: str, req: FeedbackRequest):
     """提交本轮反馈；同一会话同一轮重复提交会覆盖。"""
     return await _run_sync(
-        _save_feedback_sync, session_id, req.rating, req.reason
+        _save_feedback_sync, session_id, req.rating, req.reason, req.branch_id
     )
 
 
-def _save_feedback_sync(session_id: str, rating: str, reason: str) -> dict:
-    config = {"configurable": {"thread_id": session_id}}
+def _save_feedback_sync(session_id: str, rating: str, reason: str, branch_id: str = "main") -> dict:
+    config = _session_config(session_id, branch_id)
     values = _read_values(get_app(), config)
 
     turn_id = int(values.get("turn_id", 0))
@@ -930,7 +922,7 @@ def _save_feedback_sync(session_id: str, rating: str, reason: str) -> dict:
     safe_reason = redact_text(reason)[:200]
     feedback_store.save(
         FeedbackRecord(
-            session_id=session_id,
+            session_id=branch_store.thread_id(session_id, branch_id),
             turn_id=turn_id,
             rating=rating,
             reason=safe_reason,
@@ -960,6 +952,7 @@ def _to_response(session_id: str, values: dict) -> SessionResponse:
     values = values or {}
     return SessionResponse(
         session_id=session_id,
+        branch_id=values.get("branch_id", "main"),
         trace_id=values.get("trace_id", ""),
         entry_mode=values.get("entry_mode", "health_qa") or "health_qa",
         attachments=values.get("attachments", []),
@@ -969,7 +962,7 @@ def _to_response(session_id: str, values: dict) -> SessionResponse:
         missing_fields=values.get("missing_fields", []),
         asked_questions=values.get("asked_questions", []),
         followup_count=values.get("followup_count", 0),
-        max_followups=max_questions_for(values.get("skill") or "default") or 3,
+        max_followups=min(MAX_FOLLOWUPS, max_questions_for(values.get("skill") or "default") or MAX_FOLLOWUPS),
         turn_id=values.get("turn_id", 0),
         suggested_replies=values.get("suggested_replies", []),
         pending_question=values.get("pending_question"),
@@ -1056,45 +1049,59 @@ async def delete_my_session(
     return {"session_id": session_id, "status": "deleted"}
 
 
+def _export_state(values: dict) -> dict:
+    keys = (
+        "turn_id",
+        "trace_id",
+        "skill",
+        "latest_user_message",
+        "input_level",
+        "input_labels",
+        "conversation",
+        "collected_facts",
+        "fact_evidence",
+        "missing_fields",
+        "asked_questions",
+        "suggested_replies",
+        "pending_question",
+        "disposition",
+        "respond_message",
+        "risk_flags",
+        "tool_results",
+        "final_result",
+        "rendered_text",
+        "session_memory",
+        "trace",
+    )
+    return {key: values.get(key) for key in keys}
+
+
+def _export_session_sync(row: dict) -> dict:
+    sid = row["session_id"]
+    branches = []
+    for branch in event_store.list_branches(sid):
+        bid = branch["branch_id"]
+        if bid == "main":
+            continue
+        # 导出不创建或修改 checkpoint。历史分支可能只剩事件记录。
+        thread_id = branch_store.thread_id(sid, bid)
+        values = get_app().get_state({"configurable": {"thread_id": thread_id}}).values
+        if not values:
+            values = event_store.replay_branch_events(sid, bid)
+        branches.append({**branch, "state": _export_state(values)})
+    return {
+        "session": row,
+        "state": _export_state(_read_state_sync(sid)),
+        "branches": branches,
+        "feedback": feedback_store.list_for_session(sid),
+    }
+
+
 @app.get("/auth/export")
 async def export_my_data(user: dict = Depends(current_user)):
     """导出账号、会话与问诊状态，供用户保存或迁移。"""
     sessions = await _run_sync(account_store.list_sessions, user["id"], 1000)
-    exported = []
-    for row in sessions:
-        values = await _run_sync(_read_state_sync, row["session_id"])
-        exported.append(
-            {
-                "session": row,
-                "state": {
-                    key: values.get(key)
-                    for key in (
-                        "turn_id",
-                        "trace_id",
-                        "skill",
-                        "latest_user_message",
-                        "input_level",
-                        "input_labels",
-                        "conversation",
-                        "collected_facts",
-                        "fact_evidence",
-                        "missing_fields",
-                        "asked_questions",
-                        "suggested_replies",
-                        "pending_question",
-                        "disposition",
-                        "respond_message",
-                        "risk_flags",
-                        "tool_results",
-                        "final_result",
-                        "rendered_text",
-                        "session_memory",
-                        "trace",
-                    )
-                },
-                "feedback": feedback_store.list_for_session(row["session_id"]),
-            }
-        )
+    exported = [await _run_sync(_export_session_sync, row) for row in sessions]
 
     payload = {
         "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1130,6 +1137,5 @@ async def delete_my_account(
     for session_id in session_ids:
         with inflight.session_guard(session_id):
             await _run_sync(_delete_session_sync, session_id)
-    feedback_store.delete_for_sessions(session_ids)
     response.delete_cookie(COOKIE_NAME, path="/")
     return {"status": "deleted", "sessions": len(session_ids)}

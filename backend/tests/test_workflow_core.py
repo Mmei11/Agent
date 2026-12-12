@@ -15,7 +15,7 @@ from backend.app.core.contracts import (
 )
 from backend.app.core.hooks import Hook, HookBus, HookEvent, HookResult
 from backend.app.core.registry import WorkflowRegistry
-from backend.app.core.respond import respond, workflow_core_enabled
+from backend.app.core.respond import respond
 from backend.app.core.safety_hooks import health_qa_post_output_hooks
 
 
@@ -286,8 +286,7 @@ def test_health_qa_safety_hooks_block_diagnosis():
     assert "本系统不提供确诊" in outcome.rendered_text
 
 
-def test_output_and_task_output_match_between_core_and_fallback(monkeypatch):
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
+def test_output_and_task_output_use_core_and_persist_the_rendered_answer():
     health_state = ConsultationState(
         session_id="s-compat-1",
         turn_id=1,
@@ -296,17 +295,9 @@ def test_output_and_task_output_match_between_core_and_fallback(monkeypatch):
         missing_fields=["部位"],
         tool_results={"department_route": {"department": "神经内科", "hits": []}},
     )
-    monkeypatch.setenv("WORKFLOW_CORE", "1")
-    assert workflow_core_enabled() is True
     core_out = output(health_state)
-
-    monkeypatch.setenv("WORKFLOW_CORE", "0")
-    assert workflow_core_enabled() is False
-    legacy_out = output(health_state)
-
-    assert core_out["rendered_text"] == legacy_out["rendered_text"]
-    assert core_out["final_result"] == legacy_out["final_result"]
-    assert core_out["conversation"] == legacy_out["conversation"]
+    assert core_out["conversation"][0]["text"] == core_out["rendered_text"]
+    assert core_out["final_result"]["status"] == "completed"
     assert core_out["trace"][0]["via_core"] is True
 
     task_state = ConsultationState(
@@ -326,16 +317,10 @@ def test_output_and_task_output_match_between_core_and_fallback(monkeypatch):
             "attachments": [],
         },
     )
-    monkeypatch.setenv("WORKFLOW_CORE", "1")
     core_task = task_output(task_state)
-
-    monkeypatch.setenv("WORKFLOW_CORE", "0")
-    legacy_task = task_output(task_state)
-
-    assert core_task["rendered_text"] == legacy_task["rendered_text"]
-    assert core_task["final_result"] == legacy_task["final_result"]
-    assert core_task["task_result"] == legacy_task["task_result"]
-    assert core_task["conversation"] == legacy_task["conversation"]
+    assert core_task["conversation"][0]["text"] == core_task["rendered_text"]
+    assert core_task["final_result"]["status"] == "need_more_info"
+    assert core_task["task_result"]["task"] == "report"
     assert core_task["trace"][0]["via_core"] is True
 
 

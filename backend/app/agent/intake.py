@@ -17,7 +17,6 @@ from backend.app.observability import current_trace, span
 from backend.app.safety.input_rail import inspect
 from backend.app.workflows.health_qa.policy import (
     detect_department_intent,
-    health_qa_answer_first_enabled,
     resolve_pending_question,
 )
 
@@ -322,7 +321,7 @@ def intake(state: ConsultationState) -> dict:
         ),
         # 新的一轮开始，上一轮的追问选项作废。
         "suggested_replies": [],
-        "followup_count": 0 if reassess else state.followup_count,
+        "followup_count": len(state.asked_questions),
         "final_result": {} if reassess else (state.final_result if continuing else {}),
         "rendered_text": "" if reassess else (state.rendered_text if continuing else ""),
         "respond_message": {} if reassess else (state.respond_message if continuing else {}),

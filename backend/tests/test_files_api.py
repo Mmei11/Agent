@@ -111,17 +111,22 @@ def test_deep_search_accepts_pdf():
     assert "暂不解析图片/PDF" not in data["rendered_text"]
 
 
-def test_report_rejects_mixed_pdf_and_image():
+@pytest.mark.parametrize("images,pdfs,expected", [(1, 1, 200), (5, 1, 200), (6, 0, 400), (1, 2, 400), (6, 1, 400)])
+def test_report_mixed_limits(images, pdfs, expected):
     session_id = _session()
-    pdf = _upload(session_id, PDF, "a.pdf", "report").json()["file_id"]
-    image = _upload(session_id, PNG, "a.png", "report").json()["file_id"]
-
+    files = [(PDF, f"{i}.pdf") for i in range(pdfs)] + [(PNG, f"{i}.png") for i in range(images)]
+    ids = [_upload(session_id, data, name, "report").json()["file_id"] for data, name in files]
     response = client.post(
         f"/sessions/{session_id}/messages",
-        json={"message": "", "mode": "report", "attachment_ids": [pdf, image]},
+        json={"message": "", "mode": "report", "attachment_ids": ids},
     )
-
-    assert response.status_code == 400
+    assert response.status_code == expected
+    if expected == 200:
+        assert [a["file_id"] for a in response.json()["task_result"]["attachments"]] == ids
+        assert response.json()["turn_id"] == 1
+        events = client.get(f"/sessions/{session_id}/events").json()["events"]
+        assert [e["type"] for e in events].count("assistant_message") == 1
+        assert events[0]["type"] == "user_message"
 
 
 def test_drug_rejects_pdf():
@@ -201,16 +206,18 @@ def test_stream_accepts_mode_and_attachments():
     session_id = _session()
     file_id = _upload(session_id, PNG, "report.png", "report").json()["file_id"]
 
+    pdf_id = _upload(session_id, PDF, "report.pdf", "report").json()["file_id"]
     with client.stream(
         "POST",
         f"/sessions/{session_id}/stream",
-        json={"message": "", "mode": "report", "attachment_ids": [file_id]},
+        json={"message": "", "mode": "report", "attachment_ids": [file_id, pdf_id]},
     ) as response:
         text = "".join(response.iter_text())
 
     assert response.status_code == 200
     assert '"entry_mode": "report"' in text
     assert "报告解读" in text
+    assert file_id in text and pdf_id in text
 
 
 def test_upload_body_can_exceed_normal_json_limit():

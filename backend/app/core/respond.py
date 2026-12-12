@@ -5,8 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from backend.app.core.feature_flags import workflow_core_enabled
-
 from backend.app.core.contracts import (
     ContentBlock,
     PendingQuestion,
@@ -39,7 +37,6 @@ __all__ = [
     "default_render_response",
     "normalize_respond_status",
     "respond",
-    "workflow_core_enabled",
 ]
 
 
@@ -187,6 +184,12 @@ def respond(
         elif isinstance(outcome.payload, RespondMessage):
             message = outcome.payload
 
+    if message.status == "error":
+        # 拒绝文案不能附带未通过检查的富文本或追问。
+        message = message.model_copy(update={
+            "blocks": [], "question": None, "suggested_replies": [],
+            "follow_up_prompts": [], "citations": [],
+        })
     conversation_entry: dict[str, Any] = {"role": "agent", "text": message.text}
     if ctx.mode and ctx.mode != "health_qa":
         conversation_entry["mode"] = ctx.mode
@@ -208,34 +211,6 @@ def respond(
                 branch_id=branch_id,
                 turn_id=ctx.turn_id,
             )
-        safe_append_event(
-            ctx.session_id,
-            "assistant_message",
-            {
-                "mode": message.mode,
-                "status": message.status,
-                "text": message.text,
-                "pending_question": pending_question_dump,
-                "suggested_replies": list(message.suggested_replies),
-                "final_result": dict(message.final_result),
-            },
-            branch_id=branch_id,
-            turn_id=ctx.turn_id,
-        )
-        safe_append_event(
-            ctx.session_id,
-            "task_state",
-            {
-                "mode": message.mode,
-                "status": message.status,
-                "pending_question": pending_question_dump,
-                "final_result": dict(message.final_result),
-                "rendered_text": message.text,
-                "risk_flags": list(ctx.risk_flags or []),
-            },
-            branch_id=branch_id,
-            turn_id=ctx.turn_id,
-        )
 
     return RespondOutcome(
         message=message,

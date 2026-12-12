@@ -196,9 +196,13 @@ function loadSession() {
 }
 
 // 每次成功请求后刷新保存时间，让仍在使用的会话继续保持可恢复。
-function saveSession(id) {
-  localStorage.setItem(SESSION_KEY, JSON.stringify({ id, savedAt: Date.now() }));
+function saveSession(id, branchId = "main") {
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ id, branchId, savedAt: Date.now() }));
 }
+function sessionPath(id, branchId, suffix = "") {
+  return `/sessions/${encodeURIComponent(id)}${suffix}?branch_id=${encodeURIComponent(branchId)}`;
+}
+
 function clearSession() {
   localStorage.removeItem(SESSION_KEY);
 }
@@ -409,7 +413,19 @@ export default function App() {
   useEffect(() => {
     if (!user || !sessionId) return;
     let cancelled = false;
-    requestJson("/sessions/" + encodeURIComponent(sessionId))
+    let branchId = "main";
+    try {
+      const cached = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+      if (cached?.id === sessionId && cached.branchId) branchId = cached.branchId;
+    } catch {
+      clearSession();
+    }
+    requestJson(sessionPath(sessionId, branchId))
+      .catch((err) => {
+        if (err.status === 404 && branchId !== "main")
+          return requestJson(sessionPath(sessionId, "main"));
+        throw err;
+      })
       .then((data) => {
         if (cancelled) return;
         setState(data);
@@ -423,7 +439,8 @@ export default function App() {
               ? [{ role: "agent", text: legacyReply }]
               : [],
         );
-        saveSession(sessionId);
+        setActiveBranchId(data.branch_id);
+        saveSession(sessionId, data.branch_id);
       })
       .catch(() => {
         if (cancelled) return;
@@ -460,9 +477,11 @@ export default function App() {
     setBranchEvents([]);
   }, [sessionId]);
 
+  const eventRequest = useRef(0);
   const refreshBranchesAndEvents = useCallback(
     async (targetSessionId = sessionId, targetBranchId = activeBranchId) => {
       if (!targetSessionId) return;
+      const request = ++eventRequest.current;
       try {
         const query = targetBranchId
           ? `?branch_id=${encodeURIComponent(targetBranchId)}`
@@ -470,6 +489,7 @@ export default function App() {
         const data = await requestJson(
           `/sessions/${encodeURIComponent(targetSessionId)}/events${query}`,
         );
+        if (request !== eventRequest.current) return;
         setBranches(data.branches || []);
         setBranchEvents(data.events || []);
       } catch {
@@ -786,19 +806,19 @@ export default function App() {
         try {
           data = await streamMessage(activeId, message, onNode, streamWithChunk);
         } catch (requestError) {
-          // 本地缓存对应的会话已不存在或已结束时，以当前输入创建新会话。
-          if (requestError.status !== 404 && requestError.status !== 409)
+          // 本地缓存对应的主线会话已不存在时，以当前输入创建新会话。
+          if (requestError.status !== 404 || activeBranchId !== "main")
             throw requestError;
           clearSession();
           activeId = (await createEmptySession()).session_id;
           setSessionId(activeId);
           saveSession(activeId);
-                data = await streamMessage(activeId, message, onNode, streamWithChunk);
+          data = await streamMessage(activeId, message, onNode, streamWithChunk);
         }
       }
       setStreamingText("");
       setSessionId(data.session_id);
-      saveSession(data.session_id);
+      saveSession(data.session_id, data.branch_id);
       setState(data);
       setMode(data.entry_mode || mode);
       if (startNew) {
@@ -831,14 +851,14 @@ export default function App() {
       let recovered = null;
       if (activeId) {
         try {
-          recovered = await requestJson("/sessions/" + encodeURIComponent(activeId));
+          recovered = await requestJson(sessionPath(activeId, activeBranchId));
         } catch {
           /* 会话确实不可用，退回本地快照 */
         }
       }
       if (recovered) {
         setSessionId(activeId);
-        saveSession(activeId);
+        saveSession(activeId, recovered.branch_id);
         setState(recovered);
         setMessages(
           recovered.conversation?.length ? recovered.conversation : previousMessages,
@@ -889,6 +909,7 @@ export default function App() {
       const data = await requestJson("/sessions/" + encodeURIComponent(id));
       setSessionId(id);
       saveSession(id);
+      setActiveBranchId("main");
       setState(data);
       setMode(data.entry_mode || "health_qa");
       setAttachments([]);
@@ -947,7 +968,7 @@ export default function App() {
       await requestJson("/sessions/" + encodeURIComponent(sessionId) + "/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rating }),
+        body: JSON.stringify({ rating, branch_id: activeBranchId }),
       });
       setFeedbackStatus("done");
     } catch {
@@ -978,7 +999,7 @@ export default function App() {
   }
 
   async function handleCreateBranch(eventId, customTitle = "") {
-    if (!sessionId || !eventId || creatingBranch) return;
+    if (!sessionId || !eventId || creatingBranch || restoring || busy.current) return;
     setCreatingBranch(true);
     setBranchError("");
     try {
@@ -996,8 +1017,7 @@ export default function App() {
       const newBranch = res.branch;
       const replay = res.replay_state;
       if (newBranch?.branch_id) {
-        setActiveBranchId(newBranch.branch_id);
-        await refreshBranchesAndEvents(sessionId, newBranch.branch_id);
+        await switchBranch(newBranch.branch_id);
       }
       setPendingBranchEvent(null);
       setBranchTitleInput("");
@@ -1013,10 +1033,41 @@ export default function App() {
     }
   }
 
-  function handleSelectBranch(branchId) {
-    setActiveBranchId(branchId);
-    setBranchNotice(`当前查看分支：${branchId}`);
-    refreshBranchesAndEvents(sessionId, branchId);
+  async function switchBranch(branchId) {
+    setRestoring(true);
+    try {
+      const data = await requestJson(sessionPath(sessionId, branchId));
+      setState(data);
+      setMessages(data.conversation || []);
+      setMode(data.entry_mode || "health_qa");
+      setActiveBranchId(branchId);
+      saveSession(sessionId, branchId);
+      setBranchEvents([]);
+      setThinkingHistory({});
+      setDrawerCitations(null);
+      setActiveCiteIndex(null);
+      setFeedbackStatus("");
+      setAttachments([]);
+      setInput("");
+      setError("");
+      setUploadError("");
+      setMemoryOpen(false);
+      setMemoryData(null);
+      setAnimatedIndex(-1);
+    } finally {
+      setRestoring(false);
+    }
+  }
+
+  async function handleSelectBranch(branchId) {
+    if (busy.current || restoring || creatingBranch || activeBranchId === branchId) return;
+    setBranchError("");
+    try {
+      await switchBranch(branchId);
+      setBranchNotice(`当前查看分支：${branchId}`);
+    } catch (err) {
+      setBranchError(err.message || "切换分支失败，请稍后重试。");
+    }
   }
 
   // 将当前分支中的 user_message / assistant_message 事件按顺序映射到消息列表
@@ -1047,7 +1098,7 @@ export default function App() {
     setMemoryError("");
     try {
       const data = await requestJson(
-        "/sessions/" + encodeURIComponent(sessionId) + "/memory",
+        sessionPath(sessionId, activeBranchId, "/memory"),
       );
       setMemoryData(data);
     } catch (err) {
@@ -2017,6 +2068,7 @@ export default function App() {
                           "branch-item-btn" +
                           (br.branch_id === activeBranchId ? " active" : "")
                         }
+                        disabled={loading || restoring || creatingBranch}
                         onClick={() => handleSelectBranch(br.branch_id)}
                       >
                         <span className="branch-item-title">

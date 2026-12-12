@@ -70,6 +70,7 @@ def run_drug(state: ConsultationState) -> dict:
     tool_results = {f"nmpa:{candidate['id']}": candidate} if candidate else {}
     ctx = TurnContext(
         session_id=state.session_id,
+        branch_id=state.branch_id or "main",
         turn_id=state.turn_id,
         mode="drug",
         user_message=user_message,

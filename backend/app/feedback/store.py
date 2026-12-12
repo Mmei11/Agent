@@ -86,8 +86,8 @@ def list_for_session(session_id: str) -> list[dict]:
     with _connect(_db_path()) as conn:
         rows = conn.execute(
             "SELECT session_id, turn_id, rating, reason, trace_id, created_at "
-            "FROM feedback WHERE session_id = ? ORDER BY turn_id",
-            (session_id,),
+            "FROM feedback WHERE session_id = ? OR instr(session_id, ?) = 1 ORDER BY turn_id",
+            (session_id, session_id + ":"),
         ).fetchall()
     keys = ("session_id", "turn_id", "rating", "reason", "trace_id", "created_at")
     return [dict(zip(keys, row)) for row in rows]
@@ -97,11 +97,10 @@ def delete_for_sessions(session_ids: list[str]) -> int:
     """删除账号时一并清理这些会话的反馈，避免只删会话留下孤儿反馈。"""
     if not session_ids:
         return 0
-    placeholders = ",".join("?" for _ in session_ids)
     with _connect(_db_path()) as conn:
-        cursor = conn.execute(
-            f"DELETE FROM feedback WHERE session_id IN ({placeholders})",
-            session_ids,
+        cursor = conn.executemany(
+            "DELETE FROM feedback WHERE session_id = ? OR instr(session_id, ?) = 1",
+            [(sid, sid + ":") for sid in session_ids],
         )
         return cursor.rowcount
 

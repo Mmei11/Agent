@@ -77,22 +77,29 @@ NEGATION_PREFIX_RE = re.compile(
 )
 
 
+def treatment_violation(text: str) -> str | None:
+    """结构化生成校验与最终输出检查共用同一套处理建议规则。"""
+    cleaned = strip_disclaimers(text)
+    for pattern in TREATMENT_PATTERNS:
+        for match in pattern.finditer(cleaned):
+            prefix = cleaned[max(0, match.start() - 16) : match.start()]
+            if not NEGATION_PREFIX_RE.search(prefix):
+                return match.group(0)
+    return None
+
+
 @register_validator(name="consultation-no-treatment-advice", data_type="string")
 class NoTreatmentAdvice(Validator):
     def __init__(self, on_fail=None):
         super().__init__(on_fail=on_fail)
 
     def _validate(self, value, metadata):
-        cleaned = strip_disclaimers(value)
-        for pattern in TREATMENT_PATTERNS:
-            for match in pattern.finditer(cleaned):
-                prefix = cleaned[max(0, match.start() - 16) : match.start()]
-                if NEGATION_PREFIX_RE.search(prefix):
-                    continue
-                return FailResult(
-                    error_message=f"包含药物或处理建议：{match.group(0)}",
-                    fix_value=SAFE_FALLBACK,
-                )
+        match = treatment_violation(value)
+        if match:
+            return FailResult(
+                error_message=f"包含药物或处理建议：{match}",
+                fix_value=SAFE_FALLBACK,
+            )
         return PassResult()
 
 

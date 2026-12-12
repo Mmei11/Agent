@@ -11,6 +11,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
+      "/health": process.env.API_TARGET || "http://localhost:8000",
       "/sessions": process.env.API_TARGET || "http://localhost:8000",
       "/auth": process.env.API_TARGET || "http://localhost:8000",
       "/me": process.env.API_TARGET || "http://localhost:8000",

@@ -98,7 +98,6 @@ def test_validate_stops_followup_after_explicit_refusal():
 
 def test_validate_forces_tool_before_finalize(monkeypatch):
     """模型想结束但工具没调过 → 先补齐科室建议，不让完成结果缺一块。"""
-    monkeypatch.setenv("HEALTH_QA_ANSWER_FIRST", "0")
     state = ConsultationState(
         latest_user_message="拒绝补充更多信息",
         missing_fields=["持续时间"],

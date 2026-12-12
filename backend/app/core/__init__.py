@@ -25,7 +25,6 @@ from backend.app.core.respond import (
     default_render_response,
     normalize_respond_status,
     respond,
-    workflow_core_enabled,
 )
 from backend.app.core.tool_executor import (
     ToolExecOutcome,
@@ -58,5 +57,4 @@ __all__ = [
     "execute_tool",
     "normalize_respond_status",
     "respond",
-    "workflow_core_enabled",
 ]

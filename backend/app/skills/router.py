@@ -77,7 +77,9 @@ def route_model(message: str) -> str:
         "1. 用户描述具体症状时，优先选最匹配的专科技能；\n"
         "2. 儿童或婴幼儿伴发热，优先 pediatric_fever；\n"
         "3. 拿不准、只是普通健康问题或信息不足时选 default；\n"
-        "4. 只输出 JSON，不要 Markdown 或额外字段。"
+        "4. 头晕、眩晕、转头时晕或站立不稳优先 dizziness_vertigo；"
+        "头痛或仅描述头部胀紧、嗡鸣而没有眩晕时优先 headache。\n"
+        "5. 只输出 JSON，不要 Markdown 或额外字段。"
     )
 
     try:

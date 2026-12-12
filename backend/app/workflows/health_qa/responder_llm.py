@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.app.llm.client import (
     LLMResult,
@@ -16,11 +16,12 @@ from backend.app.llm.client import (
 )
 from backend.app.observability import span
 from backend.app.prompts import load_prompt
+from backend.app.safety.validators import DIAGNOSIS_PATTERNS, treatment_violation
 
 PROMPT_NAME = "health_qa.respond"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 STREAM_PROMPT_NAME = "health_qa.respond_stream"
-STREAM_PROMPT_VERSION = "v1"
+STREAM_PROMPT_VERSION = "v2"
 
 _META_RE = re.compile(r"<!--\s*META:(.*?)\s*-->", re.DOTALL)
 # 模型偶尔只写收尾的 **（如“花粉刺激**：”），补齐成对的加粗标记。
@@ -81,6 +82,17 @@ class HealthQAAnswerPlan(BaseModel):
         description="2 个基于多轮完整上下文的用户视角后续提问胶囊",
     )
     disposition: Literal["routine", "self_care", "urgent", "unknown"] = "routine"
+
+    @model_validator(mode="after")
+    def _check_advice(self) -> "HealthQAAnswerPlan":
+        # 让结构化客户端在既有重试预算内修正草稿。最终安全链仍独立执行。
+        fields = [self.assessment, *self.possible_causes, self.warning, *self.follow_up_prompts]
+        fields.extend(f"{item.condition}：{item.content}" for item in self.advice)
+        if self.question:
+            fields.extend([self.question.text, self.question.why, *self.question.options])
+        if treatment_violation("\n".join(fields)):
+            raise ValueError("删除药物、给药途径（含‘口服’）、剂量及不当处理建议，仅依据协议描述非药物措施。")
+        return self
 
     @field_validator("assessment", mode="after")
     @classmethod
@@ -193,27 +205,26 @@ def generate_answer_plan_with_meta(
         stream_prompt = load_prompt(STREAM_PROMPT_NAME, STREAM_PROMPT_VERSION)
         with span("health_qa.respond_llm_stream", kind="internal") as record:
             buffer = ""
-            sent_len = 0
-            meta_started = False
+            stopped = False
 
-            def _on_delta(delta: str) -> None:
-                nonlocal buffer, sent_len, meta_started
-                if meta_started:
+            def _on_delta(delta: str, *, flush: bool = False) -> None:
+                # 缓冲到换行再发，避免 META 标记或禁用词拆在相邻 chunk 中。
+                nonlocal buffer, stopped
+                if stopped:
                     return
                 buffer += delta
-                marker_idx = buffer.find("<!--")
-                if marker_idx >= 0:
-                    meta_started = True
-                    safe_part = buffer[sent_len:marker_idx].rstrip()
-                    if safe_part:
-                        emitter(safe_part)
-                        sent_len = marker_idx
-                    return
-                # 留出 4 个字符缓冲，防止 '<!--' 被拆在两个 chunk 里漏出
-                safe_end = max(sent_len, len(buffer) - 4)
-                if safe_end > sent_len:
-                    emitter(buffer[sent_len:safe_end])
-                    sent_len = safe_end
+                body, marker, _ = buffer.partition("<!--")
+                lines = body.splitlines(keepends=True)
+                buffer = ""
+                if marker:
+                    stopped = True
+                elif not flush and lines and not body.endswith(("\n", "\r")):
+                    buffer = lines.pop()
+                for line in lines:
+                    if treatment_violation(line) or any(p.search(line) for p in DIAGNOSIS_PATTERNS):
+                        stopped = True
+                        return
+                    emitter(line)
 
             usage = chat_stream(
                 [
@@ -226,10 +237,7 @@ def generate_answer_plan_with_meta(
                 prompt_name=STREAM_PROMPT_NAME,
                 prompt_version=STREAM_PROMPT_VERSION,
             )
-            if not meta_started and len(buffer) > sent_len:
-                tail = buffer[sent_len:].rstrip()
-                if tail:
-                    emitter(tail)
+            _on_delta("", flush=True)
             plan = parse_streamed_answer(usage.content)
             record.attributes["health_qa.need_question"] = plan.need_question
             record.attributes["health_qa.disposition"] = plan.disposition
@@ -243,7 +251,8 @@ def generate_answer_plan_with_meta(
                 {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
             ],
             HealthQAAnswerPlan,
-            max_tokens=700,
+            max_tokens=1200,
+            timeout=30.0,
             temperature=0.2,
             prompt_name=PROMPT_NAME,
             prompt_version=PROMPT_VERSION,
