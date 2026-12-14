@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import AuthScreen, { claimSession, fetchCurrentUser, logoutUser } from "./Auth.jsx";
+import AuthScreen, {
+  INVITE_ONLY,
+  InviteScreen,
+  claimSession,
+  fetchCurrentUser,
+  logoutUser,
+} from "./Auth.jsx";
 import { EmailVerifyPanel } from "./AccountSecurity.jsx";
 import HistoryDrawer from "./HistoryDrawer.jsx";
 import PrivacyPanel from "./Privacy.jsx";
@@ -207,9 +213,18 @@ function clearSession() {
   localStorage.removeItem(SESSION_KEY);
 }
 
+// 免费实例休眠后，旧 Cookie 对应的工作区可能已经不存在。
+function checkWorkspace(response) {
+  if (INVITE_ONLY && response.status === 401) {
+    clearSession();
+    window.location.replace("/");
+  }
+}
+
 // 统一处理 JSON 响应，并保留 HTTP 状态码供发送逻辑判断失效会话。
 async function requestJson(url, options) {
   const response = await fetch(url, options);
+  checkWorkspace(response);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(data.detail || "请求失败，请稍后重试");
@@ -255,6 +270,7 @@ async function streamMessage(sessionId, message, onNode, options = {}) {
       }),
     },
   );
+  checkWorkspace(response);
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const error = new Error(data.detail || "请求失败，请稍后重试");
@@ -403,7 +419,7 @@ export default function App() {
 
   // 登录后把本机上的游客会话归到账号；失败不影响继续使用。
   useEffect(() => {
-    if (!user || !sessionId) return;
+    if (INVITE_ONLY || !user || !sessionId) return;
     claimSession(sessionId).catch(() => {});
     // 只在登录状态变化时认领一次，之后由服务端记录归属。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -520,6 +536,18 @@ export default function App() {
                 <span className="brand-mark"><BrandLogo size={20} /></span>
         <span>正在确认登录状态…</span>
       </div>
+    );
+  }
+  if (!user && INVITE_ONLY) {
+    return (
+      <InviteScreen
+        onAuthed={(guest) => {
+          clearSession();
+          setSessionId(null);
+          setRestoring(false);
+          setUser(guest);
+        }}
+      />
     );
   }
   if (!user) return <AuthScreen onAuthed={setUser} />;
@@ -648,6 +676,7 @@ export default function App() {
         form.append("session_id", activeId);
         form.append("purpose", mode);
         const response = await fetch("/files", { method: "POST", body: form });
+        checkWorkspace(response);
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.detail || "上传失败，请重试");
         uploaded.push(data);
@@ -950,6 +979,10 @@ export default function App() {
     if (busy.current) return;
     await logoutUser();
     clearSession();
+    if (INVITE_ONLY) {
+      window.location.replace("/");
+      return;
+    }
     setSessionId(null);
     setState(null);
     setMessages([]);
@@ -1450,7 +1483,7 @@ export default function App() {
             />
           )}
 
-          {user.email_verified === false && (
+          {!INVITE_ONLY && user.email_verified === false && (
             <button type="button" onClick={() => setVerifyOpen(true)}>
               <span className="nav-icon" aria-hidden="true">
                 ✉
@@ -1479,7 +1512,11 @@ export default function App() {
             </span>
             <div className="sidebar-user-info">
               <strong>{displayName}</strong>
-              <span title={user.email}>{user.email}</span>
+              {INVITE_ONLY ? (
+                <span>临时工作区</span>
+              ) : (
+                <span title={user.email}>{user.email}</span>
+              )}
             </div>
             <button
               className="sidebar-logout"
@@ -1534,7 +1571,7 @@ export default function App() {
           </div>
         </header>
 
-        {user.email_verified === false && (
+        {!INVITE_ONLY && user.email_verified === false && (
           <div className="verify-banner" role="status">
             <span>邮箱未验证。验证后可用于找回密码。</span>
             <button
@@ -1566,7 +1603,9 @@ export default function App() {
 
               <p className="home-notice">
                 <span aria-hidden="true">ⓘ</span>
-                仅限虚构病例演示，不提供真实医疗诊断、治疗或用药指导。
+                {INVITE_ONLY
+                  ? "仅限虚构病例。请勿提交真实信息或病历，服务休眠后数据将清空。"
+                  : "仅限虚构病例演示，不提供真实医疗诊断、治疗或用药指导。"}
               </p>
             </section>
           ) : (
@@ -2194,6 +2233,10 @@ export default function App() {
         onConsented={setUser}
         onDeleted={() => {
           clearSession();
+          if (INVITE_ONLY) {
+            window.location.replace("/");
+            return;
+          }
           setSessionId(null);
           setState(null);
           setMessages([]);

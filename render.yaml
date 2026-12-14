@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: consult-lab
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DASHSCOPE_API_KEY
+        sync: false
+      - key: DEMO_INVITE_CODE
+        sync: false
+      - key: DASHSCOPE_MODEL
+        value: qwen-plus
+      - key: DASHSCOPE_FAST_MODEL
+        value: qwen3.8-flash
+      - key: DASHSCOPE_VL_MODEL
+        value: qwen3-vl-plus
+      - key: MODEL_REQUESTS_PER_HOUR
+        value: "60"

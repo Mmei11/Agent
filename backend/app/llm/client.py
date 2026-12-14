@@ -7,13 +7,15 @@
 import contextvars
 import json
 import os
+import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 
 import instructor
-from openai import APIConnectionError, APITimeoutError, OpenAI
+from openai import APIConnectionError, APITimeoutError, DefaultHttpxClient, OpenAI
 from pydantic import BaseModel
 
 from backend.app.config import load_env_file
@@ -97,6 +99,47 @@ def estimate_cost(
 
 
 _client: OpenAI | None = None
+
+
+class RequestBudget:
+    """单进程滑动窗口。按实际出站请求计数，包含识图、结构化校验和 SDK 重试。"""
+
+    def __init__(self, limit: int, clock=time.monotonic):
+        if limit < 1:
+            raise ValueError("MODEL_REQUESTS_PER_HOUR 必须为正整数")
+        self.limit = limit
+        self._clock = clock
+        self._times = deque()
+        self._lock = threading.Lock()
+
+    def retry_after(self, *, reserve: bool = False) -> int:
+        with self._lock:
+            now = self._clock()
+            while self._times and self._times[0] <= now - 3600:
+                self._times.popleft()
+            if len(self._times) >= self.limit:
+                return 1 + int(self._times[0] + 3600 - now)
+            if reserve:
+                self._times.append(now)
+            return 0
+
+    def before_request(self, request) -> None:
+        if self.retry_after(reserve=True):
+            raise LLMError("本小时模型请求额度已用完", retryable=False)
+
+
+def configure_hosted_client(api_key: str, budget: RequestBudget) -> None:
+    """仅在公网单进程服务启动时调用，确保所有工作线程复用同一额度。"""
+    global _client, _structured_client
+    _client = OpenAI(
+        api_key=api_key,
+        base_url=os.getenv("DASHSCOPE_BASE_URL", DEFAULT_BASE_URL),
+        max_retries=DEFAULT_MAX_RETRIES,
+        http_client=DefaultHttpxClient(
+            event_hooks={"request": [budget.before_request]}, follow_redirects=False
+        ),
+    )
+    _structured_client = None
 
 
 def get_client() -> OpenAI:

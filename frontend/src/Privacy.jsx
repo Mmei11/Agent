@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 export const PRIVACY_VERSION = "2026-11-16";
+const INVITE_ONLY = import.meta.env.VITE_INVITE_ONLY === "1";
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
@@ -79,10 +80,29 @@ const SECTIONS = [
   },
 ];
 
+const DEMO_SECTIONS = [
+  {
+    title: "仅限虚构案例",
+    text: "请勿提交真实病历、个人照片或可识别身份的信息。演示结果不能用于诊断、治疗或用药。",
+  },
+  {
+    title: "内容如何处理",
+    text: "演示部署在 Render 新加坡区。服务会临时保存登录状态、会话、附件及反馈，并记录必要的技术日志。问题、相关对话、图片和 PDF 提取文本可能发送至阿里云百炼。深度搜索可能将查询发给外部检索服务。",
+  },
+  {
+    title: "工作区何时失效",
+    text: "每次输入邀请码都会创建新的工作区。退出后无法重新访问，服务休眠、重启或重新部署时本地数据会丢失。附件在 24 小时后失效。第三方服务的数据保留规则由服务商决定。",
+  },
+  {
+    title: "导出与删除",
+    text: "退出前可在「隐私与数据」导出会话或输入邀请码删除当前工作区。导出文件不含附件原件。",
+  },
+];
+
 export function PrivacyContent() {
   return (
     <div className="privacy-sections">
-      {SECTIONS.map((section) => (
+      {(INVITE_ONLY ? DEMO_SECTIONS : SECTIONS).map((section) => (
         <section key={section.title}>
           <h3>{section.title}</h3>
           <p>{section.text}</p>
@@ -151,7 +171,7 @@ export default function PrivacyPanel({
 
   async function handleDelete() {
     if (!password) {
-      setError("请输入密码确认删除");
+      setError(INVITE_ONLY ? "请输入邀请码确认删除" : "请输入密码确认删除");
       return;
     }
     setPending(true);
@@ -227,13 +247,13 @@ export default function PrivacyPanel({
               <div className="privacy-delete">
                 <input
                   type="password"
-                  placeholder="输入密码确认删除账号"
+                  placeholder={INVITE_ONLY ? "输入邀请码确认删除" : "输入密码确认删除账号"}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   disabled={pending}
                 />
                 <button className="danger-action" onClick={handleDelete} disabled={pending}>
-                  删除账号
+                  {INVITE_ONLY ? "删除工作区" : "删除账号"}
                 </button>
               </div>
             </>

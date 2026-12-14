@@ -73,8 +73,9 @@ def _extract_image_text(path: Path, mime: str, prompt: str) -> tuple[str, float,
         if not text or "无法识别" in text[:20] or "无文字" == text:
             return "", 0.2, "图片未识别出清晰有效文字，建议重新拍摄正面清晰照片"
         return text, 0.88, ""
-    except Exception as exc:
-        return "", 0.0, f"视觉识别调用失败：{exc}"
+    except Exception:
+        # 上游错误可能包含请求或凭据片段，不能回传给浏览器。
+        return "", 0.0, "视觉识别调用失败，请稍后重试"
 
 
 def _extract_single(att: dict, image_prompt: str) -> ExtractedDocument:
@@ -126,7 +127,7 @@ def extract_attachments(
 ) -> list[ExtractedDocument]:
     """按附件列表抽取可读文本（多文件并发抽取，单文件异常不抛出）。"""
     items = list(attachments or [])
-    if len(items) <= 1:
+    if len(items) <= 1 or os.getenv("SERIAL_ATTACHMENTS") == "1":
         return [_extract_single(att, image_prompt) for att in items]
     with ThreadPoolExecutor(max_workers=min(4, len(items))) as pool:
         return list(pool.map(lambda att: _extract_single(att, image_prompt), items))

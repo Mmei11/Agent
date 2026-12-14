@@ -3,6 +3,8 @@ import BrandLogo from "./BrandLogo.jsx";
 import { ForgotPasswordPanel } from "./AccountSecurity.jsx";
 import PrivacyPanel, { PRIVACY_VERSION } from "./Privacy.jsx";
 
+export const INVITE_ONLY = import.meta.env.VITE_INVITE_ONLY === "1";
+
 // 与后端保持一致的轻量校验；后端仍会再校验一次，前端只负责即时提示。
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const PASSWORD_MIN = 8;
@@ -79,6 +81,126 @@ function validate({ mode, email, password, confirm, displayName, consent }) {
     if (!consent) return "请先阅读并同意隐私说明";
   }
   return "";
+}
+
+export function InviteScreen({ onAuthed }) {
+  const [code, setCode] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function enter(event) {
+    event.preventDefault();
+    if (pending || !consent || !code.trim()) return;
+    setPending(true);
+    setError("");
+    try {
+      const { user } = await authRequest("/auth/invite", {
+        method: "POST",
+        body: JSON.stringify({ code: code.trim(), consent }),
+      });
+      onAuthed(user);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="auth-shell">
+      <aside className="auth-aside">
+        <div className="brand auth-brand">
+          <span className="brand-mark">
+            <BrandLogo size={20} />
+          </span>
+          <span>
+            Consult<span className="brand-light">/Lab</span>
+          </span>
+        </div>
+        <div className="auth-aside-copy">
+          <div className="eyebrow auth-eyebrow">
+            <span className="eyebrow-dot" /> INVITED DEMO
+          </div>
+          <h1>
+            从一段提问，
+            <br />
+            <span>到一份有依据的回答。</span>
+          </h1>
+          <p>
+            用虚构案例体验多轮问答、深度搜索、报告解读与药盒识别。你可以回看检索来源，也可以从同一轮对话创建分支。
+          </p>
+        </div>
+        <div className="notice auth-notice">
+          仅供演示，不提供真实诊断、治疗或用药指导。
+        </div>
+      </aside>
+      <main className="auth-main">
+        <div className="auth-card">
+          <h2>体验 Consult/Lab</h2>
+          <p className="auth-sub">凭邀请码进入独立的临时工作区，无需注册。</p>
+          <form className="auth-form" onSubmit={enter}>
+            <div className="auth-field">
+              <label htmlFor="invite-code">邀请码</label>
+              <input
+                id="invite-code"
+                type="password"
+                autoComplete="off"
+                placeholder="输入项目作者分享的邀请码"
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                disabled={pending}
+                required
+              />
+            </div>
+            <div className="notice">
+              只使用虚构文字和模拟附件。回答会调用百炼模型，请勿上传真实病历、照片或身份信息。
+            </div>
+            <label className="auth-consent">
+              <input
+                type="checkbox"
+                checked={consent}
+                disabled={pending}
+                onChange={(event) => setConsent(event.target.checked)}
+              />
+              <span>
+                我已阅读并同意
+                <button
+                  type="button"
+                  className="auth-link"
+                  onClick={() => setPrivacyOpen(true)}
+                >
+                  《隐私说明》
+                </button>
+              </span>
+            </label>
+            {error && (
+              <div className="auth-error" role="alert">
+                {error}
+              </div>
+            )}
+            <button
+              className="auth-submit"
+              type="submit"
+              disabled={pending || !consent || !code.trim()}
+            >
+              {pending ? "正在进入…" : "进入演示"}
+            </button>
+          </form>
+          <div className="auth-divider" aria-hidden="true" />
+          <p className="auth-footnote">
+            退出后无法找回工作区。服务休眠或重启会清空历史和附件。
+          </p>
+        </div>
+      </main>
+      <PrivacyPanel
+        open={privacyOpen}
+        user={null}
+        onClose={() => setPrivacyOpen(false)}
+      />
+    </div>
+  );
 }
 
 export default function AuthScreen({ onAuthed }) {

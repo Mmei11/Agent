@@ -381,12 +381,17 @@ class SessionMemoryResponse(BaseModel):
     dependencies=[Depends(rate_limit)],
 )
 async def upload_file(
+    request: Request,
     file: UploadFile = File(...),
     session_id: str = Form(...),
     purpose: str = Form(...),
     user: dict | None = Depends(optional_current_user),
 ):
     """上传报告/药盒文件；只做类型、大小、归属校验，不做 OCR。"""
+    if hasattr(request.state, "hosted_user") and not await _run_sync(
+        account_store.user_owns_session, session_id, user["id"]
+    ):
+        raise HTTPException(status_code=404, detail="会话不存在")
     file_store.cleanup_expired()
     data = await file.read(file_store.MAX_PDF_BYTES + 1)
     owner_key = _owner_key(user, session_id)
@@ -1134,6 +1139,7 @@ async def delete_my_account(
         raise HTTPException(status_code=401, detail="密码不正确，账号未删除")
 
     session_ids = await _run_sync(account_store.delete_user, user["id"])
+    await _run_sync(file_store.delete_for_owner, user["id"])
     for session_id in session_ids:
         with inflight.session_guard(session_id):
             await _run_sync(_delete_session_sync, session_id)

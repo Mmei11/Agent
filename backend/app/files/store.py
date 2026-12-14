@@ -238,6 +238,21 @@ def delete_record(file_id: str) -> None:
         Path(row["path"]).unlink(missing_ok=True)
 
 
+def delete_for_owner(owner_key: str) -> None:
+    """注销工作区时清除其所有附件，包括上传后尚未发送的文件。"""
+    if not db_path().is_file():
+        return
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT path FROM uploads WHERE owner_key = ?", (owner_key,)).fetchall()
+        conn.execute("DELETE FROM uploads WHERE owner_key = ?", (owner_key,))
+        conn.commit()
+    finally:
+        conn.close()
+    for row in rows:
+        Path(row["path"]).unlink(missing_ok=True)
+
+
 def cleanup_expired() -> int:
     """删除过期文件；上传时顺手调用，避免本地目录无限增长。"""
     conn = _connect()

@@ -157,19 +157,21 @@ def _cookie_secure(request: Request) -> bool:
     return request.url.scheme == "https" or forwarded == "https"
 
 
-def _set_auth_cookie(response: Response, request: Request, token: str) -> None:
+def _set_auth_cookie(response: Response, request: Request, token: str, *, secure: bool) -> None:
     response.set_cookie(
         key=COOKIE_NAME,
         value=token,
         max_age=SESSION_TTL_DAYS * 24 * 3600,
         httponly=True,
         samesite="lax",
-        secure=_cookie_secure(request),
+        secure=secure or _cookie_secure(request),
         path=COOKIE_PATH,
     )
 
 
-def _open_session(user: dict, request: Request, response: Response) -> dict:
+def open_session(
+    user: dict, request: Request, response: Response, *, secure: bool = False
+) -> AuthResponse:
     token = security.new_token()
     session = store.create_session(
         user_id=user["id"],
@@ -178,8 +180,8 @@ def _open_session(user: dict, request: Request, response: Response) -> dict:
         user_agent=request.headers.get("user-agent", ""),
         ttl_days=SESSION_TTL_DAYS,
     )
-    _set_auth_cookie(response, request, token)
-    return session
+    _set_auth_cookie(response, request, token, secure=secure)
+    return AuthResponse(user=_public_user(user), expires_at=session["expires_at"])
 
 
 def _expired(expires_at: str) -> bool:
@@ -189,6 +191,9 @@ def _expired(expires_at: str) -> bool:
 
 def current_user(request: Request) -> dict:
     """FastAPI 依赖：从 Cookie 解析当前登录用户，失败统一 401。"""
+    # 公网入口在解析 multipart 之前已经验过 Cookie，整次请求沿用同一身份。
+    if hasattr(request.state, "hosted_user"):
+        return request.state.hosted_user
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise _unauthorized()
@@ -252,7 +257,6 @@ def register(req: RegisterRequest, request: Request, response: Response):
         raise HTTPException(status_code=409, detail="该邮箱已注册，请直接登录")
 
     store.mark_login(user["id"])
-    session = _open_session(user, request, response)
     user = store.get_user_by_id(user["id"])
 
     verification = store.create_account_token(
@@ -260,7 +264,7 @@ def register(req: RegisterRequest, request: Request, response: Response):
     )
     account_email.send_verification_email(user["email"], verification)
 
-    return AuthResponse(user=_public_user(user), expires_at=session["expires_at"])
+    return open_session(user, request, response)
 
 
 @router.post("/login", response_model=AuthResponse)
@@ -291,9 +295,8 @@ def login(req: LoginRequest, request: Request, response: Response):
         raise HTTPException(status_code=401, detail="邮箱或密码不正确")
 
     store.mark_login(user["id"])
-    session = _open_session(user, request, response)
     user = store.get_user_by_id(user["id"])
-    return AuthResponse(user=_public_user(user), expires_at=session["expires_at"])
+    return open_session(user, request, response)
 
 
 @router.post("/logout")

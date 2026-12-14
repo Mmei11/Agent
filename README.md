@@ -63,6 +63,14 @@
 
 ## 快速开始
 
+### 公网邀请演示（Render 免费实例）
+
+[部署到自己的 Render 工作区](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2FMmei11%2FAgent) · [配置与验收步骤](docs/render.md)
+
+单个 Docker 服务同时提供网页和 API。首次部署在 Render 填写百炼密钥与独立邀请码。访客凭邀请码进入各自的临时工作区，可使用真实模型、图片和 PDF。服务休眠或重启会清空本地数据。**免费范围为托管额度，百炼调用单独计费。** 仅使用虚构材料。
+
+下面的 Compose、账号接口和持久化配置适用于本地开发。公网版关闭开放注册、游客访问和调试文档。
+
 ### 方式一：Docker Compose（推荐）
 
 需要 Docker Desktop 或 Docker Engine，并安装 Docker Compose。项目根目录下运行：
