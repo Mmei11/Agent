@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Icon from "./Icon.jsx";
 import { createPortal } from "react-dom";
 import { deleteMySession, fetchMySessions, updateMySession } from "./Auth.jsx";
 
@@ -37,9 +38,11 @@ export default function HistoryDrawer({
   onClose,
   onOpen,
   onDeleted,
+  disabled = false,
   inline = false,
   refreshToken = 0,
 }) {
+  const [query, setQuery] = useState("");
   const [sessions, setSessions] = useState([]);
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState("");
@@ -61,6 +64,7 @@ export default function HistoryDrawer({
     setPinnedCollapsed(false);
     setOthersCollapsed(false);
     setSortMode("recent");
+    setQuery("");
   }, [open]);
 
   // 打开时和每轮对话后刷新；已有列表时不在切换期间闪“加载中”。
@@ -69,7 +73,7 @@ export default function HistoryDrawer({
     let cancelled = false;
     setStatus((current) => (current === "ready" ? current : "loading"));
     setError("");
-    fetchMySessions(11)
+    fetchMySessions(100)
       .then((items) => {
         if (cancelled) return;
         setSessions(items);
@@ -224,8 +228,13 @@ export default function HistoryDrawer({
           </form>
         ) : (
           <>
-            <button className="history-open" onClick={() => onOpen(item.session_id)}>
-              <span className="history-bullet" aria-hidden="true" />
+            <button
+              className="history-open"
+              disabled={disabled}
+              aria-current={current ? "true" : undefined}
+              onClick={() => onOpen(item.session_id)}
+            >
+              <Icon name="chat" size={16} />
               <strong className="history-title">
                 <span className="history-title-text">
                   {item.title || "新的问诊会话"}
@@ -236,6 +245,7 @@ export default function HistoryDrawer({
             <button
               type="button"
               className="history-more"
+              disabled={disabled}
               onClick={(event) => openMenu(event, item)}
               aria-label={"更多操作 " + (item.title || "新的问诊会话")}
               aria-haspopup="menu"
@@ -266,7 +276,7 @@ export default function HistoryDrawer({
               className={"history-group-caret" + (collapsed ? "" : " open")}
               aria-hidden="true"
             >
-              ⌄
+              <Icon name="chevron" size={14} />
             </span>
           </button>
           {showSort && (
@@ -279,7 +289,7 @@ export default function HistoryDrawer({
               aria-label={sortMode === "recent" ? "按标题排序" : "按最近活跃排序"}
               title={sortMode === "recent" ? "按标题排序" : "按最近活跃排序"}
             >
-              ⇅
+              <Icon name="sort" size={15} />
             </button>
           )}
         </div>
@@ -291,10 +301,12 @@ export default function HistoryDrawer({
   }
 
   const menuItem = sessions.find((item) => item.session_id === menuId);
-  const visibleSessions = sessions.slice(0, 10);
+  const filter = query.trim().toLowerCase();
+  const visibleSessions = sessions.filter((item) =>
+    (item.title || "新的问诊会话").toLowerCase().includes(filter),
+  );
   const pinnedItems = visibleSessions.filter((item) => item.pinned);
   const otherItems = visibleSessions.filter((item) => !item.pinned);
-  const hasMore = sessions.length > 10;
 
   const menu = menuId && menuPos && menuItem && (
     <>
@@ -385,34 +397,57 @@ export default function HistoryDrawer({
 
   const body = (
     <>
-      {status === "loading" && <p className="history-note">正在加载…</p>}
-      {status === "error" && (
-        <p className="history-note history-error">加载失败，请稍后再试。</p>
-      )}
-      {status === "ready" && sessions.length === 0 && (
-        <p className="history-note">还没有会话记录。完成一次问诊后会自动出现在这里。</p>
-      )}
+      <label className="history-search">
+        <Icon name="search" size={17} />
+        <input
+          type="search"
+          value={query}
+          placeholder="搜索历史会话"
+          aria-label="搜索历史会话"
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setPinnedCollapsed(false);
+            setOthersCollapsed(false);
+          }}
+        />
+      </label>
+      <div className="history-results">
+        {status === "loading" && <p className="history-note">正在加载…</p>}
+        {status === "error" && (
+          <p className="history-note history-error">加载失败，请稍后再试。</p>
+        )}
+        {status === "ready" && sessions.length === 0 && (
+          <p className="history-note">
+            还没有会话记录。完成一次问诊后会自动出现在这里。
+          </p>
+        )}
 
-      {status === "ready" && sessions.length > 0 && (
-        <>
-          {renderGroup({
-            label: "已置顶",
-            items: pinnedItems,
-            collapsed: pinnedCollapsed,
-            onToggle: () => setPinnedCollapsed((value) => !value),
-          })}
-          {renderGroup({
-            label: "对话和任务",
-            items: otherItems,
-            collapsed: othersCollapsed,
-            onToggle: () => setOthersCollapsed((value) => !value),
-            showSort: true,
-          })}
-          {hasMore && <p className="history-limit">仅显示最近 10 条</p>}
-        </>
-      )}
+        {status === "ready" && sessions.length > 0 && (
+          <>
+            {renderGroup({
+              label: "已置顶",
+              items: pinnedItems,
+              collapsed: pinnedCollapsed,
+              onToggle: () => setPinnedCollapsed((value) => !value),
+            })}
+            {renderGroup({
+              label: "最近会话",
+              items: otherItems,
+              collapsed: othersCollapsed,
+              onToggle: () => setOthersCollapsed((value) => !value),
+              showSort: true,
+            })}
+            {!visibleSessions.length && <p className="history-note">没有匹配的会话</p>}
+            {sessions.length === 100 && (
+              <p className="history-note">仅显示和搜索最近 100 条</p>
+            )}
+          </>
+        )}
 
-      {error && !pendingDelete && <p className="history-note history-error">{error}</p>}
+        {error && !pendingDelete && (
+          <p className="history-note history-error">{error}</p>
+        )}
+      </div>
     </>
   );
 

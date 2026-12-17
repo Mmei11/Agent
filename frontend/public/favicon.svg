@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
   <defs>
     <linearGradient id="brand-bg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#D46A42" />
-      <stop offset="100%" stop-color="#AF4A26" />
+      <stop offset="0%" stop-color="#1B906F" />
+      <stop offset="100%" stop-color="#104B40" />
     </linearGradient>
     <linearGradient id="inner-glow" x1="12" y1="10" x2="36" y2="38" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1" />
-      <stop offset="100%" stop-color="#FFEFE8" stop-opacity="0.94" />
+      <stop offset="100%" stop-color="#D9F9EB" stop-opacity="0.94" />
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="44" height="44" rx="14" fill="url(#brand-bg)" />
@@ -17,5 +17,5 @@
     fill="url(#inner-glow)"
   />
   <!-- 中心生命守护圆点 -->
-  <circle cx="24" cy="24" r="3.4" fill="#B9502A" />
+  <circle cx="24" cy="24" r="3.4" fill="#106450" />
 </svg>

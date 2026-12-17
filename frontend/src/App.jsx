@@ -12,6 +12,10 @@ import PrivacyPanel from "./Privacy.jsx";
 import ThinkingTimeline from "./ThinkingTimeline.jsx";
 import DeepSearchBody from "./DeepSearchBody.jsx";
 import CitationDrawer from "./CitationDrawer.jsx";
+import Composer, { Examples, MODE_LABELS } from "./Composer.jsx";
+import Icon from "./Icon.jsx";
+import sprigUrl from "./sprig.svg";
+import useChatScroll from "./useChatScroll.js";
 import BrandLogo from "./BrandLogo.jsx";
 
 // 后端 SSE 事件里的节点名 → 用户可读的进度文案。
@@ -26,155 +30,69 @@ const NODE_LABELS = {
   general_answer: "整理回答",
 };
 
-// 只对刚收到的回复做打字机效果；历史消息直接显示，避免刷新页面时整屏重播。
-function AgentText({ text, animate, onReveal }) {
-  const [shown, setShown] = useState(animate ? "" : text);
-  const revealRef = useRef(onReveal);
-
-  useEffect(() => {
-    revealRef.current = onReveal;
-  }, [onReveal]);
-
-  useEffect(() => {
-    if (!animate) {
-      setShown(text);
-      return;
-    }
-    let index = 0;
-    setShown("");
-    const timer = setInterval(() => {
-      index += 2; // 每次两个字符，中文也能保持流畅
-      setShown(text.slice(0, index));
-      // 文本长高时保持聊天区贴底；每 10 次刷新一次，避免过于频繁。
-      if (index % 10 === 0 || index >= text.length) revealRef.current?.();
-      if (index >= text.length) {
-        clearInterval(timer);
-        // 最后一帧的 DOM 高度在本次回调后才稳定，补一次贴底。
-        setTimeout(() => revealRef.current?.(), 60);
-      }
-    }, 18);
-    return () => clearInterval(timer);
-  }, [text, animate]);
-
+// 面向使用者展示结构化记忆，省略导出文本中的会话 ID 和调试接口。
+function SessionMemory({ data }) {
+  const {
+    summary,
+    details = [],
+    open_questions: questions = [],
+    recent_topic: topic,
+  } = data;
+  if (!summary && !topic && !details.length && !questions.length) {
+    return <p className="muted">还没有可展示的记忆。</p>;
+  }
   return (
-    <>
-      {shown}
-      {animate && shown.length < text.length && <span className="caret" />}
-    </>
+    <div className="memory-details">
+      {topic && (
+        <>
+          <h3>最近话题</h3>
+          <p>{topic}</p>
+        </>
+      )}
+      {summary && (
+        <>
+          <h3>更早对话摘要</h3>
+          <p>{summary}</p>
+        </>
+      )}
+      {details.length > 0 && (
+        <>
+          <h3>记住的细节</h3>
+          <ul>
+            {details.map((item, index) => (
+              <li key={index}>
+                {item.turn ? `第 ${item.turn} 轮 · ` : ""}
+                {item.text}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {questions.length > 0 && (
+        <>
+          <h3>待补充的信息</h3>
+          <ul>
+            {questions.map((question, index) => (
+              <li key={index}>{question}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
-// 会话记忆导出的是轻量 Markdown；只渲染标题、列表、代码、分隔线和段落。
-function renderMemoryInline(text) {
-  return String(text)
-    .split(/(`[^`]+`|\*\*[^*]+\*\*)/g)
-    .map((part, index) => {
-      if (part.startsWith("`") && part.endsWith("`")) {
-        return <code key={index}>{part.slice(1, -1)}</code>;
-      }
-      if (part.startsWith("**") && part.endsWith("**")) {
-        return <strong key={index}>{part.slice(2, -2)}</strong>;
-      }
-      return part;
-    });
-}
-
-function MemoryMarkdown({ text }) {
-  const blocks = [];
-  let list = [];
-  let paragraph = [];
-
-  const flushList = () => {
-    if (!list.length) return;
-    blocks.push(
-      <ul key={"ul-" + blocks.length}>
-        {list.map((item, index) => (
-          <li key={index}>{renderMemoryInline(item)}</li>
-        ))}
-      </ul>,
-    );
-    list = [];
-  };
-  const flushParagraph = () => {
-    if (!paragraph.length) return;
-    blocks.push(
-      <p key={"p-" + blocks.length}>{renderMemoryInline(paragraph.join(" "))}</p>,
-    );
-    paragraph = [];
-  };
-  const flush = () => {
-    flushList();
-    flushParagraph();
-  };
-
-  for (const raw of String(text || "").split("\n")) {
-    const line = raw.trim();
-    if (!line) {
-      flush();
-    } else if (line.startsWith("# ")) {
-      flush();
-      const title = line.slice(2).trim();
-      // 面板顶部已经有“会话记忆”标题，跳过重复的一级标题。
-      if (title !== "会话记忆") {
-        blocks.push(<h2 key={"h2-" + blocks.length}>{renderMemoryInline(title)}</h2>);
-      }
-    } else if (line.startsWith("## ")) {
-      flush();
-      blocks.push(
-        <h3 key={"h3-" + blocks.length}>{renderMemoryInline(line.slice(3))}</h3>,
-      );
-    } else if (line.startsWith("### ")) {
-      flush();
-      blocks.push(
-        <h4 key={"h4-" + blocks.length}>{renderMemoryInline(line.slice(4))}</h4>,
-      );
-    } else if (line === "---") {
-      flush();
-      blocks.push(<hr key={"hr-" + blocks.length} />);
-    } else if (line.startsWith("- ")) {
-      flushParagraph();
-      list.push(line.slice(2));
-    } else {
-      flushList();
-      paragraph.push(line);
-    }
-  }
-  flush();
-
-  return <div className="memory-markdown">{blocks}</div>;
-}
+const EVENT_LABELS = {
+  user_message: "提问",
+  assistant_message: "回答",
+  tool_call: "调用工具",
+  tool_result: "工具结果",
+  task_state: "任务状态",
+};
 
 // 浏览器只缓存会话 ID 和保存时间。完整对话与问诊状态保存在后端数据库中。
 const SESSION_KEY = "consultation_demo_session";
 const SESSION_TTL = 30 * 60 * 1000;
-
-// 四入口：用户显式选择任务；后端按 mode 分派，不再靠关键词猜。
-const ENTRY_MODES = [
-  {
-    id: "deep_search",
-    label: "深度搜索",
-    placeholder: "输入医学问题，检索指南、文献与临床试验…",
-  },
-  {
-    id: "health_qa",
-    label: "健康问答",
-    placeholder: "描述你的不适，我会帮你整理就医方向…",
-  },
-  {
-    id: "report",
-    label: "报告解读",
-    placeholder: "上传报告后，可以补充你想了解的内容…",
-  },
-  {
-    id: "drug",
-    label: "药盒识别",
-    placeholder: "上传药盒照片后，可以补充你想了解的内容…",
-  },
-];
-
-const MODE_LABELS = Object.fromEntries(
-  ENTRY_MODES.map((item) => [item.id, item.label]),
-);
 
 const MODE_DEFAULTS = {
   report: "请解读这份报告",
@@ -203,7 +121,10 @@ function loadSession() {
 
 // 每次成功请求后刷新保存时间，让仍在使用的会话继续保持可恢复。
 function saveSession(id, branchId = "main") {
-  localStorage.setItem(SESSION_KEY, JSON.stringify({ id, branchId, savedAt: Date.now() }));
+  localStorage.setItem(
+    SESSION_KEY,
+    JSON.stringify({ id, branchId, savedAt: Date.now() }),
+  );
 }
 function sessionPath(id, branchId, suffix = "") {
   return `/sessions/${encodeURIComponent(id)}${suffix}?branch_id=${encodeURIComponent(branchId)}`;
@@ -343,14 +264,12 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(Boolean(sessionId));
   const [error, setError] = useState("");
-  // 流式期间的当前节点，以及刚收到、需要做打字机效果的消息下标。
-  const [currentNode, setCurrentNode] = useState("");
+  // 流式进度和已完成轮次的折叠记录。
   const [thinkingSteps, setThinkingSteps] = useState([]);
   const [thinkingHistory, setThinkingHistory] = useState({});
   const [liveThinking, setLiveThinking] = useState(null);
   const [drawerCitations, setDrawerCitations] = useState(null);
   const [activeCiteIndex, setActiveCiteIndex] = useState(null);
-  const [animatedIndex, setAnimatedIndex] = useState(-1);
   const [streamingText, setStreamingText] = useState("");
   // 反馈提交状态："" → submitting → done / error
   const [feedbackStatus, setFeedbackStatus] = useState("");
@@ -376,20 +295,16 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
 
-  // ref 修改后不会触发渲染：busy 立即拦住重复点击，chatEnd 用于滚动到底部。
   const busy = useRef(false);
-  const chatEnd = useRef(null);
   const composerRef = useRef(null);
-  const fileInputRef = useRef(null);
-  const imageInputRef = useRef(null);
-  const pdfInputRef = useRef(null);
-
-  // 只滚聊天区，不滚页面；scrollIntoView 会把输入框顶出视口。
-  const scrollChat = useCallback((behavior = "smooth") => {
-    const container = chatEnd.current?.closest(".chat-stream");
-    if (!container) return;
-    container.scrollTo({ top: container.scrollHeight, behavior });
-  }, []);
+  const accountDialog = useRef(null);
+  const modeDialog = useRef(null);
+  const [pendingMode, setPendingMode] = useState(null);
+  const hasConversation = messages.length > 0 || restoring;
+  const { streamRef, startTurn, showJump, jumpToEnd, onScroll } = useChatScroll(
+    messages.length,
+    restoring,
+  );
 
   // 先确认登录态；Cookie 无效时后端返回 401，前端展示登录页。
   useEffect(() => {
@@ -474,11 +389,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  // 新消息、选项或“正在整理信息”出现时，只滚动聊天区本身。
-  useEffect(() => {
-    scrollChat("auto");
-  }, [messages, loading, state?.suggested_replies?.length, scrollChat]);
-
   // 切换或新建会话时关闭记忆弹层与分支弹层，避免显示上一段会话的内容。
   useEffect(() => {
     setMemoryOpen(false);
@@ -521,19 +431,24 @@ export default function App() {
   }, [sessionId, activeBranchId, restoring, refreshBranchesAndEvents]);
 
   useEffect(() => {
-    if (!memoryOpen) return;
+    if (!memoryOpen && !branchModalOpen && !pendingBranchEvent) return;
     function onKeyDown(event) {
-      if (event.key === "Escape") setMemoryOpen(false);
+      if (event.key !== "Escape" || creatingBranch) return;
+      if (pendingBranchEvent) setPendingBranchEvent(null);
+      else if (branchModalOpen) setBranchModalOpen(false);
+      else setMemoryOpen(false);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [memoryOpen]);
+  }, [memoryOpen, branchModalOpen, pendingBranchEvent, creatingBranch]);
 
   // 所有 Hook 都已声明完毕，可以按登录态切换整页内容。
   if (user === undefined) {
     return (
       <div className="auth-splash" role="status">
-                <span className="brand-mark"><BrandLogo size={20} /></span>
+        <span className="brand-mark">
+          <BrandLogo size={20} />
+        </span>
         <span>正在确认登录状态…</span>
       </div>
     );
@@ -556,7 +471,9 @@ export default function App() {
     return (
       <div className="privacy-gate-screen">
         <div className="brand">
-                  <span className="brand-mark"><BrandLogo size={20} /></span>
+          <span className="brand-mark">
+            <BrandLogo size={20} />
+          </span>
           <span>
             Consult<span className="brand-light">/Lab</span>
           </span>
@@ -571,23 +488,18 @@ export default function App() {
   const result = state?.final_result || {};
   const hasResult = Boolean(result.status);
   const isRisk = result.status === "risk_route";
-  const facts = Object.entries(state?.collected_facts || {});
-  const missing = state?.missing_fields || [];
   const pendingQuestion = state?.pending_question || null;
   const suggestedReplies = state?.suggested_replies || [];
   const lastAgentMessage = [...messages].reverse().find((m) => m.role === "agent");
   const followUpPrompts =
-    state?.respond_message?.follow_up_prompts || lastAgentMessage?.follow_up_prompts || [];
-  // 追问上限由当前临床协议决定；默认 3，儿科/头痛/腹痛为 4。
-  const maxFollowups = state?.max_followups || 3;
-  const followupCount = Math.min(state?.followup_count || 0, maxFollowups);
+    state?.respond_message?.follow_up_prompts ||
+    lastAgentMessage?.follow_up_prompts ||
+    [];
   const phase = isRisk
     ? "风险分流"
-    : hasResult
-      ? "本轮已完成"
-      : messages.length
-        ? "等待补充"
-        : "准备开始";
+    : pendingQuestion || (mode === "health_qa" && !hasResult)
+      ? "等待补充"
+      : "本轮已完成";
 
   // 上传前先确保有会话：后端用 session_id 做游客文件的归属校验。
   async function ensureSession() {
@@ -600,26 +512,23 @@ export default function App() {
 
   function handleModeChange(nextMode) {
     if (nextMode === mode || loading || restoring || uploading) return;
-    if (messages.length && !window.confirm("切换模式会开启新任务，原对话保留在历史里。继续吗？")) {
+    if (messages.length || attachments.length) {
+      setPendingMode(nextMode);
+      modeDialog.current.showModal();
       return;
     }
+    applyMode(nextMode);
+  }
+
+  function applyMode(nextMode) {
+    handleReset({ keepInput: true });
     setMode(nextMode);
-    setAttachments([]);
-    setUploadError("");
-    setInput("");
-    setState(null);
-    setMessages([]);
-    setCurrentNode("");
-    setAnimatedIndex(-1);
-    setFeedbackStatus("");
-    clearSession();
-    setSessionId(null);
     requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
   }
 
   async function handleFiles(fileList, expectedKind = "") {
     const files = Array.from(fileList || []);
-    if (!files.length) return;
+    if (!files.length || uploading || loading || restoring) return;
     const isPdf = (file) =>
       file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
     const pdfs = files.filter(isPdf);
@@ -665,11 +574,11 @@ export default function App() {
       }
     }
 
+    setError("");
     setUploading(true);
     setUploadError("");
     try {
       const activeId = await ensureSession();
-      const uploaded = [];
       for (const file of files) {
         const form = new FormData();
         form.append("file", file);
@@ -679,16 +588,12 @@ export default function App() {
         checkWorkspace(response);
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.detail || "上传失败，请重试");
-        uploaded.push(data);
+        setAttachments((items) => [...items, data]);
       }
-      setAttachments((items) => [...items, ...uploaded]);
     } catch (uploadRequestError) {
       setUploadError(uploadRequestError.message || "上传失败，请重试");
     } finally {
       setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      if (imageInputRef.current) imageInputRef.current.value = "";
-      if (pdfInputRef.current) pdfInputRef.current.value = "";
     }
   }
 
@@ -696,14 +601,16 @@ export default function App() {
     setAttachments((items) => items.filter((item) => item.file_id !== fileId));
     try {
       await fetch(
-        "/files/" + encodeURIComponent(fileId) + "?session_id=" + encodeURIComponent(sessionId || ""),
+        "/files/" +
+          encodeURIComponent(fileId) +
+          "?session_id=" +
+          encodeURIComponent(sessionId || ""),
         { method: "DELETE" },
       );
     } catch {
       /* 删除失败不影响本地移除 */
     }
   }
-
 
   // raw 是待发送文字。
   async function handleSend(raw = input) {
@@ -716,15 +623,14 @@ export default function App() {
       return;
     }
     // restoring 时还没确定旧会话状态；busy 在 React 重新渲染前就能阻止重复发送。
-    if (!message || busy.current || restoring) return;
+    if (!message || busy.current || restoring || uploading) return;
+    startTurn();
     busy.current = true;
     setLoading(true);
     setError("");
     setUploadError("");
     setInput("");
     setAttachments([]);
-    setCurrentNode("");
-    setAnimatedIndex(-1);
     setFeedbackStatus("");
     // 已有结果时继续发送，后端会回答追问；没有会话才新建。
     const startNew = !sessionId;
@@ -758,12 +664,11 @@ export default function App() {
     const onNode = (event) => {
       const now = Date.now();
       if (event.phase === "start") {
-        setCurrentNode(event.node);
         const nextSteps = [
           ...capturedSteps.map((item) =>
             item.status === "running"
               ? { ...item, status: "done", durationMs: now - item.startedAt }
-              : item
+              : item,
           ),
           {
             node: event.node,
@@ -805,20 +710,16 @@ export default function App() {
         setThinkingSteps(nextSteps);
       }
     };
-    let receivedStreamChunk = false;
     setStreamingText("");
     setLiveThinking(null);
     const streamWithChunk = {
       ...streamOptions,
       onThinking: (payload) => {
         setLiveThinking((prev) => ({ ...(prev || {}), ...payload }));
-        scrollChat("auto");
       },
       onChunk: (delta) => {
         if (!delta) return;
-        receivedStreamChunk = true;
         setStreamingText((prev) => prev + delta);
-        scrollChat("auto");
       },
     };
 
@@ -863,7 +764,7 @@ export default function App() {
         const finalizedSteps = capturedSteps.map((item) =>
           item.status === "running"
             ? { ...item, status: "done", durationMs: Date.now() - item.startedAt }
-            : item
+            : item,
         );
         const targetIndex = nextConversation.length - 1;
         const totalMs = Date.now() - turnStartedAt;
@@ -872,9 +773,6 @@ export default function App() {
           [targetIndex]: { steps: finalizedSteps, totalMs },
         }));
       }
-      setAnimatedIndex(
-        receivedStreamChunk ? -1 : Math.max((data.conversation?.length || 1) - 1, 0)
-      );
     } catch (requestError) {
       // 流式连接失败时，后端可能已经把本轮跑完；先尝试从服务端恢复真实状态。
       let recovered = null;
@@ -904,7 +802,6 @@ export default function App() {
     } finally {
       busy.current = false;
       setLoading(false);
-      setCurrentNode("");
       setThinkingSteps([]);
       setLiveThinking(null);
       setStreamingText("");
@@ -912,13 +809,15 @@ export default function App() {
   }
 
   // 只清空当前前端视图与本地缓存；后端会话保留，历史里还能找回。
-  function handleReset() {
-    if (busy.current || restoring) return;
+  function handleReset({ keepInput = false } = {}) {
+    if (busy.current || restoring || uploading) return;
+    setThinkingHistory({});
+    setDrawerCitations(null);
     clearSession();
     setSessionId(null);
     setState(null);
     setMessages([]);
-    setInput("");
+    if (!keepInput) setInput("");
     setAttachments([]);
     setUploadError("");
     setError("");
@@ -931,11 +830,20 @@ export default function App() {
 
   // 从历史列表打开会话：只恢复读取，不新建。
   async function openHistorySession(id) {
-    if (busy.current || loading || restoring) return;
+    if (busy.current || loading || restoring || uploading) return;
+    if (id === sessionId) {
+      setHistoryOpen(false);
+      return;
+    }
     setRestoring(true);
     setError("");
     try {
       const data = await requestJson("/sessions/" + encodeURIComponent(id));
+      setInput("");
+      setUploadError("");
+      setThinkingHistory({});
+      setDrawerCitations(null);
+      startTurn();
       setSessionId(id);
       saveSession(id);
       setActiveBranchId("main");
@@ -943,10 +851,8 @@ export default function App() {
       setMode(data.entry_mode || "health_qa");
       setAttachments([]);
       setMessages(data.conversation?.length ? data.conversation : []);
-      setAnimatedIndex(-1);
       setFeedbackStatus("");
       if (narrow) setHistoryOpen(false);
-      requestAnimationFrame(() => scrollChat("auto"));
     } catch (requestError) {
       // 会话已被删除或本地缓存过期：回到空对话，不把 404 当成异常横幅。
       if (requestError?.status === 404) {
@@ -954,7 +860,6 @@ export default function App() {
         setSessionId(null);
         setState(null);
         setMessages([]);
-        setAnimatedIndex(-1);
       } else {
         setError("会话加载失败，请稍后重试。");
       }
@@ -966,29 +871,18 @@ export default function App() {
   // 删除的是当前会话时，本地也要立刻清空，避免还显示已删除的内容。
   function handleHistoryDeleted(id) {
     if (id !== sessionId) return;
-    clearSession();
-    setSessionId(null);
-    setState(null);
-    setMessages([]);
-    setInput("");
-    setFeedbackStatus("");
+    handleReset();
   }
 
   // 退出登录：吊销令牌并清掉本地视图；历史记录留在账号里，下次登录还能看到。
   async function handleLogout() {
-    if (busy.current) return;
+    if (busy.current || restoring || uploading) return;
     await logoutUser();
-    clearSession();
+    handleReset();
     if (INVITE_ONLY) {
       window.location.replace("/");
       return;
     }
-    setSessionId(null);
-    setState(null);
-    setMessages([]);
-    setInput("");
-    setError("");
-    setFeedbackStatus("");
     setHistoryOpen(false);
     setUser(null);
   }
@@ -1070,6 +964,7 @@ export default function App() {
     setRestoring(true);
     try {
       const data = await requestJson(sessionPath(sessionId, branchId));
+      startTurn();
       setState(data);
       setMessages(data.conversation || []);
       setMode(data.entry_mode || "health_qa");
@@ -1086,14 +981,14 @@ export default function App() {
       setUploadError("");
       setMemoryOpen(false);
       setMemoryData(null);
-      setAnimatedIndex(-1);
     } finally {
       setRestoring(false);
     }
   }
 
   async function handleSelectBranch(branchId) {
-    if (busy.current || restoring || creatingBranch || activeBranchId === branchId) return;
+    if (busy.current || restoring || creatingBranch || activeBranchId === branchId)
+      return;
     setBranchError("");
     try {
       await switchBranch(branchId);
@@ -1130,9 +1025,7 @@ export default function App() {
     setMemoryLoading(true);
     setMemoryError("");
     try {
-      const data = await requestJson(
-        sessionPath(sessionId, activeBranchId, "/memory"),
-      );
+      const data = await requestJson(sessionPath(sessionId, activeBranchId, "/memory"));
       setMemoryData(data);
     } catch (err) {
       setMemoryError(err.message || "读取失败，请稍后重试。");
@@ -1155,360 +1048,101 @@ export default function App() {
     return "晚上好";
   })();
   const displayName = user.display_name?.trim() || "朋友";
-  const hasConversation = Boolean(sessionId) || messages.length > 0 || restoring;
 
   function handleNewSession() {
-    if (loading || restoring) return;
+    if (loading || restoring || uploading) return;
+    setMode("health_qa");
     handleReset();
     requestAnimationFrame(() => {
       composerRef.current?.focus({ preventScroll: true });
     });
   }
 
-  function renderComposer(variant = "docked") {
-    const hero = variant === "hero";
-    const needsAttachment = mode === "report" || mode === "drug";
-    const showUploadPanel = needsAttachment && (hero || messages.length === 0);
-    const currentMode =
-      ENTRY_MODES.find((item) => item.id === mode) || ENTRY_MODES[1];
-    return (
-      <div
-        className={
-          "composer-zone " + (hero ? "composer-zone-hero" : "composer-zone-docked")
-        }
-      >
-        <div className="entry-tabs" role="tablist" aria-label="选择任务类型">
-          {ENTRY_MODES.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={mode === item.id}
-              className={"entry-tab" + (mode === item.id ? " active" : "")}
-              onClick={() => handleModeChange(item.id)}
-              disabled={loading || restoring || uploading}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        {error && (
-          <div className="request-error" role="alert">
-            {error}
-          </div>
-        )}
-        {showUploadPanel && (
-          <div
-            className="upload-panel"
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => {
-              event.preventDefault();
-              handleFiles(event.dataTransfer.files);
-            }}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={mode === "report" ? ".pdf,image/jpeg,image/png" : "image/jpeg,image/png"}
-              multiple
-              hidden
-              onChange={(event) => handleFiles(event.target.files)}
-            />
-            <button
-              type="button"
-              className="upload-trigger"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploading || loading || restoring}
-            >
-              <span className="upload-plus" aria-hidden="true">＋</span>
-              <span>
-                {uploading
-                  ? "上传中…"
-                  : mode === "report"
-                    ? "点击或拖放报告图片/PDF"
-                    : "点击或拖放药盒图片"}
-              </span>
-              <small>
-                {mode === "report"
-                  ? "JPG/PNG 最多 5 张 + PDF 最多 1 份，支持混合上传"
-                  : "JPG/PNG 最多 5 张"}
-              </small>
-            </button>
-            {attachments.length > 0 && (
-              <div className="attachment-list">
-                {attachments.map((file) =>
-                  file.kind === "image" && file.file_id ? (
-                    <div className="attachment-thumb-card" key={file.file_id}>
-                      <a
-                        href={`/files/${file.file_id}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={file.filename || "点击查看大图"}
-                      >
-                        <img
-                          src={`/files/${file.file_id}`}
-                          alt={file.filename || "上传图片"}
-                        />
-                      </a>
-                      <button
-                        type="button"
-                        className="attachment-thumb-remove"
-                        onClick={() => removeAttachment(file.file_id)}
-                        aria-label={`移除 ${file.filename || file.kind}`}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="attachment-chip" key={file.file_id}>
-                      <span>{file.filename || file.kind}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeAttachment(file.file_id)}
-                        aria-label={`移除 ${file.filename || file.kind}`}
-                      >
-                        ×
-                      </button>
-                    </span>
-                  )
-                )}
-              </div>
-            )}
-            {uploadError && <div className="upload-error">{uploadError}</div>}
-          </div>
-        )}
-        {!showUploadPanel && attachments.length > 0 && (
-          <div className="attachment-list composer-attachments">
-            {attachments.map((file) =>
-              file.kind === "image" && file.file_id ? (
-                <div className="attachment-thumb-card" key={file.file_id}>
-                  <a
-                    href={`/files/${file.file_id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={file.filename || "点击查看大图"}
-                  >
-                    <img
-                      src={`/files/${file.file_id}`}
-                      alt={file.filename || "上传图片"}
-                    />
-                  </a>
-                  <button
-                    type="button"
-                    className="attachment-thumb-remove"
-                    onClick={() => removeAttachment(file.file_id)}
-                    aria-label={`移除 ${file.filename || file.kind}`}
-                  >
-                    ×
-                  </button>
-                </div>
-              ) : (
-                <span className="attachment-chip" key={file.file_id}>
-                  <span>{file.filename || file.kind}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeAttachment(file.file_id)}
-                    aria-label={`移除 ${file.filename || file.kind}`}
-                  >
-                    ×
-                  </button>
-                </span>
-              )
-            )}
-          </div>
-        )}
-        {!showUploadPanel && uploadError && (
-          <div className="upload-error">{uploadError}</div>
-        )}
-        <div className="composer">
-          <textarea
-            ref={composerRef}
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault();
-                handleSend();
-              }
-            }}
-            placeholder={currentMode.placeholder}
-            aria-label="输入消息"
-            rows={hero ? 3 : 2}
-            disabled={loading || restoring}
-          />
-          {!showUploadPanel && (
-            <div className="composer-actions">
-              <button
-                type="button"
-                className="icon-button"
-                data-tip={"支持类型：jpg、png、jpeg\n图片数量：最多5张"}
-                aria-label="上传图片"
-                onClick={() => imageInputRef.current?.click()}
-                disabled={uploading || loading || restoring}
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="18"
-                  height="18"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect x="3" y="4" width="18" height="16" rx="3" />
-                  <circle cx="8.5" cy="9.5" r="1.5" />
-                  <path d="M4 17l5-5 3.5 3.5L15 13l5 5" />
-                </svg>
-              </button>
-              {mode !== "drug" && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  data-tip={"支持类型：pdf\n文件数量：最多1份"}
-                  aria-label="上传 PDF"
-                  onClick={() => pdfInputRef.current?.click()}
-                  disabled={uploading || loading || restoring}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="18"
-                    height="18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.7"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 16V4" />
-                    <path d="M7 9l5-5 5 5" />
-                    <path d="M4 20h16" />
-                  </svg>
-                </button>
-              )}
-            </div>
-          )}
-          <button
-            className="send-button"
-            onClick={() => handleSend()}
-            disabled={
-              (!input.trim() && !(needsAttachment && attachments.length)) ||
-              (needsAttachment && messages.length === 0 && !attachments.length) ||
-              uploading ||
-              loading ||
-              restoring
-            }
-            aria-label="发送消息"
-          >
-            {loading ? "处理中…" : "发送"} <span aria-hidden="true">↗</span>
-          </button>
-        </div>
-        {!showUploadPanel && (
-          <>
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/jpeg,image/png"
-              multiple
-              hidden
-              onChange={(event) => handleFiles(event.target.files, "image")}
-            />
-            <input
-              ref={pdfInputRef}
-              type="file"
-              accept=".pdf,application/pdf"
-              hidden
-              onChange={(event) => handleFiles(event.target.files, "pdf")}
-            />
-          </>
-        )}
-        <div className="composer-hint">
-          {needsAttachment
-            ? "上传完成后发送 · Enter 发送 · Shift + Enter 换行"
-            : "Enter 发送 · Shift + Enter 换行"}
-        </div>
-      </div>
-    );
-  }
+  const locked = loading || restoring || uploading;
+  const verify = !INVITE_ONLY && user.email_verified === false;
+  const brand = (
+    <button
+      type="button"
+      className="brand sidebar-brand"
+      onClick={handleNewSession}
+      disabled={locked}
+      aria-label="Consult/Lab 首页"
+    >
+      <span className="brand-mark">
+        <BrandLogo size={23} />
+      </span>
+      <span>
+        Consult<span className="brand-light">/Lab</span>
+      </span>
+    </button>
+  );
+  const composer = (
+    <Composer
+      hero={!hasConversation}
+      onJump={showJump ? jumpToEnd : null}
+      mode={mode}
+      onModeChange={handleModeChange}
+      input={input}
+      setInput={setInput}
+      composerRef={composerRef}
+      attachments={attachments}
+      onFiles={handleFiles}
+      onRemove={removeAttachment}
+      onSend={handleSend}
+      error={uploadError || error}
+      loading={loading}
+      restoring={restoring}
+      uploading={uploading}
+    />
+  );
 
   return (
-    <div className="claude-shell">
+    <div className="workspace">
       <a className="skip-link" href="#main-content">
         跳到主要内容
       </a>
-
       <aside className="app-sidebar" aria-label="工作台导航">
-        <a
-          className="sidebar-brand"
-          href="/"
-          onClick={(event) => {
-            event.preventDefault();
-            handleNewSession();
-          }}
-          aria-label="Consult/Lab 首页"
-        >
-          <span className="brand-mark" aria-hidden="true">
-            <BrandLogo size={20} />
-          </span>
-          <span>
-            Consult<span className="brand-light">/Lab</span>
-          </span>
-        </a>
-
+        {brand}
         <button
           className="sidebar-new"
           type="button"
           onClick={handleNewSession}
-          disabled={loading || restoring}
+          disabled={locked}
         >
-          <span aria-hidden="true">＋</span> 新建问诊
+          <Icon name="plus" size={20} /> 新建问诊
         </button>
-
         <nav className="sidebar-nav" aria-label="主要导航">
           {!narrow && (
             <HistoryDrawer
               inline
               open
-              refreshToken={`${sessionId || ""}:${state?.turn_id || messages.length}`}
+              refreshToken={`${sessionId || ""}:${state?.turn_id || 0}:${messages.length}`}
+              disabled={locked}
               currentSessionId={sessionId}
               onClose={() => {}}
               onOpen={openHistorySession}
               onDeleted={handleHistoryDeleted}
             />
           )}
-
-          {!INVITE_ONLY && user.email_verified === false && (
-            <button type="button" onClick={() => setVerifyOpen(true)}>
-              <span className="nav-icon" aria-hidden="true">
-                ✉
-              </span>
+        </nav>
+        <div className="sidebar-bottom">
+          {verify && (
+            <button
+              type="button"
+              onClick={() => setVerifyOpen(true)}
+              title="验证后可用于找回密码"
+            >
+              <Icon name="mail" />
               验证邮箱
-              <span className="nav-badge">待验证</span>
             </button>
           )}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <div className="sidebar-bottom-divider" aria-hidden="true" />
-          <button
-            className="sidebar-bottom-link"
-            type="button"
-            onClick={() => setPrivacyOpen(true)}
-          >
-            <span className="nav-icon" aria-hidden="true">
-              ◇
-            </span>
+          <button type="button" onClick={() => setPrivacyOpen(true)}>
+            <Icon name="shield" />
             隐私与数据
           </button>
           <div className="sidebar-user">
             <span className="sidebar-avatar" aria-hidden="true">
-              {displayName.charAt(0).toUpperCase()}
+              {Array.from(displayName)[0].toUpperCase()}
             </span>
             <div className="sidebar-user-info">
               <strong>{displayName}</strong>
@@ -1522,9 +1156,11 @@ export default function App() {
               className="sidebar-logout"
               type="button"
               onClick={handleLogout}
+              disabled={locked}
+              title="退出登录"
               aria-label="退出登录"
             >
-              退出
+              <Icon name="logout" />
             </button>
           </div>
         </div>
@@ -1532,82 +1168,113 @@ export default function App() {
 
       <div className="app-main">
         <header className="mobile-topbar">
-          <a
-            className="sidebar-brand"
-            href="/"
-            onClick={(event) => {
-              event.preventDefault();
-              handleNewSession();
-            }}
-          >
-            <span className="brand-mark" aria-hidden="true">
-              <BrandLogo size={20} />
-            </span>
-            <span>
-              Consult<span className="brand-light">/Lab</span>
-            </span>
-          </a>
+          {brand}
           <div className="mobile-actions">
             <button
               type="button"
               onClick={handleNewSession}
-              disabled={loading || restoring}
+              disabled={locked}
+              aria-label="新建问诊"
             >
-              新建
+              <Icon name="plus" size={21} />
             </button>
             <button
               type="button"
               onClick={() => setHistoryOpen(true)}
-              disabled={loading || restoring}
+              disabled={locked}
+              aria-label="历史会话"
             >
-              历史
+              <Icon name="history" />
             </button>
-            <button type="button" onClick={() => setPrivacyOpen(true)}>
-              隐私
-            </button>
-            <button type="button" onClick={handleLogout}>
-              退出
+            <button
+              type="button"
+              aria-label="账户与隐私"
+              aria-haspopup="dialog"
+              onClick={() => accountDialog.current.showModal()}
+            >
+              <span className="sidebar-avatar">{Array.from(displayName)[0]}</span>
             </button>
           </div>
         </header>
-
-        {!INVITE_ONLY && user.email_verified === false && (
-          <div className="verify-banner" role="status">
-            <span>邮箱未验证。验证后可用于找回密码。</span>
-            <button
-              className="text-button"
-              type="button"
-              onClick={() => setVerifyOpen(true)}
-            >
-              去验证
+        <dialog
+          className="workspace-dialog account-dialog"
+          ref={accountDialog}
+          aria-label="账户与隐私"
+        >
+          <form method="dialog">
+            <div className="dialog-heading">
+              <strong>{displayName}</strong>
+              <button className="history-close" aria-label="关闭账户菜单">
+                ✕
+              </button>
+            </div>
+            {verify && (
+              <button onClick={() => setVerifyOpen(true)}>
+                <Icon name="mail" />
+                验证邮箱
+              </button>
+            )}
+            <button onClick={() => setPrivacyOpen(true)}>
+              <Icon name="shield" />
+              隐私与数据
             </button>
-          </div>
-        )}
-
-        <main id="main-content" className="app-content">
+            <button disabled={locked} onClick={handleLogout}>
+              <Icon name="logout" />
+              退出登录
+            </button>
+          </form>
+        </dialog>
+        <dialog
+          className="workspace-dialog"
+          ref={modeDialog}
+          aria-labelledby="mode-title"
+        >
+          <form method="dialog">
+            <h2 id="mode-title">切换到{MODE_LABELS[pendingMode]}？</h2>
+            {messages.length > 0 && (
+              <p>切换会开启新任务，当前对话可在历史会话中查看。</p>
+            )}
+            {attachments.length > 0 && <p>已选附件不会带入新任务。</p>}
+            <div className="confirm-actions">
+              <button className="confirm-cancel">取消</button>
+              <button className="primary-action" onClick={() => applyMode(pendingMode)}>
+                确认切换
+              </button>
+            </div>
+          </form>
+        </dialog>
+        <main id="main-content" className="app-content" tabIndex={-1}>
           {!hasConversation ? (
-            <section className="home-stage" aria-labelledby="home-title">
-              <div className="home-copy">
-                <h1 id="home-title" className="home-greeting">
-                  <span className="home-star" aria-hidden="true">
-                    <BrandLogo size={28} />
-                  </span>
-                  {greeting}，{displayName}
-                </h1>
-                <p className="home-subtitle">
-                  今天想了解什么？可以直接提问，或从上面的入口选择任务。
-                </p>
-              </div>
-
-              {renderComposer("hero")}
-
+            <div className="home-scroll">
+              <section className="home-stage" aria-labelledby="home-title">
+                <div className="home-copy">
+                  <div>
+                    <h1 id="home-title">
+                      {greeting}，<span>{displayName}</span>
+                    </h1>
+                    <p>今天想了解什么健康问题？</p>
+                  </div>
+                  <img src={sprigUrl} alt="" />
+                </div>
+                {composer}
+                <Examples
+                  key={mode}
+                  mode={mode}
+                  onChoose={(question) => {
+                    setInput((draft) =>
+                      draft.trim() ? draft.trimEnd() + "\n" + question : question,
+                    );
+                    composerRef.current?.focus();
+                  }}
+                />
+              </section>
               <p className="home-notice">
-                <span aria-hidden="true">ⓘ</span>
+                <Icon name="shield" size={15} />
                 {INVITE_ONLY
-                  ? "仅限虚构病例。请勿提交真实信息或病历，服务休眠后数据将清空。"
+                  ? "仅限虚构病例，请勿提交真实信息或病历。服务休眠后数据将清空。"
                   : "仅限虚构病例演示，不提供真实医疗诊断、治疗或用药指导。"}
               </p>
-            </section>
+            </div>
           ) : (
             <section
               className={
@@ -1620,10 +1287,16 @@ export default function App() {
             >
               <div className="chat-column">
                 <div className="conversation-header">
-                  <div>
-                    <span className="section-kicker">CONVERSATION</span>
-                    <h1>问诊对话</h1>
-                  </div>
+                  <h1>
+                    <Icon name={mode} size={20} />
+                    {MODE_LABELS[mode] || "问诊对话"}
+                  </h1>
+                  <span
+                    className={"phase-pill" + (isRisk ? " phase-risk" : "")}
+                    role="status"
+                  >
+                    {restoring ? "恢复中" : loading ? "回答中" : phase}
+                  </span>
                   <div className="panel-actions">
                     {sessionId && (
                       <button
@@ -1633,388 +1306,410 @@ export default function App() {
                         }
                         type="button"
                         onClick={openBranchModal}
-                        disabled={loading || restoring}
+                        disabled={locked}
                         title="查看分支与事件历史"
                       >
-                        <span className="branch-dot" />
-                        <span>
-                          {activeBranchObj?.title || activeBranchId || "main"}
-                        </span>
+                        <Icon name="branch" size={15} />
+                        <span>{activeBranchObj?.title || "主干对话"}</span>
                         {branches.length > 1 && (
                           <span className="branch-count">{branches.length}</span>
                         )}
                       </button>
                     )}
-                    <span className={"phase-pill" + (isRisk ? " phase-risk" : "")}>
-                      <span className="phase-dot" />
-                      {phase}
-                    </span>
+                    {sessionId && (
+                      <button
+                        className="header-action"
+                        type="button"
+                        onClick={openMemory}
+                        disabled={locked}
+                        aria-label="会话记忆"
+                        title="会话记忆"
+                      >
+                        <Icon name="book" />
+                        <span>会话记忆</span>
+                      </button>
+                    )}
                     <button
-                      className="text-button"
+                      className="header-action restart"
                       type="button"
-                      onClick={handleReset}
-                      disabled={loading || restoring}
+                      onClick={handleNewSession}
+                      disabled={locked}
+                      aria-label="重新开始"
+                      title="重新开始"
                     >
-                      重新开始
+                      <Icon name="plus" />
+                      <span>重新开始</span>
                     </button>
                   </div>
                 </div>
 
                 <div
                   className="chat-stream"
+                  ref={streamRef}
+                  onScroll={onScroll}
                   role="log"
                   aria-live="polite"
                   aria-relevant="additions text"
                 >
-                  {restoring ? (
-                    <div className="empty-chat">正在恢复会话…</div>
-                  ) : messages.length === 0 ? (
-                    <div className="empty-chat">
-                      <div className="empty-icon">
-                        <BrandLogo size={28} />
-                      </div>
-                      <h3>描述一个虚构病例</h3>
-                      <p>在下方输入症状，系统会展示追问、信息整理与风险分流。</p>
-                    </div>
-                  ) : (
-                    messages.map((item, index) => (
-                      <div
-                        className={
-                          "message-row " +
-                          (item.role === "user" ? "from-user" : "from-agent")
-                        }
-                        key={index}
-                      >
+                  <div className="chat-turns">
+                    {restoring ? (
+                      <div className="empty-chat">正在恢复会话…</div>
+                    ) : (
+                      messages.map((item, index) => (
                         <div
                           className={
-                            "avatar " +
-                            (item.role === "user" ? "user-avatar" : "agent-avatar")
+                            "message-row " +
+                            (item.role === "user" ? "from-user" : "from-agent")
                           }
+                          key={index}
                         >
-                          {item.role === "user" ? "我" : <BrandLogo size={18} />}
-                        </div>
-                        <div className="message-content">
                           {item.role !== "user" && (
-                            <div className="message-label">
-                              {item.mode && item.mode !== "health_qa"
-                                ? `${MODE_LABELS[item.mode]} Agent`
-                                : "问诊 Agent"}
+                            <div className="agent-avatar">
+                              <BrandLogo size={21} />
                             </div>
                           )}
-                          {item.role === "agent" &&
-                            item.mode !== "deep_search" &&
-                            thinkingHistory[index] && (
-                              <ThinkingTimeline
-                                steps={thinkingHistory[index].steps}
-                                totalMs={thinkingHistory[index].totalMs}
-                                mode={item.mode || "health_qa"}
-                                isLive={false}
-                              />
+                          <div className="message-content">
+                            {item.role !== "user" && (
+                              <div className="message-label">
+                                Consult<span>/Lab</span>
+                              </div>
                             )}
-                          {item.attachments?.length > 0 && (
-                            <div className="message-files">
-                              {item.attachments.map((file) =>
-                                file.kind === "image" && file.file_id ? (
-                                  <a
-                                    key={file.file_id || file.filename}
-                                    className="message-image-link"
-                                    href={`/files/${file.file_id}`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    title={file.filename || "点击查看大图"}
-                                  >
-                                    <img
-                                      className="message-image-thumb"
-                                      src={`/files/${file.file_id}`}
-                                      alt={file.filename || "上传图片"}
-                                      loading="lazy"
-                                    />
-                                  </a>
-                                ) : (
-                                  <span key={file.file_id || file.filename}>
-                                    {file.filename || file.kind}
-                                  </span>
-                                )
+                            {item.role === "agent" &&
+                              item.mode !== "deep_search" &&
+                              thinkingHistory[index] && (
+                                <ThinkingTimeline
+                                  steps={thinkingHistory[index].steps}
+                                  totalMs={thinkingHistory[index].totalMs}
+                                  mode={item.mode || "health_qa"}
+                                  isLive={false}
+                                />
                               )}
-                            </div>
-                          )}
-                          <div
-                            className={
-                              "message-bubble" +
-                              (isRisk &&
-                              result.risk_message &&
-                              item.role === "agent" &&
-                              item.text.includes(result.risk_message)
-                                ? " risk-bubble"
-                                : "")
-                            }
-                          >
-                            {item.role === "agent" && item.mode === "deep_search" ? (
-                              <div className="ds-card">
-                                {(() => {
-                                  const msgCitations =
-                                    item.citations?.length > 0
-                                      ? item.citations
-                                      : index === messages.length - 1
-                                        ? state?.task_result?.citations || []
-                                        : [];
-                                  const msgStats =
-                                    item.search_stats ||
-                                    (index === messages.length - 1
-                                      ? state?.task_result?.search_stats
-                                      : null);
-                                  const retrieved =
-                                    msgStats?.retrieved_count ?? msgCitations.length;
-                                  const cited =
-                                    msgStats?.cited_count ?? msgCitations.length;
-                                  const openDrawer = (citeNum = null) => {
-                                    if (!msgCitations.length) return;
-                                    setDrawerCitations(msgCitations);
-                                    setActiveCiteIndex(citeNum);
-                                  };
-                                  return (
-                                    <>
-                                      {msgCitations.length > 0 && (
-                                        <button
-                                          type="button"
-                                          className="ds-summary-bar"
-                                          onClick={() => openDrawer(null)}
-                                        >
-                                          <div className="ds-summary-main">
-                                            <span className="ds-summary-icon">✦</span>
-                                            <span>
-                                              总计检索 <strong>{retrieved}</strong> 篇专业资料，引用{" "}
-                                              <strong>{cited}</strong> 篇
-                                            </span>
-                                            <span className="ds-summary-arrow">›</span>
-                                          </div>
-                                          <div className="ds-summary-sub">
-                                            深度搜索 · 基于权威文献与指南的综合分析
-                                          </div>
-                                        </button>
-                                      )}
-                                      {(thinkingHistory[index] || msgStats) && (
-                                        <ThinkingTimeline
-                                          steps={thinkingHistory[index]?.steps || []}
-                                          totalMs={thinkingHistory[index]?.totalMs || 0}
-                                          mode="deep_search"
-                                          searchStats={msgStats}
-                                          isLive={false}
-                                        />
-                                      )}
-                                      <DeepSearchBody
-                                        text={item.text}
-                                        onCiteClick={(num) => openDrawer(num)}
+                            {item.attachments?.length > 0 && (
+                              <div className="message-files">
+                                {item.attachments.map((file) =>
+                                  file.kind === "image" && file.file_id ? (
+                                    <a
+                                      key={file.file_id || file.filename}
+                                      className="message-image-link"
+                                      href={`/files/${file.file_id}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title={file.filename || "点击查看大图"}
+                                    >
+                                      <img
+                                        className="message-image-thumb"
+                                        src={`/files/${file.file_id}`}
+                                        alt={file.filename || "上传图片"}
+                                        loading="lazy"
                                       />
-                                      <div className="respond-disclaimer">
-                                        内容由 AI 生成仅供参考，不替代专业医师诊疗
-                                      </div>
-                                    </>
-                                  );
-                                })()}
-                              </div>
-                            ) : item.role === "agent" &&
-                              (item.mode === "report" || item.mode === "drug") ? (
-                              <div className="respond-blocks">
-                                {item.blocks
-                                  ?.filter(
-                                    (block) =>
-                                      block.type === "warning" &&
-                                      block.title?.includes("危急值")
-                                  )
-                                  .map((block, bIdx) => (
-                                    <div
-                                      key={`crit-${bIdx}`}
-                                      className="respond-block respond-block-warning"
+                                    </a>
+                                  ) : (
+                                    <span
+                                      className="message-document"
+                                      key={file.file_id || file.filename}
                                     >
-                                      {block.title && (
-                                        <div className="respond-block-title">{block.title}</div>
-                                      )}
-                                      <div>{block.content}</div>
-                                    </div>
-                                  ))}
-                                <DeepSearchBody text={item.text} />
-                                {item.blocks
-                                  ?.filter((block) => block.type === "list" && block.items?.length > 0)
-                                  .map((block, bIdx) => (
-                                    <div
-                                      key={`list-${bIdx}`}
-                                      className="respond-block respond-block-list-card"
-                                    >
-                                      {block.title && (
-                                        <div className="respond-block-title">{block.title}</div>
-                                      )}
-                                      <ul className="respond-block-list">
-                                        {block.items.map((sub, sIdx) => (
-                                          <li key={sIdx}>{sub}</li>
-                                        ))}
-                                      </ul>
-                                    </div>
-                                  ))}
-                                {item.question && (
-                                  <div className="respond-question-card">
-                                    <div className="respond-question-title">
-                                      需要确认：{item.question.text}
-                                    </div>
-                                    {item.question.why && (
-                                      <div className="respond-question-why">{item.question.why}</div>
-                                    )}
-                                  </div>
+                                      <Icon name="report" />
+                                      {file.filename || file.kind}
+                                    </span>
+                                  ),
                                 )}
-                                <div className="respond-disclaimer">
-                                  内容由 AI 生成仅供参考，持续不适请及时就医
-                                </div>
                               </div>
-                            ) : item.role === "agent" && item.blocks?.length > 0 ? (
-                              <div className="respond-blocks">
-                                {item.blocks
-                                  .filter((block) => block.type !== "citation")
-                                  .map((block, bIdx) => (
-                                    <div
-                                      key={bIdx}
-                                      className={`respond-block respond-block-${block.type || "text"}`}
-                                    >
-                                      {block.title && (
-                                        <div className="respond-block-title">{block.title}</div>
-                                      )}
-                                      {block.items?.length > 0 ? (
+                            )}
+                            <div
+                              className={
+                                "message-bubble" +
+                                (isRisk &&
+                                result.risk_message &&
+                                item.role === "agent" &&
+                                item.text.includes(result.risk_message)
+                                  ? " risk-bubble"
+                                  : "")
+                              }
+                            >
+                              {item.role === "agent" && item.mode === "deep_search" ? (
+                                <div className="ds-card">
+                                  {(() => {
+                                    const msgCitations =
+                                      item.citations?.length > 0
+                                        ? item.citations
+                                        : index === messages.length - 1
+                                          ? state?.task_result?.citations || []
+                                          : [];
+                                    const msgStats =
+                                      item.search_stats ||
+                                      (index === messages.length - 1
+                                        ? state?.task_result?.search_stats
+                                        : null);
+                                    const retrieved =
+                                      msgStats?.retrieved_count ?? msgCitations.length;
+                                    const cited =
+                                      msgStats?.cited_count ?? msgCitations.length;
+                                    const openDrawer = (citeNum = null) => {
+                                      if (!msgCitations.length) return;
+                                      setDrawerCitations(msgCitations);
+                                      setActiveCiteIndex(citeNum);
+                                    };
+                                    return (
+                                      <>
+                                        {msgCitations.length > 0 && (
+                                          <button
+                                            type="button"
+                                            className="ds-summary-bar"
+                                            onClick={() => openDrawer(null)}
+                                          >
+                                            <div className="ds-summary-main">
+                                              <span className="ds-summary-icon">✦</span>
+                                              <span>
+                                                总计检索 <strong>{retrieved}</strong>{" "}
+                                                篇专业资料，引用{" "}
+                                                <strong>{cited}</strong> 篇
+                                              </span>
+                                              <span className="ds-summary-arrow">
+                                                ›
+                                              </span>
+                                            </div>
+                                            <div className="ds-summary-sub">
+                                              深度搜索 · 基于权威文献与指南的综合分析
+                                            </div>
+                                          </button>
+                                        )}
+                                        {(thinkingHistory[index] || msgStats) && (
+                                          <ThinkingTimeline
+                                            steps={thinkingHistory[index]?.steps || []}
+                                            totalMs={
+                                              thinkingHistory[index]?.totalMs || 0
+                                            }
+                                            mode="deep_search"
+                                            searchStats={msgStats}
+                                            isLive={false}
+                                          />
+                                        )}
+                                        <DeepSearchBody
+                                          text={item.text}
+                                          onCiteClick={(num) => openDrawer(num)}
+                                        />
+                                        <div className="respond-disclaimer">
+                                          内容由 AI 生成仅供参考，不替代专业医师诊疗
+                                        </div>
+                                      </>
+                                    );
+                                  })()}
+                                </div>
+                              ) : item.role === "agent" &&
+                                (item.mode === "report" || item.mode === "drug") ? (
+                                <div className="respond-blocks">
+                                  {item.blocks
+                                    ?.filter(
+                                      (block) =>
+                                        block.type === "warning" &&
+                                        block.title?.includes("危急值"),
+                                    )
+                                    .map((block, bIdx) => (
+                                      <div
+                                        key={`crit-${bIdx}`}
+                                        className="respond-block respond-block-warning"
+                                      >
+                                        {block.title && (
+                                          <div className="respond-block-title">
+                                            {block.title}
+                                          </div>
+                                        )}
+                                        <div>{block.content}</div>
+                                      </div>
+                                    ))}
+                                  <DeepSearchBody text={item.text} />
+                                  {item.blocks
+                                    ?.filter(
+                                      (block) =>
+                                        block.type === "list" &&
+                                        block.items?.length > 0,
+                                    )
+                                    .map((block, bIdx) => (
+                                      <div
+                                        key={`list-${bIdx}`}
+                                        className="respond-block respond-block-list-card"
+                                      >
+                                        {block.title && (
+                                          <div className="respond-block-title">
+                                            {block.title}
+                                          </div>
+                                        )}
                                         <ul className="respond-block-list">
                                           {block.items.map((sub, sIdx) => (
-                                            <li key={sIdx}>
-                                              <DeepSearchBody text={sub} />
-                                            </li>
+                                            <li key={sIdx}>{sub}</li>
                                           ))}
                                         </ul>
-                                      ) : (
-                                        <div>
-                                          {block.condition ? (
-                                            <>
-                                              <span className="respond-condition">
-                                                {block.condition}：
-                                              </span>
-                                              <span>{block.content}</span>
-                                            </>
-                                          ) : (
-                                            <DeepSearchBody text={block.content} />
-                                          )}
+                                      </div>
+                                    ))}
+                                  {item.question && (
+                                    <div className="respond-question-card">
+                                      <div className="respond-question-title">
+                                        需要确认：{item.question.text}
+                                      </div>
+                                      {item.question.why && (
+                                        <div className="respond-question-why">
+                                          {item.question.why}
                                         </div>
                                       )}
                                     </div>
-                                  ))}
-                                {item.question && (
-                                  <div className="respond-question-card">
-                                    <div className="respond-question-title">
-                                      需要确认：{item.question.text}
-                                    </div>
-                                    {item.question.why && (
-                                      <div className="respond-question-why">{item.question.why}</div>
-                                    )}
+                                  )}
+                                  <div className="respond-disclaimer">
+                                    内容由 AI 生成仅供参考，持续不适请及时就医
                                   </div>
-                                )}
-                                <div className="respond-disclaimer">
-                                  内容由 AI 生成仅供参考，持续不适请及时就医
                                 </div>
-                              </div>
-                            ) : item.role === "agent" ? (
-                              <div className="respond-blocks">
-                                <DeepSearchBody text={item.text} />
-                                <div className="respond-disclaimer">
-                                  内容由 AI 生成仅供参考，持续不适请及时就医
+                              ) : item.role === "agent" && item.blocks?.length > 0 ? (
+                                <div className="respond-blocks">
+                                  {item.blocks
+                                    .filter((block) => block.type !== "citation")
+                                    .map((block, bIdx) => (
+                                      <div
+                                        key={bIdx}
+                                        className={`respond-block respond-block-${block.type || "text"}`}
+                                      >
+                                        {block.title && (
+                                          <div className="respond-block-title">
+                                            {block.title}
+                                          </div>
+                                        )}
+                                        {block.items?.length > 0 ? (
+                                          <ul className="respond-block-list">
+                                            {block.items.map((sub, sIdx) => (
+                                              <li key={sIdx}>
+                                                <DeepSearchBody text={sub} />
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        ) : (
+                                          <div>
+                                            {block.condition ? (
+                                              <>
+                                                <span className="respond-condition">
+                                                  {block.condition}：
+                                                </span>
+                                                <span>{block.content}</span>
+                                              </>
+                                            ) : (
+                                              <DeepSearchBody text={block.content} />
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  {item.question && (
+                                    <div className="respond-question-card">
+                                      <div className="respond-question-title">
+                                        需要确认：{item.question.text}
+                                      </div>
+                                      {item.question.why && (
+                                        <div className="respond-question-why">
+                                          {item.question.why}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                  <div className="respond-disclaimer">
+                                    内容由 AI 生成仅供参考，持续不适请及时就医
+                                  </div>
                                 </div>
+                              ) : item.role === "agent" ? (
+                                <div className="respond-blocks">
+                                  <DeepSearchBody text={item.text} />
+                                  <div className="respond-disclaimer">
+                                    内容由 AI 生成仅供参考，持续不适请及时就医
+                                  </div>
+                                </div>
+                              ) : (
+                                item.text
+                              )}
+                            </div>
+                            {sessionId && messageEventIds[index] && (
+                              <div className="message-branch-bar">
+                                <button
+                                  type="button"
+                                  className="message-branch-btn"
+                                  onClick={() => {
+                                    const ev = messageEventIds[index];
+                                    setPendingBranchEvent({
+                                      event_id: ev.event_id,
+                                      turn_id: ev.turn_id,
+                                      preview: (item.text || "").slice(0, 24),
+                                    });
+                                    setBranchTitleInput(
+                                      `从第 ${ev.turn_id || index + 1} 步分支`,
+                                    );
+                                  }}
+                                  disabled={locked}
+                                >
+                                  <Icon name="branch" size={14} /> 从此处分支
+                                </button>
                               </div>
-                            ) : (
-                              <AgentText
-                                text={item.text}
-                                animate={false}
-                                onReveal={() => scrollChat("auto")}
-                              />
                             )}
                           </div>
-                          {sessionId && messageEventIds[index] && (
-                            <div className="message-branch-bar">
-                              <span className="message-branch-tag">
-                                分支 · {activeBranchObj?.title || activeBranchId}
-                              </span>
-                              <button
-                                type="button"
-                                className="message-branch-btn"
-                                onClick={() => {
-                                  const ev = messageEventIds[index];
-                                  setPendingBranchEvent({
-                                    event_id: ev.event_id,
-                                    turn_id: ev.turn_id,
-                                    preview: (item.text || "").slice(0, 24),
-                                  });
-                                  setBranchTitleInput(`从第 ${ev.turn_id || index + 1} 步分支`);
-                                }}
-                                disabled={loading || restoring}
-                              >
-                                从此步开新分支
-                              </button>
+                        </div>
+                      ))
+                    )}
+
+                    {!loading &&
+                      (pendingQuestion || !hasResult) &&
+                      suggestedReplies.length > 0 && (
+                        <div className="reply-chips">
+                          {suggestedReplies.map((reply) => (
+                            <button
+                              key={reply}
+                              className="reply-chip"
+                              onClick={() => handleSend(reply)}
+                              disabled={locked}
+                            >
+                              {reply}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                    {!loading &&
+                      !pendingQuestion &&
+                      mode === "health_qa" &&
+                      followUpPrompts.length > 0 && (
+                        <div className="reply-chips followup-prompt-chips">
+                          {followUpPrompts.map((prompt) => (
+                            <button
+                              key={prompt}
+                              className="reply-chip followup-prompt-chip"
+                              onClick={() => handleSend(prompt)}
+                              disabled={locked}
+                            >
+                              {prompt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                    {loading && (
+                      <div className="message-row from-agent">
+                        <div className="avatar agent-avatar">
+                          <BrandLogo size={18} />
+                        </div>
+                        <div className="message-content">
+                          <div className="message-label">
+                            Consult<span>/Lab</span>
+                          </div>
+                          <ThinkingTimeline
+                            steps={thinkingSteps}
+                            isLive={true}
+                            mode={mode}
+                            liveThinking={liveThinking}
+                          />
+                          {streamingText && (
+                            <div className="message-bubble">
+                              <DeepSearchBody text={streamingText} />
                             </div>
                           )}
                         </div>
                       </div>
-                    ))
-                  )}
-
-                  {!loading && (pendingQuestion || !hasResult) && suggestedReplies.length > 0 && (
-                    <div className="reply-chips">
-                      {suggestedReplies.map((reply) => (
-                        <button
-                          key={reply}
-                          className="reply-chip"
-                          onClick={() => handleSend(reply)}
-                          disabled={loading || restoring}
-                        >
-                          {reply}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {!loading && !pendingQuestion && mode === "health_qa" && followUpPrompts.length > 0 && (
-                    <div className="reply-chips followup-prompt-chips">
-                      {followUpPrompts.map((prompt) => (
-                        <button
-                          key={prompt}
-                          className="reply-chip followup-prompt-chip"
-                          onClick={() => handleSend(prompt)}
-                          disabled={loading || restoring}
-                        >
-                          {prompt}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {loading && (
-                    <div className="message-row from-agent">
-                      <div className="avatar agent-avatar">
-                        <BrandLogo size={18} />
-                      </div>
-                      <div className="message-content">
-                        <div className="message-label">
-                          {mode !== "health_qa" ? `${MODE_LABELS[mode]} Agent` : "问诊 Agent"}
-                        </div>
-                        <ThinkingTimeline
-                          steps={thinkingSteps}
-                          isLive={true}
-                          mode={mode}
-                          liveThinking={liveThinking}
-                        />
-                        {streamingText && (
-                          <div className="message-bubble">
-                            <DeepSearchBody text={streamingText} />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  <div ref={chatEnd} />
+                    )}
+                  </div>
                 </div>
-
-                {renderComposer("docked")}
+                <div className="composer-dock">{composer}</div>
               </div>
 
               {mode === "deep_search" && drawerCitations && (
@@ -2054,13 +1749,11 @@ export default function App() {
                 ✕
               </button>
             </div>
-            <p className="memory-note">
-              这里只展示跨轮保留的非字段细节；完整字段和结论仍看右侧结果。
-            </p>
+            <p className="memory-note">这里只展示当前会话中跨轮保留的补充信息。</p>
             {memoryLoading && <p className="muted">正在读取记忆…</p>}
             {memoryError && <p className="feedback-error">{memoryError}</p>}
             {!memoryLoading && !memoryError && memoryData && (
-              <MemoryMarkdown text={memoryData.rendered} />
+              <SessionMemory data={memoryData} />
             )}
           </div>
         </div>
@@ -2073,7 +1766,10 @@ export default function App() {
           aria-label="分支与事件历史"
           onClick={() => setBranchModalOpen(false)}
         >
-          <div className="memory-panel branch-panel" onClick={(event) => event.stopPropagation()}>
+          <div
+            className="memory-panel branch-panel"
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="memory-header">
               <div>
                 <span className="section-kicker">SESSION BRANCHES</span>
@@ -2094,11 +1790,19 @@ export default function App() {
             ) : (
               <div className="branch-modal-body">
                 <div className="branch-list-section">
-                  <div className="branch-section-title">已有分支 ({branches.length || 1})</div>
+                  <div className="branch-section-title">
+                    已有分支 ({branches.length || 1})
+                  </div>
                   <div className="branch-chip-list">
                     {(branches.length
                       ? branches
-                      : [{ branch_id: "main", title: "主干对话", event_count: branchEvents.length }]
+                      : [
+                          {
+                            branch_id: "main",
+                            title: "主干对话",
+                            event_count: branchEvents.length,
+                          },
+                        ]
                     ).map((br) => (
                       <button
                         key={br.branch_id}
@@ -2131,8 +1835,12 @@ export default function App() {
                       {branchEvents.map((ev) => (
                         <li key={ev.event_id} className="branch-event-item">
                           <div className="branch-event-main">
-                            <span className="branch-event-type">{ev.type}</span>
-                            <span className="branch-event-turn">Turn {ev.turn_id}</span>
+                            <span className="branch-event-type">
+                              {EVENT_LABELS[ev.type] || ev.type}
+                            </span>
+                            <span className="branch-event-turn">
+                              第 {ev.turn_id} 轮
+                            </span>
                             <span className="branch-event-preview">
                               {ev.payload?.text ||
                                 ev.payload?.tool_name ||
@@ -2146,7 +1854,7 @@ export default function App() {
                             onClick={() =>
                               handleCreateBranch(
                                 ev.event_id,
-                                `从 ${ev.type} (T${ev.turn_id}) 分支`,
+                                `从第 ${ev.turn_id} 轮的${EVENT_LABELS[ev.type] || ev.type}分支`,
                               )
                             }
                             disabled={creatingBranch}
@@ -2171,7 +1879,10 @@ export default function App() {
           aria-label="新建分支"
           onClick={() => setPendingBranchEvent(null)}
         >
-          <div className="memory-panel branch-create-panel" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="memory-panel branch-create-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="memory-header">
               <div>
                 <span className="section-kicker">NEW BRANCH</span>
@@ -2186,7 +1897,9 @@ export default function App() {
               </button>
             </div>
             <p className="memory-note">
-              将从 Turn {pendingBranchEvent.turn_id}（{pendingBranchEvent.preview || "当前节点"}）创建新分支，不继承该步骤之后的追问状态。
+              将从第 {pendingBranchEvent.turn_id} 轮（
+              {pendingBranchEvent.preview || "当前节点"}
+              ）创建新分支，不继承该步骤之后的追问状态。
             </p>
             <input
               type="text"
@@ -2232,7 +1945,7 @@ export default function App() {
         onClose={() => setPrivacyOpen(false)}
         onConsented={setUser}
         onDeleted={() => {
-          clearSession();
+          handleReset();
           if (INVITE_ONLY) {
             window.location.replace("/");
             return;

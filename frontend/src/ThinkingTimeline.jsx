@@ -132,7 +132,9 @@ function formatSummary(summary) {
     parts.push(toolName);
   }
   if (summary.risk_level) {
-    parts.push(summary.risk_level === "safe" ? "初筛安全" : `风险 ${summary.risk_level}`);
+    parts.push(
+      summary.risk_level === "safe" ? "初筛安全" : `风险 ${summary.risk_level}`,
+    );
   }
   if (summary.boundary_level) {
     parts.push(summary.boundary_level === "safe" ? "合规通过" : summary.boundary_level);
@@ -145,7 +147,7 @@ function formatSummary(summary) {
  * - `mode === "deep_search"`：1:1 复刻蚂蚁阿福深度搜索思维链：
  *   - 实时阶段先展开渲染：智能搜索关键词胶囊 -> 检索到 X 篇相关权威内容列表 -> 随后正文流式输出；
  *   - 完成后默认收起为 `已深度思考（用时 Xs）`，可点击随时展开查看。
- * - 其他模式（`health_qa` 等）：极简 Claude 风格 `Thinking...` / `Thought for Xs ›`。
+ * - 其他模式：展示中文进度，完成后可以展开查看步骤和耗时。
  */
 export default function ThinkingTimeline({
   steps,
@@ -168,7 +170,8 @@ export default function ThinkingTimeline({
     const queries = activeData?.queries || [];
     const retrievedItems = activeData?.retrieved_items || [];
     const retrievedCount = activeData?.retrieved_count ?? retrievedItems.length;
-    const stage = activeData?.stage || (retrievedItems.length > 0 ? "retrieved" : "searching");
+    const stage =
+      activeData?.stage || (retrievedItems.length > 0 ? "retrieved" : "searching");
     const visibleDocs = showAllDocs ? retrievedItems : retrievedItems.slice(0, 4);
     const isOpen = isLive ? true : expanded;
 
@@ -202,9 +205,7 @@ export default function ThinkingTimeline({
               <span className="af-atom-wrap">
                 <AtomIcon />
               </span>
-              <span>
-                已深度思考{durationLabel ? `（用时 ${durationLabel}）` : ""}
-              </span>
+              <span>已深度思考{durationLabel ? `（用时 ${durationLabel}）` : ""}</span>
             </span>
             <span className={`af-chevron ${isOpen ? "open" : ""}`}>▾</span>
           </button>
@@ -219,7 +220,9 @@ export default function ThinkingTimeline({
                 </span>
                 <div className="af-tl-content">
                   <div className="af-tl-title">
-                    {stage === "searching" && isLive ? "智能搜索进行中…" : "智能搜索已完成"}
+                    {stage === "searching" && isLive
+                      ? "智能搜索进行中…"
+                      : "智能搜索已完成"}
                   </div>
                   <div className="af-query-pills">
                     {queries.map((q, qIdx) => (
@@ -239,7 +242,8 @@ export default function ThinkingTimeline({
                 </span>
                 <div className="af-tl-content">
                   <div className="af-tl-title">
-                    检索到 {retrievedCount} 篇相关权威内容，{isLive ? "分析中…" : "已完成交叉提炼"}
+                    检索到 {retrievedCount} 篇相关权威内容，
+                    {isLive ? "分析中…" : "已完成交叉提炼"}
                   </div>
                   <ul className="af-doc-list">
                     {visibleDocs.map((doc, dIdx) => (
@@ -272,11 +276,11 @@ export default function ThinkingTimeline({
     );
   }
 
-  // 其他模式（health_qa 等）：极简 Claude 风格 Thinking...
+  // 其他模式（health_qa 等）：按需展开处理过程
   if (!steps || steps.length === 0) {
     return isLive ? (
-      <div className="claude-thinking is-live">
-        <span className="claude-thinking-shimmer">Thinking...</span>
+      <div className="thinking is-live">
+        <span className="thinking-shimmer">正在整理信息…</span>
       </div>
     ) : null;
   }
@@ -288,41 +292,41 @@ export default function ThinkingTimeline({
       ? THINKING_NODE_META[runningStep.node] || runningStep.label
       : "";
     return (
-      <div className="claude-thinking is-live">
-        <span className="claude-thinking-shimmer">
-          {liveLabel ? `Thinking · ${liveLabel}...` : "Thinking..."}
+      <div className="thinking is-live">
+        <span className="thinking-shimmer">
+          {liveLabel ? `${liveLabel}…` : "正在整理信息…"}
         </span>
       </div>
     );
   }
 
   return (
-    <div className="claude-thinking is-settled">
+    <div className="thinking is-settled">
       <button
         type="button"
-        className="claude-thinking-toggle"
+        className="thinking-toggle"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
       >
-        <span>{durationLabel ? `Thought for ${durationLabel}` : "Thought"}</span>
-        <span className={`claude-thinking-caret ${expanded ? "open" : ""}`}>›</span>
+        <span>{durationLabel ? `处理过程 · ${durationLabel}` : "处理过程"}</span>
+        <span className={`thinking-caret ${expanded ? "open" : ""}`}>›</span>
       </button>
 
       {expanded && (
-        <div className="claude-thinking-body">
+        <div className="thinking-body">
           {steps.map((step, idx) => {
             const label = String(
-              THINKING_NODE_META[step.node] || step.label || step.node || ""
+              THINKING_NODE_META[step.node] || step.label || step.node || "",
             );
             const detail = formatSummary(step.summary);
             const stepDur = formatDuration(step.durationMs);
             return (
-              <div key={`${step.node}-${idx}`} className="claude-thinking-line">
+              <div key={`${step.node}-${idx}`} className="thinking-line">
                 <span>
                   {label}
                   {detail ? `（${detail}）` : ""}
                 </span>
-                {stepDur && <span className="claude-thinking-dur">{stepDur}</span>}
+                {stepDur && <span className="thinking-dur">{stepDur}</span>}
               </div>
             );
           })}
