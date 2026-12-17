@@ -836,22 +836,25 @@
   text-overflow: ellipsis;
   max-width: 130px;
 }
+.chat-stream,
+.composer-dock {
+  width: min(calc(100% - 2 * var(--gutter)), var(--chat-width));
+  margin-inline: auto;
+}
 .chat-stream {
   flex: 1;
   overflow: auto;
   overscroll-behavior: contain;
   position: relative;
   overflow-anchor: none;
-}
-.chat-turns,
-.composer-dock {
-  width: min(calc(100% - 2 * var(--gutter)), var(--chat-width));
-  margin-inline: auto;
+  border-inline: 1px solid #cbded3;
+  scrollbar-width: thin;
+  scrollbar-color: #abc8ba transparent;
 }
 .chat-turns {
   display: flex;
   flex-direction: column;
-  padding-block: 26px 32px;
+  padding: 26px 24px 32px;
   gap: 24px;
 }
 .message-row {
@@ -1182,7 +1185,7 @@
     padding-inline: 8px;
   }
   .chat-turns {
-    padding: 18px 2px 26px;
+    padding: 18px 12px 26px;
     gap: 18px;
   }
   .from-agent {
