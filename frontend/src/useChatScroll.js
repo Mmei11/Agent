@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 // 新一轮最多滚到提问处。主动上翻后暂停跟随，回到底部才继续跟随输出。
-export default function useChatScroll(messageCount, restoring) {
+export default function useChatScroll(messageCount, restoring, streaming = false) {
   const streamRef = useRef(null);
   const position = useRef("turn");
   const [showJump, setShowJump] = useState(false);
@@ -46,7 +46,9 @@ export default function useChatScroll(messageCount, restoring) {
       setShowJump(false);
       return;
     }
+    let frame = 0;
     function sync() {
+      frame = 0;
       const bottom = Math.max(0, stream.scrollHeight - stream.clientHeight);
       if (position.current === "turn") {
         const questions = stream.querySelectorAll(".from-user");
@@ -60,12 +62,20 @@ export default function useChatScroll(messageCount, restoring) {
       lastAutoTop.current = stream.scrollTop;
       setShowJump(bottom - stream.scrollTop > 24);
     }
-    const observer = new ResizeObserver(sync);
+    function schedule() {
+      if (frame) return;
+      frame = requestAnimationFrame(sync);
+    }
+    const observer = new ResizeObserver(schedule);
     observer.observe(stream);
-    observer.observe(stream.firstElementChild);
+    if (stream.firstElementChild) observer.observe(stream.firstElementChild);
+    if (stream.lastElementChild) observer.observe(stream.lastElementChild);
     sync();
-    return () => observer.disconnect();
-  }, [messageCount, restoring]);
+    return () => {
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [messageCount, restoring, streaming]);
 
   return { streamRef, startTurn, showJump, jumpToEnd, jumpToQuestion, onScroll };
 }

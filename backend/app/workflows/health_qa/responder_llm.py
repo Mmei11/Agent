@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -25,12 +26,20 @@ STREAM_PROMPT_VERSION = "v3"
 
 _META_RE = re.compile(r"<!--\s*META:(.*?)\s*-->", re.DOTALL)
 # 模型偶尔只写收尾的 **（如“花粉刺激**：”），补齐成对的加粗标记。
-_DANGLING_BOLD_RE = re.compile(r"(^|[\s\-•])([^*\s\-•][^*]{0,40})\*\*(?=[：:])")
+_DANGLING_BOLD_RE = re.compile(
+    r"\*\*[^*\n]+\*\*|`[^`\n]+`|"
+    r"(?P<prefix>^|[\s\-•])(?P<label>[^*\s\-•][^*\n]{0,40})\*\*(?=[：:]|$)"
+)
 
 
 def repair_malformed_bold(text: str) -> str:
     """把“要点**：说明”补成“**要点**：说明”，不影响已配对的加粗。"""
-    return _DANGLING_BOLD_RE.sub(r"\1**\2**", text or "")
+    def replace(match: re.Match[str]) -> str:
+        if match["label"] is None:
+            return match[0]
+        return f"{match['prefix']}**{match['label']}**"
+
+    return _DANGLING_BOLD_RE.sub(replace, text or "")
 
 
 
@@ -204,27 +213,41 @@ def generate_answer_plan_with_meta(
     if emitter is not None:
         stream_prompt = load_prompt(STREAM_PROMPT_NAME, STREAM_PROMPT_VERSION)
         with span("health_qa.respond_llm_stream", kind="internal") as record:
-            buffer = ""
+            raw = ""
+            shown = 0
             stopped = False
+            last_emit = 0.0
 
             def _on_delta(delta: str, *, flush: bool = False) -> None:
-                # 缓冲到换行再发，避免 META 标记或禁用词拆在相邻 chunk 中。
-                nonlocal buffer, stopped
+                # 不完全按行缓冲：留一小段尾部做跨分片的安全检查与 META 识别，
+                # 其余内容按短批次持续推送，长段落也能平滑出字。
+                nonlocal raw, shown, stopped, last_emit
                 if stopped:
                     return
-                buffer += delta
-                body, marker, _ = buffer.partition("<!--")
-                lines = body.splitlines(keepends=True)
-                buffer = ""
-                if marker:
+                raw += delta or ""
+                body, marker, _ = raw.partition("<!--")
+                has_marker = bool(marker)
+                if has_marker:
                     stopped = True
-                elif not flush and lines and not body.endswith(("\n", "\r")):
-                    buffer = lines.pop()
-                for line in lines:
+                for line in body.splitlines() or [body]:
                     if treatment_violation(line) or any(p.search(line) for p in DIAGNOSIS_PATTERNS):
                         stopped = True
                         return
-                    emitter(line)
+                ends_line = has_marker or flush or body.endswith(("\n", "\r"))
+                limit = len(body) if ends_line else max(0, len(body) - 10)
+                if limit <= shown:
+                    return
+                piece = body[shown:limit]
+                now = time.monotonic()
+                if not (
+                    ends_line
+                    or len(piece) >= 12
+                    or now - last_emit >= 0.04
+                ):
+                    return
+                shown = limit
+                last_emit = now
+                emitter(piece)
 
             usage = chat_stream(
                 [

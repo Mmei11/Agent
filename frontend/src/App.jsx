@@ -10,7 +10,8 @@ import { EmailVerifyPanel } from "./AccountSecurity.jsx";
 import HistoryDrawer from "./HistoryDrawer.jsx";
 import PrivacyPanel from "./Privacy.jsx";
 import ThinkingTimeline from "./ThinkingTimeline.jsx";
-import DeepSearchBody from "./DeepSearchBody.jsx";
+import DeepSearchBody, { ReplyInline } from "./DeepSearchBody.jsx";
+import StreamingReply, { createStreamingStore } from "./StreamingReply.jsx";
 import CitationDrawer from "./CitationDrawer.jsx";
 import Composer, { Examples, MODE_LABELS } from "./Composer.jsx";
 import ChatTranscript from "./ChatTranscript.jsx";
@@ -274,7 +275,8 @@ export default function App() {
   const [liveThinking, setLiveThinking] = useState(null);
   const [drawerCitations, setDrawerCitations] = useState(null);
   const [activeCiteIndex, setActiveCiteIndex] = useState(null);
-  const [streamingText, setStreamingText] = useState("");
+  const [liveStore, setLiveStore] = useState(null);
+  const liveStoreRef = useRef(null);
   // 反馈提交状态："" → submitting → done / error
   const [feedbackStatus, setFeedbackStatus] = useState("");
   // 记忆弹层：打开时才请求，避免每轮都拉一次。
@@ -306,7 +308,7 @@ export default function App() {
   const [pendingMode, setPendingMode] = useState(null);
   const hasConversation = messages.length > 0 || restoring;
   const { streamRef, startTurn, showJump, jumpToEnd, jumpToQuestion, onScroll } =
-    useChatScroll(messages.length, restoring);
+    useChatScroll(messages.length, restoring, loading);
 
   // 先确认登录态；Cookie 无效时后端返回 401，前端展示登录页。
   useEffect(() => {
@@ -719,7 +721,9 @@ export default function App() {
         setThinkingSteps(nextSteps);
       }
     };
-    setStreamingText("");
+    const store = createStreamingStore();
+    liveStoreRef.current = store;
+    setLiveStore(store);
     setLiveThinking(null);
     const streamWithChunk = {
       ...streamOptions,
@@ -727,8 +731,7 @@ export default function App() {
         setLiveThinking((prev) => ({ ...(prev || {}), ...payload }));
       },
       onChunk: (delta) => {
-        if (!delta) return;
-        setStreamingText((prev) => prev + delta);
+        store.push(delta);
       },
     };
 
@@ -755,7 +758,10 @@ export default function App() {
           data = await streamMessage(activeId, message, onNode, streamWithChunk);
         }
       }
-      setStreamingText("");
+      // 用后端返回的完整记录原地替换刚才的流式预览，保持前后端一致。
+      store.dispose();
+      if (liveStoreRef.current === store) liveStoreRef.current = null;
+      setLiveStore(null);
       setSessionId(data.session_id);
       saveSession(data.session_id, data.branch_id);
       setState(data);
@@ -765,7 +771,6 @@ export default function App() {
         setDrawerCitations(null);
         setActiveCiteIndex(null);
       }
-      // 用后端返回的完整记录替换刚才临时显示的消息，保持前后端一致。
       const nextConversation = data.conversation || [];
       setMessages(nextConversation);
       refreshBranchesAndEvents(data.session_id, activeBranchId);
@@ -813,7 +818,9 @@ export default function App() {
       setLoading(false);
       setThinkingSteps([]);
       setLiveThinking(null);
-      setStreamingText("");
+      store.dispose();
+      if (liveStoreRef.current === store) liveStoreRef.current = null;
+      setLiveStore(null);
     }
   }
 
@@ -1511,10 +1518,12 @@ export default function App() {
                                       >
                                         {block.title && (
                                           <div className="respond-block-title">
-                                            {block.title}
+                                            <ReplyInline text={block.title} />
                                           </div>
                                         )}
-                                        <div>{block.content}</div>
+                                        <div>
+                                          <ReplyInline text={block.content} />
+                                        </div>
                                       </div>
                                     ))}
                                   <DeepSearchBody text={item.text} />
@@ -1531,12 +1540,14 @@ export default function App() {
                                       >
                                         {block.title && (
                                           <div className="respond-block-title">
-                                            {block.title}
+                                            <ReplyInline text={block.title} />
                                           </div>
                                         )}
                                         <ul className="respond-block-list">
                                           {block.items.map((sub, sIdx) => (
-                                            <li key={sIdx}>{sub}</li>
+                                            <li key={sIdx}>
+                                              <ReplyInline text={sub} />
+                                            </li>
                                           ))}
                                         </ul>
                                       </div>
@@ -1544,11 +1555,12 @@ export default function App() {
                                   {item.question && (
                                     <div className="respond-question-card">
                                       <div className="respond-question-title">
-                                        需要确认：{item.question.text}
+                                        需要确认：
+                                        <ReplyInline text={item.question.text} />
                                       </div>
                                       {item.question.why && (
                                         <div className="respond-question-why">
-                                          {item.question.why}
+                                          <ReplyInline text={item.question.why} />
                                         </div>
                                       )}
                                     </div>
@@ -1568,7 +1580,7 @@ export default function App() {
                                       >
                                         {block.title && (
                                           <div className="respond-block-title">
-                                            {block.title}
+                                            <ReplyInline text={block.title} />
                                           </div>
                                         )}
                                         {block.items?.length > 0 ? (
@@ -1584,9 +1596,10 @@ export default function App() {
                                             {block.condition ? (
                                               <>
                                                 <span className="respond-condition">
-                                                  {block.condition}：
+                                                  <ReplyInline text={block.condition} />
+                                                  ：
                                                 </span>
-                                                <span>{block.content}</span>
+                                                <ReplyInline text={block.content} />
                                               </>
                                             ) : (
                                               <DeepSearchBody text={block.content} />
@@ -1598,11 +1611,12 @@ export default function App() {
                                   {item.question && (
                                     <div className="respond-question-card">
                                       <div className="respond-question-title">
-                                        需要确认：{item.question.text}
+                                        需要确认：
+                                        <ReplyInline text={item.question.text} />
                                       </div>
                                       {item.question.why && (
                                         <div className="respond-question-why">
-                                          {item.question.why}
+                                          <ReplyInline text={item.question.why} />
                                         </div>
                                       )}
                                     </div>
@@ -1693,11 +1707,7 @@ export default function App() {
                             mode={mode}
                             liveThinking={liveThinking}
                           />
-                          {streamingText && (
-                            <div className="message-bubble">
-                              <DeepSearchBody text={streamingText} />
-                            </div>
-                          )}
+                          {liveStore && <StreamingReply store={liveStore} />}
                         </div>
                       </div>
                     )}

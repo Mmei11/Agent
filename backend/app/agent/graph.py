@@ -542,7 +542,8 @@ def output(state: ConsultationState) -> dict:
                 turn_id=state.turn_id,
             )
 
-        if ext_res is not None and ext_res.text.strip():
+        used_ext_plan = ext_res is not None and bool(ext_res.text.strip())
+        if used_ext_plan:
             ext_fr = build_completed_result(
                 state.collected_facts,
                 state.missing_fields,
@@ -583,9 +584,12 @@ def output(state: ConsultationState) -> dict:
 
         outcome = render(plan)
         model_usage = plan.meta.get("llm_usage") or {}
-        rejected_draft = bool(model_usage.get("model") and outcome.message.status == "error")
+        rejected_draft = bool(
+            outcome.message.status == "error"
+            and (model_usage.get("model") or used_ext_plan)
+        )
         if rejected_draft:
-            # 模型草稿被拦截后只尝试一次本地协议，重新经过完整输出检查。
+            # 模型或外部工具草稿被拦截后只尝试一次本地协议，重新经过完整输出检查。
             # 不重试模型，不把原草稿的文本、blocks 或追问带入最终消息。
             outcome = render(make_plan(use_model=False))
         hook_meta: dict = {}

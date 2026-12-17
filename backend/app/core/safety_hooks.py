@@ -70,9 +70,14 @@ def _output_rail_handler(event: HookEvent) -> HookResult:
         return HookResult(action="pass")
 
     structured = dict(message.final_result or {})
+    source_note = str(structured.get("source_note") or "").strip()
+    rail_text = message.text
+    if source_note and source_note in rail_text:
+        # 来源标题是知识库元数据，不是模型生成正文，避免标题里的“处方”等词误触发内容护栏。
+        rail_text = rail_text.replace(source_note, "来源：见引用资料")
     with span("safety.output", kind="safety") as record:
         output_verdict = check_output(
-            message.text, uses_knowledge=bool(structured.get("source_note"))
+            rail_text, uses_knowledge=bool(structured.get("source_note"))
         )
         record.attributes["output.passed"] = output_verdict.passed
         record.attributes["output.violations"] = len(output_verdict.violations)

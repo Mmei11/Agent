@@ -176,3 +176,60 @@ def test_source_note_is_rendered_and_passes_citation(monkeypatch):
     assert result["final_result"]["status"] == "completed"
     assert "来源：项目归纳的分诊原则（未核实）" in result["final_result"]["source_note"]
     assert "来源：" in result["rendered_text"]
+
+
+def test_output_rail_ignores_knowledge_source_title_metadata():
+    from backend.app.core.contracts import RespondMessage, TurnContext
+    from backend.app.core.hooks import HookEvent
+    from backend.app.core.safety_hooks import _output_rail_handler
+
+    source_note = "来源：非处方药说明书范本（2023年第119号公告）"
+    msg = RespondMessage(
+        mode="health_qa",
+        status="completed",
+        text=(
+            "初步判定：注意休息。\n"
+            f"{source_note}\n"
+            "本系统不提供确诊、处方或用药建议，请咨询专业人员。"
+        ),
+        final_result={
+            "status": "completed",
+            "source_note": source_note,
+            "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+        },
+    )
+    event = HookEvent(
+        stage="post_output",
+        context=TurnContext(session_id="s1", turn_id=1),
+        payload=msg,
+    )
+    result = _output_rail_handler(event)
+    assert result.action == "pass"
+
+
+def test_rejected_external_mcp_reply_falls_back_to_local_protocol(monkeypatch):
+    from backend.app.agent.state import ConsultationState
+    from backend.app.core import tool_loop
+
+    def fake_ext_loop(*args, **kwargs):
+        return tool_loop.ToolLoopResult(
+            text="### 关于用药\n具体请咨询医生。",
+            rounds=1,
+            tool_outcomes=[object()],
+            tool_results={},
+        )
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("MCP_ENABLED", "0")
+    monkeypatch.setattr(tool_loop, "maybe_run_external_mcp_loop", fake_ext_loop)
+    result = graph_module.output(
+        ConsultationState(
+            turn_id=1,
+            skill="default",
+            latest_user_message="去重庆吃辣吃多了，肚子不舒服",
+        )
+    )
+    trace = result["trace"][-1]
+    assert result["final_result"]["status"] == "completed"
+    assert trace["output_passed"] and trace["model_draft_rejected"]
+    assert "关于用药" not in result["rendered_text"]

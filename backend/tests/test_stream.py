@@ -177,16 +177,25 @@ def test_parse_streamed_answer_repairs_unpaired_bold():
         "连续打喷嚏，考虑过敏性鼻炎。\n\n"
         "### 可能原因\n"
         "- 花粉刺激**：春季花粉浓度高。\n"
-        "- 环境变化**：气温波动让鼻腔更敏感。\n\n"
+        "- 环境变化**：气温波动让鼻腔更敏感。\n"
+        "- **温差 10℃**：保留已有的粗体。\n\n"
         "### 建议方案\n"
-        "- 如果出现喘憋：立即前往急诊\n"
-        "- 如果整体平稳：用生理盐水冲洗鼻腔\n"
+        "- 如果出现**喘憋**：立即前往急诊\n"
+        "- 如果整体平稳：**观察 1 天**：记录变化\n"
+        "- 如果出现剧烈腹痛、频繁呕吐、便血或发热**：立即前往急诊\n"
+        "- 如果症状缓解：继续观察**\n"
     )
     plan = parse_streamed_answer(raw)
     assert plan.possible_causes == [
         "**花粉刺激**：春季花粉浓度高。",
         "**环境变化**：气温波动让鼻腔更敏感。",
+        "**温差 10℃**：保留已有的粗体。",
     ]
+    assert plan.advice[0].condition == "如果出现**喘憋**"
+    assert plan.advice[1].content == "**观察 1 天**：记录变化"
+    assert plan.advice[2].condition == "**如果出现剧烈腹痛、频繁呕吐、便血或发热**"
+    assert plan.advice[2].content == "立即前往急诊"
+    assert plan.advice[3].content == "**继续观察**"
 
 
 def test_stream_emits_chunk_events_during_llm_stream(monkeypatch):
@@ -252,3 +261,42 @@ def test_stream_does_not_preview_rejected_advice_split_across_chunks(monkeypatch
     assert "口服测试" not in str(events)
     assert "META" not in str(events)
     assert events[-1]["data"]["final_result"]["status"] == "completed"
+
+
+def test_answer_stream_emits_inside_long_line(monkeypatch):
+    from backend.app.llm.client import LLMResult, use_stream_emitter
+    from backend.app.workflows.health_qa import responder_llm
+
+    long_line = "吃辣后肚子不舒服多半是肠胃受到刺激，先别太紧张，注意观察症状变化。"
+    full = (
+        "### 初步判定\n"
+        f"{long_line}\n"
+        "### 建议方案\n"
+        "- 如果整体平稳：注意休息并补充水分。\n"
+        '<!-- META:{"need_question":false,"question":null,"follow_up_prompts":[],"disposition":"routine"} -->'
+    )
+
+    def fake_chat_stream(messages, **kwargs):
+        on_delta = kwargs["on_delta"]
+        for i in range(0, len(full), 3):
+            on_delta(full[i : i + 3])
+        return LLMResult(full, "test", 1, 1, 1, None)
+
+    monkeypatch.setattr(responder_llm, "chat_stream", fake_chat_stream)
+    chunks: list[str] = []
+    with use_stream_emitter(chunks.append):
+        responder_llm.generate_answer_plan_with_meta({"latest_user_message": "吃辣后肚子不舒服"})
+
+    joined = "".join(chunks)
+    assert long_line in joined
+    assert "META" not in joined and "<!--" not in joined
+    start = joined.index(long_line)
+    end = start + len(long_line)
+    cursor = 0
+    boundaries = 0
+    for chunk in chunks:
+        nxt = cursor + len(chunk)
+        if cursor > start and nxt < end:
+            boundaries += 1
+        cursor = nxt
+    assert boundaries >= 1

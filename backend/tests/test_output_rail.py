@@ -93,3 +93,14 @@ def test_safe_fallback_passes_itself():
 def test_general_rest_advice_is_allowed():
     verdict = check(_text("建议多喝水、规律休息，必要时就诊。"))
     assert verdict.passed
+
+
+def test_oral_rehydration_salt_is_allowed():
+    verdict = check(_text("建议少量多次补充温盐水或口服补液盐，观察尿量变化。"))
+    assert verdict.passed, verdict.violations
+
+
+def test_oral_treatment_advice_is_still_blocked():
+    verdict = check(_text("建议口服治疗，每天两次。"))
+    assert not verdict.passed
+    assert any("药物或处理建议" in item for item in verdict.violations)

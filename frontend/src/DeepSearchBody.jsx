@@ -10,36 +10,38 @@ function cleanResidualMarkup(text) {
 
 // 模型偶尔只输出收尾的 **，如“花粉刺激**：”，补回开头的 ** 再交给行内渲染。
 function repairMalformedBold(text) {
-  return String(text || "").replace(
-    /(^|[\s\-•])([^*\s\-•][^*]{0,40})\*\*(?=[：:])/g,
-    "$1**$2**",
+  return text.replace(
+    /\*\*[^*\n]+\*\*|`[^`\n]+`|(^|[\s\-•])([^*\s\-•][^*\n]{0,40})\*\*(?=[：:]|$)/g,
+    (match, prefix, label) => (label === undefined ? match : `${prefix}**${label}**`),
   );
 }
 
-function renderInlineWithCitations(text, onCiteClick) {
+function renderInlineWithCitations(text, onCiteClick, stripResiduals = true) {
   const withLineBreaks = String(text || "").split(/<br\s*\/?>/gi);
   if (withLineBreaks.length > 1) {
     return withLineBreaks.map((segment, segIdx) => (
       <React.Fragment key={segIdx}>
         {segIdx > 0 && <br />}
-        {renderInlineWithCitations(segment, onCiteClick)}
+        {renderInlineWithCitations(segment, onCiteClick, stripResiduals)}
       </React.Fragment>
     ));
   }
 
-  const cleaned = repairMalformedBold(cleanResidualMarkup(text));
+  const cleaned = repairMalformedBold(
+    stripResiduals ? cleanResidualMarkup(text) : String(text || ""),
+  );
   // 按 [1]、**bold**、*italic* 或 `code` 拆分为行内节点
   const parts = cleaned.split(/(\[\d+\]|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
     const citeMatch = /^\[(\d+)\]$/.exec(part);
-    if (citeMatch) {
+    if (citeMatch && onCiteClick) {
       const num = Number(citeMatch[1]);
       return (
         <button
           key={idx}
           type="button"
           className="ds-cite-badge"
-          onClick={() => onCiteClick?.(num)}
+          onClick={() => onCiteClick(num)}
           title={`查看第 ${num} 篇引用资料`}
         >
           [{num}]
@@ -64,6 +66,10 @@ function renderInlineWithCitations(text, onCiteClick) {
     }
     return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
+}
+
+export function ReplyInline({ text }) {
+  return renderInlineWithCitations(text, undefined, false);
 }
 
 function splitTableCells(line) {
@@ -133,7 +139,7 @@ function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
               ))}
             </tbody>
           </table>
-        </div>
+        </div>,
       );
       continue;
     }
@@ -152,7 +158,7 @@ function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
       nodes.push(
         <blockquote key={key} className="ds-blockquote">
           {renderBlocks(quoteLines, onCiteClick, `${key}-q`)}
-        </blockquote>
+        </blockquote>,
       );
       continue;
     }
@@ -163,7 +169,7 @@ function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
       nodes.push(
         <h3 key={key} className="ds-h1">
           {renderInlineWithCitations(mdHeading[1], onCiteClick)}
-        </h3>
+        </h3>,
       );
       i += 1;
       continue;
@@ -174,7 +180,7 @@ function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
       nodes.push(
         <h3 key={key} className="ds-h1">
           {renderInlineWithCitations(line, onCiteClick)}
-        </h3>
+        </h3>,
       );
       i += 1;
       continue;
@@ -188,7 +194,7 @@ function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
           <span className="ds-bullet-text">
             {renderInlineWithCitations(line.replace(/^[-*•]\s+/, ""), onCiteClick)}
           </span>
-        </div>
+        </div>,
       );
       i += 1;
       continue;
@@ -203,7 +209,7 @@ function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
           <span className="ds-bullet-text">
             {renderInlineWithCitations(orderedMatch[2], onCiteClick)}
           </span>
-        </div>
+        </div>,
       );
       i += 1;
       continue;
@@ -212,7 +218,7 @@ function renderBlocks(lines, onCiteClick, keyPrefix = "b") {
     nodes.push(
       <p key={key} className="ds-p">
         {renderInlineWithCitations(line, onCiteClick)}
-      </p>
+      </p>,
     );
     i += 1;
   }
@@ -229,3 +235,64 @@ export default function DeepSearchBody({ text, onCiteClick }) {
   const lines = String(text || "").split("\n");
   return <div className="ds-body">{renderBlocks(lines, onCiteClick)}</div>;
 }
+
+const StreamingLine = React.memo(function StreamingLine({ line }) {
+  const trimmed = line.trim();
+  if (!trimmed) return <div className="ds-spacer" />;
+  if (/^(-{3,}|\*{3,})$/.test(trimmed)) return <hr className="ds-hr" />;
+  const mdHeading = /^#{1,4}\s*(.+)$/.exec(trimmed);
+  if (mdHeading) {
+    return (
+      <h3 className="ds-h1">{renderInlineWithCitations(mdHeading[1], undefined)}</h3>
+    );
+  }
+  if (/^[一二三四五六七八九十]+、\s*.+/.test(trimmed)) {
+    return <h3 className="ds-h1">{renderInlineWithCitations(trimmed, undefined)}</h3>;
+  }
+  if (/^[-*•]\s+/.test(trimmed)) {
+    return (
+      <div className="ds-bullet">
+        <span className="ds-bullet-dot">•</span>
+        <span className="ds-bullet-text">
+          {renderInlineWithCitations(trimmed.replace(/^[-*•]\s+/, ""), undefined)}
+        </span>
+      </div>
+    );
+  }
+  const orderedMatch = /^(\d+)\.\s+(.+)$/.exec(trimmed);
+  if (orderedMatch) {
+    return (
+      <div className="ds-bullet">
+        <span className="ds-ordered-num">{orderedMatch[1]}.</span>
+        <span className="ds-bullet-text">
+          {renderInlineWithCitations(orderedMatch[2], undefined)}
+        </span>
+      </div>
+    );
+  }
+  if (trimmed.startsWith(">")) {
+    return (
+      <blockquote className="ds-blockquote">
+        <p className="ds-p">
+          {renderInlineWithCitations(trimmed.replace(/^>\s?/, ""), undefined)}
+        </p>
+      </blockquote>
+    );
+  }
+  return <p className="ds-p">{renderInlineWithCitations(trimmed, undefined)}</p>;
+});
+
+/**
+ * 流式预览专用：按行渲染并用 memo 定型已完成的行，
+ * 每次更新只重新计算正在生成的那一行。
+ */
+export const StreamingBody = React.memo(function StreamingBody({ text }) {
+  const lines = String(text || "").split("\n");
+  return (
+    <div className="ds-body ds-body-streaming">
+      {lines.map((line, index) => (
+        <StreamingLine key={index} line={line} />
+      ))}
+    </div>
+  );
+});
