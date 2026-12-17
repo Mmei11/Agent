@@ -13,6 +13,7 @@ import ThinkingTimeline from "./ThinkingTimeline.jsx";
 import DeepSearchBody from "./DeepSearchBody.jsx";
 import CitationDrawer from "./CitationDrawer.jsx";
 import Composer, { Examples, MODE_LABELS } from "./Composer.jsx";
+import ChatTranscript from "./ChatTranscript.jsx";
 import Icon from "./Icon.jsx";
 import sprigUrl from "./sprig.svg";
 import useChatScroll from "./useChatScroll.js";
@@ -301,10 +302,8 @@ export default function App() {
   const modeDialog = useRef(null);
   const [pendingMode, setPendingMode] = useState(null);
   const hasConversation = messages.length > 0 || restoring;
-  const { streamRef, startTurn, showJump, jumpToEnd, onScroll } = useChatScroll(
-    messages.length,
-    restoring,
-  );
+  const { streamRef, startTurn, showJump, jumpToEnd, jumpToQuestion, onScroll } =
+    useChatScroll(messages.length, restoring);
 
   // 先确认登录态；Cookie 无效时后端返回 401，前端展示登录页。
   useEffect(() => {
@@ -1343,13 +1342,12 @@ export default function App() {
                   </div>
                 </div>
 
-                <div
-                  className="chat-stream"
-                  ref={streamRef}
+                <ChatTranscript
+                  messages={messages}
+                  restoring={restoring}
+                  streamRef={streamRef}
                   onScroll={onScroll}
-                  role="log"
-                  aria-live="polite"
-                  aria-relevant="additions text"
+                  onJump={jumpToQuestion}
                 >
                   <div className="chat-turns">
                     {restoring ? (
@@ -1362,18 +1360,10 @@ export default function App() {
                             (item.role === "user" ? "from-user" : "from-agent")
                           }
                           key={index}
+                          data-question-index={item.role === "user" ? index : undefined}
+                          tabIndex={item.role === "user" ? -1 : undefined}
                         >
-                          {item.role !== "user" && (
-                            <div className="agent-avatar">
-                              <BrandLogo size={21} />
-                            </div>
-                          )}
                           <div className="message-content">
-                            {item.role !== "user" && (
-                              <div className="message-label">
-                                Consult<span>/Lab</span>
-                              </div>
-                            )}
                             {item.role === "agent" &&
                               item.mode !== "deep_search" &&
                               thinkingHistory[index] && (
@@ -1686,13 +1676,7 @@ export default function App() {
 
                     {loading && (
                       <div className="message-row from-agent">
-                        <div className="avatar agent-avatar">
-                          <BrandLogo size={18} />
-                        </div>
                         <div className="message-content">
-                          <div className="message-label">
-                            Consult<span>/Lab</span>
-                          </div>
                           <ThinkingTimeline
                             steps={thinkingSteps}
                             isLive={true}
@@ -1708,7 +1692,7 @@ export default function App() {
                       </div>
                     )}
                   </div>
-                </div>
+                </ChatTranscript>
                 <div className="composer-dock">{composer}</div>
               </div>
 

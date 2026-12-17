@@ -28,6 +28,17 @@ export default function useChatScroll(messageCount, restoring) {
     setShowJump(false);
   }
 
+  function jumpToQuestion(index) {
+    const stream = streamRef.current;
+    const question = stream?.querySelector(`[data-question-index="${index}"]`);
+    if (!question) return;
+    position.current = "paused";
+    stream.scrollTop = Math.max(0, question.offsetTop - 16);
+    lastAutoTop.current = stream.scrollTop;
+    setShowJump(stream.scrollHeight - stream.clientHeight - stream.scrollTop > 24);
+    question.focus({ preventScroll: true });
+  }
+
   useLayoutEffect(() => {
     const stream = streamRef.current;
     if (!messageCount || restoring || !stream) {
@@ -56,5 +67,5 @@ export default function useChatScroll(messageCount, restoring) {
     return () => observer.disconnect();
   }, [messageCount, restoring]);
 
-  return { streamRef, startTurn, showJump, jumpToEnd, onScroll };
+  return { streamRef, startTurn, showJump, jumpToEnd, jumpToQuestion, onScroll };
 }

@@ -771,6 +771,7 @@
 .chat-column {
   --chat-width: 808px;
   --gutter: 32px;
+  --question-rail-width: 38px;
 }
 .conversation-header {
   padding: 12px var(--gutter);
@@ -847,15 +848,111 @@
   overscroll-behavior: contain;
   position: relative;
   overflow-anchor: none;
-  border-inline: 1px solid #cbded3;
   scrollbar-width: thin;
   scrollbar-color: #abc8ba transparent;
+}
+.chat-transcript {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.question-index {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  inset-inline-start: max(
+    0px,
+    calc((100% - var(--chat-width)) / 2 - var(--question-rail-width))
+  );
+  width: var(--question-rail-width);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.question-markers {
+  width: 100%;
+  max-height: min(48dvh, calc(100% - 16px));
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+.question-marker {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 17px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+.question-marker:focus-visible {
+  outline-offset: -2px;
+}
+.question-marker span {
+  width: 9px;
+  height: 2px;
+  border-radius: 2px;
+  background: #9db5aa;
+  transition:
+    width 160ms ease,
+    background-color 160ms ease;
+}
+.question-marker[data-distance="3"] span {
+  width: 12px;
+}
+.question-marker[data-distance="2"] span {
+  width: 52%;
+}
+.question-marker[data-distance="1"] span {
+  width: 76%;
+}
+.question-marker[data-distance="0"] span {
+  width: 100%;
+  background: var(--accent);
+}
+.question-preview {
+  position: absolute;
+  inset-inline-start: 100%;
+  inset-block-start: clamp(
+    4px,
+    calc(var(--question-preview-top) - 28px),
+    max(4px, calc(100% - 132px))
+  );
+  width: max-content;
+  max-width: min(350px, calc(100vw - 80px));
+  padding-inline-start: 6px;
+  pointer-events: auto;
+}
+.question-preview p {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f8fcf9;
+  color: var(--ink);
+  box-shadow: 0 8px 24px #154f391a;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.question-preview p span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .chat-turns {
   display: flex;
   flex-direction: column;
-  padding: 26px 24px 32px;
-  gap: 24px;
+  padding: 26px 0 32px max(0px, calc(var(--question-rail-width) + 6px - var(--gutter)));
+  gap: 28px;
 }
 .message-row {
   display: flex;
@@ -865,6 +962,12 @@
 .from-user {
   justify-content: flex-end;
 }
+.from-user:focus {
+  outline: none;
+}
+.from-user:focus .message-bubble {
+  box-shadow: inset 0 0 0 2px #8fbda9;
+}
 .from-user .message-content {
   max-width: 85%;
 }
@@ -873,27 +976,6 @@
 }
 .from-agent .message-content {
   flex: 1;
-}
-.agent-avatar {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 33px;
-  height: 33px;
-  border-radius: 11px;
-  color: white;
-  background: var(--forest);
-}
-.message-label {
-  line-height: 32px;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.4px;
-  margin-bottom: 5px;
-}
-.message-label span {
-  color: #558575;
-  font-weight: 500;
 }
 .message-bubble {
   font-size: 15.5px;
@@ -971,7 +1053,7 @@
   padding: 0 5px;
 }
 .reply-chips {
-  margin: -8px 0 0 45px;
+  margin-top: -8px;
 }
 .reply-chip {
   border: 1px solid #b9dccc;
@@ -1108,6 +1190,7 @@
   }
   .chat-column {
     --gutter: 14px;
+    --question-rail-width: 28px;
   }
   .home-scroll {
     padding: 24px 16px 0;
@@ -1185,30 +1268,14 @@
     padding-inline: 8px;
   }
   .chat-turns {
-    padding: 18px 12px 26px;
-    gap: 18px;
+    padding-block: 18px 26px;
+    gap: 20px;
   }
-  .from-agent {
-    position: relative;
-  }
-  .agent-avatar {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 28px;
-    height: 28px;
-    border-radius: 9px;
-  }
-  .message-label {
-    padding-left: 36px;
-    line-height: 28px;
-    margin-bottom: 10px;
+  .question-marker {
+    height: 24px;
   }
   .message-bubble {
     font-size: 15px;
-  }
-  .reply-chips {
-    margin-left: 0;
   }
   .composer-dock {
     padding-bottom: max(10px, env(safe-area-inset-bottom));
