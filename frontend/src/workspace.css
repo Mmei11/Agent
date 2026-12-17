@@ -837,7 +837,7 @@
   text-overflow: ellipsis;
   max-width: 130px;
 }
-.chat-stream,
+.chat-turns,
 .composer-dock {
   width: min(calc(100% - 2 * var(--gutter)), var(--chat-width));
   margin-inline: auto;
@@ -850,6 +850,7 @@
   overflow-anchor: none;
   scrollbar-width: thin;
   scrollbar-color: #abc8ba transparent;
+  scrollbar-gutter: stable both-edges;
 }
 .chat-transcript {
   position: relative;
