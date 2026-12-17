@@ -19,6 +19,9 @@ import sprigUrl from "./sprig.svg";
 import useChatScroll from "./useChatScroll.js";
 import BrandLogo from "./BrandLogo.jsx";
 
+const USER_QUESTION_START =
+  /^(?:(?:如果|假如|要是|按|按照|根据|就|像|对|对于|以)\s*)?我/;
+
 // 后端 SSE 事件里的节点名 → 用户可读的进度文案。
 const NODE_LABELS = {
   intake: "提取关键信息",
@@ -490,10 +493,17 @@ export default function App() {
   const pendingQuestion = state?.pending_question || null;
   const suggestedReplies = state?.suggested_replies || [];
   const lastAgentMessage = [...messages].reverse().find((m) => m.role === "agent");
-  const followUpPrompts =
+  const savedFollowUps =
     state?.respond_message?.follow_up_prompts ||
     lastAgentMessage?.follow_up_prompts ||
     [];
+  // 历史会话可能还保留省略主语的问法。按钮与实际发送共用同一句。
+  const followUpPrompts = savedFollowUps
+    .map((prompt) => prompt.trim())
+    .filter(Boolean)
+    .map((prompt) =>
+      USER_QUESTION_START.test(prompt) ? prompt : `按我描述的情况，${prompt}`,
+    );
   const phase = isRisk
     ? "风险分流"
     : pendingQuestion || (mode === "health_qa" && !hasResult)

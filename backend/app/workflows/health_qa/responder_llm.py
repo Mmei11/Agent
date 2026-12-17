@@ -19,9 +19,9 @@ from backend.app.prompts import load_prompt
 from backend.app.safety.validators import DIAGNOSIS_PATTERNS, treatment_violation
 
 PROMPT_NAME = "health_qa.respond"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 STREAM_PROMPT_NAME = "health_qa.respond_stream"
-STREAM_PROMPT_VERSION = "v2"
+STREAM_PROMPT_VERSION = "v3"
 
 _META_RE = re.compile(r"<!--\s*META:(.*?)\s*-->", re.DOTALL)
 # 模型偶尔只写收尾的 **（如“花粉刺激**：”），补齐成对的加粗标记。
@@ -79,7 +79,7 @@ class HealthQAAnswerPlan(BaseModel):
     )
     follow_up_prompts: list[str] = Field(
         default_factory=list,
-        description="2 个基于多轮完整上下文的用户视角后续提问胶囊",
+        description="2 条用户可以直接发送的第一人称追问，明确指向当前咨询对象",
     )
     disposition: Literal["routine", "self_care", "urgent", "unknown"] = "routine"
 

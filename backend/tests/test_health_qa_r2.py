@@ -198,7 +198,7 @@ def test_llm_responder_controls_optional_risk_question(monkeypatch):
                 warning="若呕吐加重或出现视物模糊，请立即就医。",
                 need_question=False,
                 question=None,
-                follow_up_prompts=["头痛伴恶心怎么缓解？", "这种情况需要去医院吗？"],
+                follow_up_prompts=["头痛伴恶心怎么缓解？", "我现在这种情况需要去医院吗？"],
                 disposition="routine",
             ),
             LLMResult(
@@ -235,9 +235,35 @@ def test_llm_responder_controls_optional_risk_question(monkeypatch):
     assert plan.question is None
     assert len(plan.meta["possible_causes"]) == 1
     assert "恶心" in plan.assessment
-    assert plan.meta["follow_up_prompts"] == ["头痛伴恶心怎么缓解？", "这种情况需要去医院吗？"]
+    assert plan.meta["follow_up_prompts"] == [
+        "按我描述的情况，头痛伴恶心怎么缓解？",
+        "我现在这种情况需要去医院吗？",
+    ]
     assert len(plan.meta["citations"]) == 1
     assert plan.meta["citations"][0]["title"] == "头痛就诊准备"
+
+
+def test_offline_follow_ups_reference_the_case_when_asking_for_a_child():
+    from backend.app.clinical.case import ClinicalCase
+    from backend.app.skills.registry import load_skill
+    from backend.app.workflows.health_qa.responder import build_answer_first_plan
+
+    plan = build_answer_first_plan(
+        skill_name="pediatric_fever",
+        manifest=load_skill("pediatric_fever").manifest,
+        case=ClinicalCase(chief_complaint="发热", age_months=24),
+        collected_facts={},
+        missing_fields=[],
+        tool_results={},
+        department_intent=False,
+        user_message="我家孩子两岁，发烧了",
+        use_model=False,
+    )
+
+    assert plan.meta["follow_up_prompts"] == [
+        "按我描述的情况，物理降温怎么做更安全？",
+        "按我描述的情况，什么情况需要马上去急诊？",
+    ]
 
 
 def test_r2_skips_intake_and_decision_llm_and_supports_fast_model(monkeypatch):

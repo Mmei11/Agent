@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from backend.app.agent.result import ConsultationResult
@@ -18,6 +19,7 @@ from backend.app.skills.schema import SkillManifest
 from backend.app.workflows.health_qa.policy import select_answer_first_question
 
 LIMITATIONS_TEXT = "本系统不提供确诊、处方或用药建议，请咨询专业人员。"
+_USER_PERSPECTIVE = re.compile(r"^(?:(?:如果|假如|要是|按|按照|根据|就|像|对|对于|以)\s*)?我")
 
 
 def _case_summary(case: ClinicalCase) -> str:
@@ -81,11 +83,16 @@ def _protocol_copy(
     return assessment, possible_causes, advice, ""
 
 
-def _default_follow_up_prompts(manifest: SkillManifest, case: ClinicalCase) -> list[str]:
+def _default_follow_up_prompts(manifest: SkillManifest) -> list[str]:
     guidance = manifest.care_guidance
     if guidance is not None and guidance.follow_up_prompts:
         return list(guidance.follow_up_prompts[:2])
     return ["平时怎么护理缓解？", "什么情况需要去医院？"]
+
+
+def _as_user_question(prompt: str) -> str:
+    # 用用户已描述的情况指代患者，避免把替家人咨询改成自己有症状。
+    return prompt if _USER_PERSPECTIVE.match(prompt) else f"按我描述的情况，{prompt}"
 
 
 def _extract_citations(
@@ -197,7 +204,7 @@ def build_answer_first_plan(
     """构建 R2 回答 Plan：初步判定 + 可能原因 + 建议方案 + 安全提示 + 潜在风险可选问题。"""
     summary = _case_summary(case)
     assessment, possible_causes, advice, warning = _protocol_copy(manifest, summary)
-    follow_up_prompts = _default_follow_up_prompts(manifest, case)
+    follow_up_prompts = _default_follow_up_prompts(manifest)
     chosen_question = question
     chosen_disposition = disposition or "routine"
     llm_usage: dict[str, Any] = {}
@@ -240,12 +247,11 @@ def build_answer_first_plan(
             ]
             warning = llm_plan.warning
             chosen_disposition = llm_plan.disposition or chosen_disposition
-            if llm_plan.follow_up_prompts:
-                follow_up_prompts = [
-                    str(item).strip()
-                    for item in llm_plan.follow_up_prompts
-                    if str(item).strip()
-                ][:2]
+            model_prompts = [
+                item.strip() for item in llm_plan.follow_up_prompts if item.strip()
+            ]
+            if model_prompts:
+                follow_up_prompts = model_prompts[:2]
 
             if pending_question:
                 chosen_question = dict(pending_question)
@@ -327,7 +333,11 @@ def build_answer_first_plan(
         meta={
             "status": "completed",
             "possible_causes": possible_causes,
-            "follow_up_prompts": follow_up_prompts,
+            "follow_up_prompts": [
+                _as_user_question(prompt.strip())
+                for prompt in follow_up_prompts
+                if prompt.strip()
+            ],
             "citations": citations,
             "department": dept_name,
             "department_text": dept_text,
