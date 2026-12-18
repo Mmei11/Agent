@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import html
 import re
 
+from backend.app.context.budget import EVIDENCE_SNIPPET_CHARS
 from backend.app.tools.catalog import DEFAULT_CATALOG
 from backend.app.tools.external_summaries import (
     markdown_text,
@@ -18,7 +19,7 @@ from backend.app.tools.external_summaries import (
 from backend.app.tools.registry import call_tool
 from backend.app.workflows.deep_search.planner import SearchPlan
 
-_PMID_RE = re.compile(r"\bPMID\s*[:：]?\s*(\d{6,9})\b", re.IGNORECASE)
+_PMID_RE = re.compile(r"\bPMID\s*[:：]?\*{0,2}\s*(\d{6,9})\b", re.IGNORECASE)
 _DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s，。；、)）\"'\\]+)")
 _NCT_RE = re.compile(r"\b(NCT\d{8})\b", re.IGNORECASE)
 
@@ -79,8 +80,8 @@ def _extract_pubmed_evidences(raw_text: str) -> list[EvidenceItem]:
     if not raw_text.strip():
         return items
 
-    # 先按编号条目（1. xxx / 2. xxx）切分；跳过容器级标题如 "## PubMed Search Results" / "Summaries"
-    blocks = re.split(r"\n(?=\d+\.\s+)", raw_text.strip())
+    # 兼容两种输出：编号列表（1. xxx）与 Markdown 标题（#### xxx）。
+    blocks = re.split(r"\n(?=(?:\d+\.\s+|#{2,6}\s+))", raw_text.strip())
     for block in blocks:
         lines = [line.strip() for line in block.splitlines() if line.strip()]
         if not lines:
@@ -94,7 +95,7 @@ def _extract_pubmed_evidences(raw_text: str) -> list[EvidenceItem]:
         dois = [f"DOI:{m}" for m in _DOI_RE.findall(block)]
         identifiers = [*dict.fromkeys([*pmids, *dois])]
         body = " ".join(lines[1:]) if len(lines) > 1 else block
-        snippet = clean_evidence_text(body)[:320]
+        snippet = clean_evidence_text(body)[:EVIDENCE_SNIPPET_CHARS]
         items.append(
             EvidenceItem(
                 source="PubMed",
@@ -103,7 +104,7 @@ def _extract_pubmed_evidences(raw_text: str) -> list[EvidenceItem]:
                 identifiers=identifiers,
             )
         )
-        if len(items) >= 4:
+        if len(items) >= 5:
             break
     return items
 
@@ -137,7 +138,7 @@ def _run_single_source(
                 EvidenceItem(
                     source=clean_evidence_title(src.get("title") or "本地权威指南"),
                     title=clean_evidence_title(short_title),
-                    snippet=clean_evidence_text(str(hit.get("content") or ""))[:320],
+                    snippet=clean_evidence_text(str(hit.get("content") or ""))[:EVIDENCE_SNIPPET_CHARS],
                     identifiers=[],
                     url=str(src.get("url") or ""),
                 )
@@ -153,7 +154,7 @@ def _run_single_source(
         elif DEFAULT_CATALOG.get("pubmed_search_articles") is not None:
             outcome = call_tool(
                 "pubmed_search_articles",
-                {"query": plan.english_query, "maxResults": 3, "summaryCount": 3},
+                {"query": plan.english_query, "maxResults": 5, "summaryCount": 5},
             )
             tool_name = "pubmed_search_articles"
         else:
@@ -194,7 +195,7 @@ def _run_single_source(
                 EvidenceItem(
                     source="ClinicalTrials.gov",
                     title=f"临床试验进展（{plan.nct_id or plan.english_query}）",
-                    snippet=clean_sum[:320],
+                    snippet=clean_sum[:EVIDENCE_SNIPPET_CHARS],
                     identifiers=list(dict.fromkeys(ncts))[:4],
                 )
             ]
@@ -211,16 +212,24 @@ def _run_single_source(
     if source == "medlineplus":
         if DEFAULT_CATALOG.get("medlineplus_search") is None:
             return "medlineplus_search", None, [], "MedlinePlus 工具未启用"
-        outcome = call_tool("medlineplus_search", {"query": plan.english_query, "limit": 3})
+        query = plan.english_query
+        outcome = call_tool("medlineplus_search", {"query": query, "limit": 5})
+        payload = medlineplus_payload(outcome.data) if outcome.ok else {}
+        if outcome.ok and not (payload.get("results") or payload.get("topics")):
+            short_query = " ".join(query.split()[:3])
+            if short_query and short_query != query:
+                retry = call_tool("medlineplus_search", {"query": short_query, "limit": 5})
+                if retry.ok:
+                    outcome = retry
+                    payload = medlineplus_payload(retry.data)
         if not outcome.ok:
             return "medlineplus_search", None, [], outcome.error or "MedlinePlus 调用失败"
-        payload = medlineplus_payload(outcome.data)
         evidences: list[EvidenceItem] = []
-        for item in (payload.get("results") or payload.get("topics") or [])[:2]:
+        for item in (payload.get("results") or payload.get("topics") or [])[:3]:
             if not isinstance(item, dict):
                 continue
             title = clean_evidence_title(item.get("title") or item.get("name") or "健康主题")
-            snippet = clean_evidence_text(item.get("summary") or item.get("snippet") or "")[:320]
+            snippet = clean_evidence_text(item.get("summary") or item.get("snippet") or "")[:EVIDENCE_SNIPPET_CHARS]
             if title:
                 evidences.append(
                     EvidenceItem(
@@ -254,7 +263,7 @@ def _run_single_source(
                 EvidenceItem(
                     source="openFDA",
                     title=f"FDA 药品说明书摘要（{drug_query}）",
-                    snippet=summary[:320],
+                    snippet=summary[:EVIDENCE_SNIPPET_CHARS],
                     identifiers=[],
                 )
             ]
@@ -291,7 +300,7 @@ def _run_single_source(
                     title=f"{hit['generic_name']}（{'/'.join(hit.get('brand_names') or [])}）"
                     if hit.get("brand_names")
                     else str(hit["generic_name"]),
-                    snippet=clean_evidence_text(snippet)[:340],
+                    snippet=clean_evidence_text(snippet)[:EVIDENCE_SNIPPET_CHARS],
                     identifiers=[],
                 )
             )
@@ -319,7 +328,7 @@ def _run_single_source(
                 EvidenceItem(
                     source=str(hit.get("source") or "全国临床检验操作规程"),
                     title=f"{hit['name']}（{hit['code']} · {hit.get('panel', '')}）",
-                    snippet=clean_evidence_text(snippet)[:340],
+                    snippet=clean_evidence_text(snippet)[:EVIDENCE_SNIPPET_CHARS],
                     identifiers=[],
                 )
             )

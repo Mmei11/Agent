@@ -74,6 +74,14 @@ def test_tool_catalog_exports_openai_tools_with_external_mcp_filter():
         "internal_kb",
     ]
 
+    # 4. external_names 可进一步把外部工具收窄到指定集合
+    narrowed = catalog.openai_tools(
+        allowed_names={"internal_kb"},
+        include_external=True,
+        external_names={"other_external"},
+    )
+    assert [item["function"]["name"] for item in narrowed] == ["internal_kb"]
+
 
 def test_chat_with_tools_parses_native_tool_calls():
     captured_kwargs: list[dict] = []
@@ -397,9 +405,11 @@ def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
         lambda q, plan, out: captured_evidences.extend(out["evidences"])
         or {"status": "completed", "text": "已汇总外部 MCP 资料。", "blocks": [], "citations": []},
     )
-    monkeypatch.setattr(
-        "backend.app.core.tool_loop.run_tool_loop",
-        lambda ctx, msgs, **kw: ToolLoopResult(
+    seen_kwargs: dict = {}
+
+    def fake_loop(ctx, msgs, **kw):
+        seen_kwargs.update(kw)
+        return ToolLoopResult(
             text="无需补充",
             rounds=2,
             tool_outcomes=[
@@ -410,8 +420,9 @@ def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
                     data={"text": "北京协和医院今日呼吸内科有号源"},
                 )
             ],
-        ),
-    )
+        )
+
+    monkeypatch.setattr("backend.app.core.tool_loop.run_tool_loop", fake_loop)
 
     state = ConsultationState(
         session_id="s-ds-ext",
@@ -424,6 +435,13 @@ def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
     assert len(captured_evidences) == 1
     assert captured_evidences[0].source == "external_mcp"
     assert "北京协和医院今日呼吸内科有号源" in captured_evidences[0].snippet
+    from backend.app.context.budget import DEEP_SEARCH_TOOL_RESULT_CHARS
+
+    assert seen_kwargs["max_tokens"] == 256
+    assert seen_kwargs["finalize_on_max_rounds"] is False
+    assert seen_kwargs["tool_result_chars"] == DEEP_SEARCH_TOOL_RESULT_CHARS
+    assert seen_kwargs["spec"].tools == {"ext_mcp_demo_lookup"}
+    assert seen_kwargs["external_names"] == {"ext_mcp_demo_lookup"}
 
 
 def test_deep_search_external_mcp_evidence_is_capped(monkeypatch):
@@ -475,7 +493,7 @@ def test_deep_search_external_mcp_evidence_is_capped(monkeypatch):
             ok=True,
             tool_name=f"ext_tool_{i}",
             scope="external",
-            data={"text": f"证据{i}" + "长" * 1000},
+            data={"text": f"证据{i}" + "长" * (EVIDENCE_SNIPPET_CHARS + 200)},
         )
         for i in range(EXTERNAL_MCP_EVIDENCE_ITEMS + 3)
     ]
@@ -582,6 +600,8 @@ def test_mcp_build_tool_specs_supports_wildcard():
 
 
 def test_tool_result_message_truncated_to_unified_budget():
+    import json
+
     from backend.app.context.budget import TOOL_RESULT_CHARS
     from backend.app.core.tool_executor import ToolExecOutcome
     from backend.app.core.tool_loop import _format_outcome_for_model
@@ -593,5 +613,87 @@ def test_tool_result_message_truncated_to_unified_budget():
         data={"text": "长" * 2000},
     )
     text = _format_outcome_for_model(outcome)
-    assert len(text) == TOOL_RESULT_CHARS
-    assert text.endswith("…")
+    assert len(text) <= TOOL_RESULT_CHARS
+    parsed = json.loads(text)
+    assert parsed["ok"] is True
+    assert parsed["truncated"] is True
+    assert parsed["data"]["text"].endswith("…")
+
+
+def test_supplemental_external_tools_skip_standard_sources_and_time():
+    from backend.app.workflows.deep_search.workflow import (
+        _supplemental_external_tools,
+    )
+
+    class _Item:
+        def __init__(self, name, scope):
+            self.name = name
+            self.scope = scope
+
+    class _Catalog:
+        def all(self):
+            return [
+                _Item("pubmed_search_articles", "external"),
+                _Item("openfda_get_drug_label", "external"),
+                _Item("clinicaltrials_search_studies", "external"),
+                _Item("medlineplus_search", "external"),
+                _Item("get_current_time", "external"),
+                _Item("search_wikipedia", "external"),
+                _Item("query_hospital_department", "external"),
+                _Item("guideline_retrieve", "internal"),
+            ]
+
+    assert _supplemental_external_tools(_Catalog()) == {
+        "search_wikipedia",
+        "query_hospital_department",
+    }
+
+
+def test_tool_loop_skips_forced_finalize_when_disabled():
+    from backend.app.core.contracts import TurnContext
+    from backend.app.core.tool_loop import run_tool_loop
+    from backend.app.llm.client import LLMResult, ToolCallRequest
+
+    catalog = ToolCatalog(
+        [
+            ToolSpec(
+                name="internal_kb",
+                description="查知识库",
+                params_model=_SearchParams,
+                handler=lambda p: {"hits": [p.query]},
+                scope="internal",
+                risk_class="read_only",
+            )
+        ]
+    )
+    calls = []
+
+    def _always_call(messages, *, tools=None, **kwargs):
+        calls.append(tools)
+        return LLMResult(
+            content="",
+            model="qwen-plus",
+            input_tokens=10,
+            output_tokens=5,
+            latency_ms=10,
+            cost_estimate=None,
+            tool_calls=(
+                ToolCallRequest(
+                    id=f"call_{len(calls)}",
+                    name="internal_kb",
+                    arguments={"query": "发烧"},
+                ),
+            ),
+        )
+
+    res = run_tool_loop(
+        TurnContext(session_id="s-no-final", turn_id=1, mode="deep_search"),
+        [{"role": "user", "content": "发烧"}],
+        catalog=catalog,
+        max_rounds=2,
+        finalize_on_max_rounds=False,
+        llm_caller=_always_call,
+    )
+    assert len(calls) == 2
+    assert res.rounds == 2
+    assert res.text == ""

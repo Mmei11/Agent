@@ -10,7 +10,7 @@ from backend.app.workflows.deep_search.executor import EvidenceItem
 from backend.app.workflows.deep_search.planner import SearchPlan
 
 _BRACKET_CITE_RE = re.compile(r"\[(\d+)\]")
-_MAX_CITED_DOCS = 5
+_MAX_CITED_DOCS = 10
 
 
 def _source_tag(item: EvidenceItem) -> str:
@@ -175,7 +175,7 @@ def synthesize_brief(
         "你是专业、自然且有温度的医疗循证助手（深度搜索模式）。请撰写简短干练的中文研究要点。\n"
         "硬性要求：\n"
         "1. **自然切入开头**（1-2句话）：**严禁使用“你好”、“你好呀”、“您好”等固定寒暄开头**，也不要说“基于检索式”等机器腔；请直接针对用户问题给出核心结论或温和共情引入，句式随问题自然变化。\n"
-        "2. **精简干练正文**：总字数控制在 **350-550 字**！只分 **2-3 个小节**（使用 `### 一、...`、`### 二、...`），每节用 `- **重点词**：简短说明` 分点提炼，直击要害，**绝不照抄原文长段**。\n"
+        "2. **充分展开正文**：总字数控制在 **600-1000 字**，分 **3-4 个小节**（使用 `### 一、...`、`### 二、...`、`### 三、...`），每节用 `- **重点词**：说明` 分点提炼，充分覆盖检索到的关键信息与不同来源，不要为省字数过度压缩内容。\n"
         "3. **相关性与严格引用**：下方资料仅作参考。**只有当某条资料与用户问题直接相关时，才在对应句末标注 `[1]`..`[N]`**；如果资料与问题主题无关，**请直接忽略，绝对不要强行引用，也绝对不要输出 `[未直接编号...]`、`[常识]` 等任何中文说明型方括号**！方括号内只能是纯数字或完全不写。\n"
         "4. **禁止文末参考文献**与**安全边界**：不要在正文末尾列参考文献清单；科普药物时聚焦作用机制、常见用途、剂型特点与不良反应警示，不对个人开具具体每日服用次数或用量方案；结尾用一句贴心提醒收尾（不构成确诊或处方，不适及时线下就医）。"
     )
@@ -190,11 +190,11 @@ def synthesize_brief(
             ],
             model=fast_model(),
             on_delta=emitter,
-            max_tokens=750,
+            max_tokens=1600,
             temperature=0.45,
             timeout=45.0,
             prompt_name="deep_search_synthesize",
-            prompt_version="v3",
+            prompt_version="v4",
         )
         summary_text = (res.content or "").strip()
         if not summary_text:

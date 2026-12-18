@@ -64,7 +64,46 @@ def _serialize_tool_calls(calls: tuple[ToolCallRequest, ...]) -> list[dict[str, 
     ]
 
 
-def _format_outcome_for_model(outcome: ToolExecOutcome) -> str:
+def _fit_json_payload(payload: dict[str, Any], max_chars: int) -> str:
+    """超长时仍返回合法 JSON，避免把结果在中途截成模型无法解析的碎片。"""
+    text = json.dumps(payload, ensure_ascii=False, default=str)
+    if len(text) <= max_chars:
+        return text
+    data = payload.get("data")
+    if isinstance(data, dict) and isinstance(data.get("text"), str):
+        raw_text = data["text"]
+        lo, hi = 0, len(raw_text)
+        best: str | None = None
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            candidate_payload = {
+                **payload,
+                "truncated": True,
+                "data": {**data, "text": raw_text[:mid] + "…"},
+            }
+            candidate = json.dumps(candidate_payload, ensure_ascii=False, default=str)
+            if len(candidate) <= max_chars:
+                best = candidate
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if best is not None:
+            return best
+    preview = text[: max(0, max_chars - 80)]
+    while True:
+        candidate = json.dumps(
+            {"ok": payload.get("ok"), "truncated": True, "preview": preview},
+            ensure_ascii=False,
+            default=str,
+        )
+        if len(candidate) <= max_chars or not preview:
+            return candidate
+        preview = preview[: max(0, len(preview) - max(8, len(candidate) - max_chars + 4))]
+
+
+def _format_outcome_for_model(
+    outcome: ToolExecOutcome, *, max_chars: int = TOOL_RESULT_CHARS
+) -> str:
     """把工具执行结果归一化为精简 JSON 文本，控制长度避免撑爆上下文。"""
     if outcome.blocked:
         payload: dict[str, Any] = {
@@ -80,10 +119,7 @@ def _format_outcome_for_model(outcome: ToolExecOutcome) -> str:
             "error": outcome.error or "工具执行失败",
             "error_kind": outcome.error_kind,
         }
-    text = json.dumps(payload, ensure_ascii=False, default=str)
-    if len(text) > TOOL_RESULT_CHARS:
-        return text[: TOOL_RESULT_CHARS - 1] + "…"
-    return text
+    return _fit_json_payload(payload, max_chars)
 
 
 def run_tool_loop(
@@ -94,10 +130,13 @@ def run_tool_loop(
     bus: HookBus | None = None,
     catalog: ToolCatalog = DEFAULT_CATALOG,
     include_external: bool = False,
+    external_names: Any = None,
     max_rounds: int = DEFAULT_MAX_TOOL_ROUNDS,
     model: str | None = None,
     max_tokens: int = 1000,
     temperature: float = 0.2,
+    tool_result_chars: int = TOOL_RESULT_CHARS,
+    finalize_on_max_rounds: bool = True,
     caller: Callable[[str, dict[str, Any]], ToolResult] | None = None,
     llm_caller: Callable[..., LLMResult] = chat_with_tools,
 ) -> ToolLoopResult:
@@ -106,6 +145,7 @@ def run_tool_loop(
     tools = catalog.openai_tools(
         allowed_names=allowed_names,
         include_external=include_external,
+        external_names=external_names,
     )
 
     history: list[dict[str, Any]] = [dict(msg) for msg in messages]
@@ -172,9 +212,21 @@ def run_tool_loop(
                 {
                     "role": "tool",
                     "tool_call_id": call.id,
-                    "content": _format_outcome_for_model(outcome),
+                    "content": _format_outcome_for_model(
+                        outcome, max_chars=tool_result_chars
+                    ),
                 }
             )
+
+    if not finalize_on_max_rounds:
+        return ToolLoopResult(
+            text="",
+            rounds=rounds_used,
+            tool_outcomes=all_outcomes,
+            tool_results=tool_results_map,
+            messages=history,
+            last_llm_result=last_llm,
+        )
 
     # 3. 达到 max_rounds 轮上限仍在调工具：最后做一次不带 tools 的总结收口
     rounds_used += 1

@@ -20,6 +20,9 @@ REFERENCE_RECENT_CHARS = 800
 
 # 工具结果 / 外部证据进入模型上下文前的长度上限（原始结果留在 state）
 TOOL_RESULT_CHARS = 400
-EVIDENCE_SNIPPET_CHARS = 400
-# 每轮外部 MCP 补充证据最多回传多少条给主流程
-EXTERNAL_MCP_EVIDENCE_ITEMS = 5
+# 深度搜索不压缩证据，保留完整片段供综合引用
+EVIDENCE_SNIPPET_CHARS = 1600
+# 深度搜索外部 MCP 循环需要读完整检索结果才能继续调用工具
+DEEP_SEARCH_TOOL_RESULT_CHARS = 1600
+# 每轮外部 MCP 补充证据最多回传多少条给主流程（与前端展示上限一致）
+EXTERNAL_MCP_EVIDENCE_ITEMS = 12

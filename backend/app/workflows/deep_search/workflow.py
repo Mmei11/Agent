@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from backend.app.agent.state import ConsultationState
 from backend.app.context.budget import (
+    DEEP_SEARCH_TOOL_RESULT_CHARS,
     EVIDENCE_SNIPPET_CHARS,
     EXTERNAL_MCP_EVIDENCE_ITEMS,
 )
@@ -11,7 +12,7 @@ from backend.app.core.contracts import Plan, RespondMessage, TurnContext, Workfl
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
 from backend.app.core.respond import respond
-from backend.app.llm.client import emit_thinking_event
+from backend.app.llm.client import emit_thinking_event, fast_model
 from backend.app.observability import current_trace
 from backend.app.workflows.deep_search.executor import execute_search
 from backend.app.workflows.deep_search.hooks import deep_search_post_output_hooks
@@ -31,6 +32,27 @@ _TOOLS = frozenset(
         "clinical_lab_reference",
     }
 )
+
+# 这些工具已由 execute_search 的主检索链路调用；外部 MCP 循环只做补充检索。
+_STANDARD_SOURCE_TOOL_PREFIXES = (
+    "pubmed_",
+    "clinicaltrials_",
+    "medlineplus_",
+    "openfda_",
+)
+_NON_SUPPLEMENTAL_EXTERNAL_TOOLS = frozenset(
+    {"convert_time", "get_current_time", "get_time_ago"}
+)
+
+
+def _supplemental_external_tools(catalog) -> set[str]:
+    return {
+        item.name
+        for item in catalog.all()
+        if item.scope == "external"
+        and item.name not in _NON_SUPPLEMENTAL_EXTERNAL_TOOLS
+        and not item.name.startswith(_STANDARD_SOURCE_TOOL_PREFIXES)
+    }
 
 
 def _render_deep_search_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
@@ -92,9 +114,7 @@ def run_deep_search(state: ConsultationState) -> dict:
     from backend.app.core.feature_flags import native_tool_loop_enabled
     from backend.app.tools.catalog import DEFAULT_CATALOG
 
-    external_names = {
-        item.name for item in DEFAULT_CATALOG.all() if item.scope == "external"
-    }
+    external_names = _supplemental_external_tools(DEFAULT_CATALOG)
     if (
         external_names
         and os.getenv("USE_MODEL", "0") == "1"
@@ -118,13 +138,23 @@ def run_deep_search(state: ConsultationState) -> dict:
                 [
                     {
                         "role": "system",
-                        "content": "你可使用外部 MCP 工具补充医学或就诊信息；若不需要请直接回复“无需外部补充”。",
+                        "content": (
+                            "你只负责判断是否需要调用外部 MCP 工具补充外部资料，"
+                            "不要直接回答用户问题。需要时调用工具；"
+                            "不需要时必须只回复：无需外部补充。"
+                        ),
                     },
                     {"role": "user", "content": query},
                 ],
                 spec=ext_spec,
                 include_external=True,
+                external_names=external_names,
                 max_rounds=2,
+                model=fast_model(),
+                max_tokens=256,
+                temperature=0.0,
+                tool_result_chars=DEEP_SEARCH_TOOL_RESULT_CHARS,
+                finalize_on_max_rounds=False,
             )
             tool_results = dict(search_output.get("tool_results") or {})
             added_evidence = 0

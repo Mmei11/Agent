@@ -202,3 +202,125 @@ def test_sync_citations_returns_empty_when_body_cites_nothing_and_strips_meta_br
     )
     assert synced_text == "优质蛋白打底。"
     assert citations == []
+
+
+def test_extract_pubmed_evidences_parses_markdown_heading_format():
+    from backend.app.workflows.deep_search.executor import _extract_pubmed_evidences
+
+    raw = (
+        "## PubMed Search Results\n"
+        "**Query:** `insomnia sleep maintenance`\n"
+        "**Returned:** 2 of 100\n\n"
+        "### Summaries\n\n"
+        "#### Sleep physiology, pathophysiology, and sleep hygiene.\n"
+        "**PMID:** 36841492\n"
+        "**Authors:** Baranwal N, Yu PK\n"
+        "**DOI:** 10.1016/j.pcad.2023.02.005\n\n"
+        "#### Chronic insomnia and emotional dysregulation.\n"
+        "**PMID:** 38811745\n"
+        "**Authors:** Riemann D\n"
+    )
+    items = _extract_pubmed_evidences(raw)
+    assert [item.title for item in items] == [
+        "Sleep physiology, pathophysiology, and sleep hygiene.",
+        "Chronic insomnia and emotional dysregulation.",
+    ]
+    assert items[0].identifiers == ["PMID:36841492", "DOI:10.1016/j.pcad.2023.02.005"]
+    assert items[1].identifiers == ["PMID:38811745"]
+
+
+def test_medlineplus_retries_with_short_query_when_full_query_empty(monkeypatch):
+    from types import SimpleNamespace
+
+    from backend.app.tools.contract import ToolResult
+    from backend.app.workflows.deep_search import executor
+    from backend.app.workflows.deep_search.planner import SearchPlan
+
+    monkeypatch.setattr(
+        executor,
+        "DEFAULT_CATALOG",
+        SimpleNamespace(get=lambda name: object() if name == "medlineplus_search" else None),
+    )
+    queries: list[str] = []
+
+    def fake_call_tool(name, params):
+        queries.append(params["query"])
+        if len(queries) == 1:
+            return ToolResult(ok=True, name=name, data={"total": 0, "results": []})
+        return ToolResult(
+            ok=True,
+            name=name,
+            data={
+                "total": 1,
+                "results": [
+                    {
+                        "title": "Insomnia",
+                        "snippet": "Trouble falling or staying asleep.",
+                        "url": "https://medlineplus.gov/insomnia.html",
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(executor, "call_tool", fake_call_tool)
+    plan = SearchPlan(
+        chinese_query="夜间醒来",
+        english_query="sleep maintenance insomnia nocturnal awakening daytime somnolence",
+        sources=["medlineplus"],
+    )
+    _, _, evidences, error = executor._run_single_source("medlineplus", plan)
+    assert error is None
+    assert queries == [
+        "sleep maintenance insomnia nocturnal awakening daytime somnolence",
+        "sleep maintenance insomnia",
+    ]
+    assert [item.title for item in evidences] == ["Insomnia"]
+
+
+def test_synthesize_brief_allows_ten_candidates_and_richer_prompt(monkeypatch):
+    from backend.app.llm.client import LLMResult
+    from backend.app.workflows.deep_search import synthesizer
+    from backend.app.workflows.deep_search.executor import EvidenceItem
+    from backend.app.workflows.deep_search.planner import SearchPlan
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setattr(synthesizer, "get_stream_emitter", lambda: (lambda delta: None))
+    captured: dict = {}
+
+    def fake_chat_stream(messages, **kwargs):
+        captured["messages"] = messages
+        captured["kwargs"] = kwargs
+        return LLMResult(
+            content="核心结论见 [10]，补充说明见 [1]。",
+            model="test",
+            input_tokens=10,
+            output_tokens=10,
+            latency_ms=10,
+            cost_estimate=None,
+        )
+
+    monkeypatch.setattr(synthesizer, "chat_stream", fake_chat_stream)
+    evidences = [
+        EvidenceItem(
+            source="PubMed" if i % 2 else "MedlinePlus",
+            title=f"Doc {i}",
+            snippet=f"要点{i}" + "长" * 500,
+            identifiers=[f"PMID:{40000000 + i}"],
+        )
+        for i in range(1, 13)
+    ]
+    plan = SearchPlan(
+        chinese_query="失眠",
+        english_query="insomnia",
+        sources=["pubmed", "medlineplus"],
+    )
+    out = synthesizer.synthesize_brief("失眠怎么办", plan, {"evidences": evidences})
+    assert "[1]" in out["text"] and "[2]" in out["text"]
+    assert [c["title"] for c in out["citations"]] == ["Doc 10", "Doc 1"]
+    user_prompt = captured["messages"][-1]["content"]
+    import re
+
+    assert len(re.findall(r"^\[\d+\]", user_prompt, re.MULTILINE)) == 10
+    assert "长" * 400 in user_prompt
+    assert captured["kwargs"]["max_tokens"] == 1600
+    assert captured["kwargs"]["prompt_version"] == "v4"

@@ -16,7 +16,7 @@ import json
 import logging
 import os
 import threading
-from concurrent.futures import TimeoutError as FutureTimeout
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Callable, Literal
@@ -58,7 +58,7 @@ class MCPServerConfig:
     url: str = ""
     allowed_tools: list[str] = field(default_factory=list)
     timeout_s: float = 8.0
-    start_timeout_s: float = 10.0
+    start_timeout_s: float = 20.0
 
     @classmethod
     def from_dict(cls, payload: dict) -> "MCPServerConfig":
@@ -98,7 +98,7 @@ class MCPServerConfig:
             url=url,
             allowed_tools=[str(item) for item in payload.get("allowed_tools") or []],
             timeout_s=float(payload.get("timeout_s") or 8.0),
-            start_timeout_s=float(payload.get("start_timeout_s") or 10.0),
+            start_timeout_s=float(payload.get("start_timeout_s") or 20.0),
         )
 
 
@@ -405,14 +405,22 @@ def load_external_tools(catalog: ToolCatalog | None = None) -> list[ToolSpec]:
         target = catalog or DEFAULT_CATALOG
         specs: list[ToolSpec] = []
 
-        for config in configs:
+        def _start(config: MCPServerConfig) -> MCPSession | None:
             session = MCPSession(config)
             try:
                 session.start()
             except MCPClientError as exc:
                 logger.warning("跳过 MCP server %s：%s", config.name, exc)
-                continue
+                return None
+            return session
 
+        # 多个远端 server 串行握手会拖慢启动，改为并发启动并按配置顺序注册。
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(configs)))) as pool:
+            sessions = list(pool.map(_start, configs))
+
+        for config, session in zip(configs, sessions):
+            if session is None:
+                continue
             _ACTIVE_SESSIONS.append(session)
             for spec in build_tool_specs(session, config, SUMMARIZERS):
                 try:
