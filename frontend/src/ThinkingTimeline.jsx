@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 export const THINKING_NODE_META = {
   entry_route: "识别问诊模式",
@@ -31,12 +31,19 @@ const TOOL_LABELS = {
   clinical_lab_reference: "检验参考范围核查",
 };
 
+const DEEP_SEARCH_STEPS = [
+  { step: 0, title: "问题分析" },
+  { step: 1, title: "文库搜索" },
+  { step: 2, title: "思路规划" },
+  { step: 3, title: "开始思考" },
+];
+
 function AtomIcon({ spinning = false }) {
   return (
     <svg
-      className={`af-svg-icon ${spinning ? "spinning" : ""}`}
-      width="16"
-      height="16"
+      className={`af-atom-svg ${spinning ? "is-spinning" : ""}`}
+      width="18"
+      height="18"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -52,11 +59,108 @@ function AtomIcon({ spinning = false }) {
   );
 }
 
-function SearchIcon() {
+function SearchSparkIcon({ live = false }) {
   return (
     <svg
-      width="14"
-      height="14"
+      className={`af-search-spark-icon ${live ? "is-live" : ""}`}
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle
+        cx="10.2"
+        cy="12"
+        r="6.2"
+        stroke="currentColor"
+        strokeWidth="2.1"
+      />
+      <path
+        d="m14.8 16.7 5 5"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <path
+        className="af-search-spark"
+        d="M18.6 2.3c.45 2.3 1.3 3.15 3.6 3.6-2.3.45-3.15 1.3-3.6 3.6-.45-2.3-1.3-3.15-3.6-3.6 2.3-.45 3.15-1.3 3.6-3.6Z"
+      />
+    </svg>
+  );
+}
+
+function ChevronRightIcon() {
+  return (
+    <svg
+      className="af-chevron-right-svg"
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M3.4 1.8 8 6l-4.6 4.2"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ChevronDownIcon({ className = "" }) {
+  return (
+    <svg
+      className={className}
+      width="10"
+      height="10"
+      viewBox="0 0 10 10"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M1.5 3.3 5 6.8l3.5-3.5"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function CheckCircleIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle className="af-check-circle" cx="8" cy="8" r="8" />
+      <path
+        d="m4.5 8.1 2.2 2.2 4.8-4.9"
+        stroke="#fff"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SearchLineIcon({ loading = false }) {
+  if (loading) {
+    return <span className="af-spinner af-spinner-muted" aria-hidden="true" />;
+  }
+  return (
+    <svg
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -65,27 +169,33 @@ function SearchIcon() {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <circle cx="11" cy="11" r="7.5" />
+      <circle cx="11" cy="11" r="7.3" />
       <path d="m20 20-3.8-3.8" />
     </svg>
   );
 }
 
-function CapIcon() {
+function ReadLineIcon() {
   return (
     <svg
-      width="14"
-      height="14"
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-      <path d="M6 12v5c3 3 9 3 12 0v-5" />
+      <circle className="af-read-circle" cx="12" cy="12" r="12" />
+      <path
+        d="M12 6.4 4.8 9.7 12 13l7.2-3.3L12 6.4Z"
+        fill="#fff"
+      />
+      <path
+        d="M7.4 11.8v3.1c1.2 1.2 2.8 1.8 4.6 1.8s3.4-.6 4.6-1.8v-3.1"
+        stroke="#fff"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -98,7 +208,7 @@ function LinkIcon() {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="2.2"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -142,12 +252,20 @@ function formatSummary(summary) {
   return parts.join(" · ");
 }
 
+function shortDocSource(doc) {
+  const source = String(doc?.source || "").trim();
+  const tag = String(doc?.tag || "").trim();
+  if (source && source.length <= 14) return source;
+  return tag || source;
+}
+
 /**
  * 思考过程展示组件：
- * - `mode === "deep_search"`：1:1 复刻蚂蚁阿福深度搜索思维链：
- *   - 实时阶段先展开渲染：智能搜索关键词胶囊 -> 检索到 X 篇相关权威内容列表 -> 随后正文流式输出；
- *   - 完成后默认收起为 `已深度思考（用时 Xs）`，可点击随时展开查看。
- * - 其他模式：展示中文进度，完成后可以展开查看步骤和耗时。
+ * - `mode === "deep_search"`：复刻蚂蚁阿福深度搜索思维链：
+ *   - 顶部白色总检索卡片：文献检索中… / 总计检索 N 篇专业文献，引用 M 篇，实时显示四步进度；
+ *   - 下方思考折叠条：思考中... / 已深度思考（用时 X 秒），展开显示检索关键词、文献阅读过程与参考列表；
+ *   - 完成后默认收起，点击总检索卡片打开引用资料抽屉。
+ * - 其他模式：Claude Code 风格思考链，完成后可以展开查看步骤和耗时。
  */
 export default function ThinkingTimeline({
   steps,
@@ -156,18 +274,38 @@ export default function ThinkingTimeline({
   mode = "health_qa",
   searchStats = null,
   liveThinking = null,
+  citedCount = null,
+  onOpenCitations = null,
 }) {
   const [expanded, setExpanded] = useState(false);
   const [showAllDocs, setShowAllDocs] = useState(false);
+  const [showAllQueries, setShowAllQueries] = useState(false);
+  const [stepIndex, setStepIndex] = useState(0);
   const [liveElapsedMs, setLiveElapsedMs] = useState(0);
-  const liveStartedAt = useRef(0);
+  const liveStage = liveThinking?.stage || "";
+
+  useEffect(() => {
+    if (!isLive || mode !== "deep_search") {
+      setStepIndex(0);
+      return undefined;
+    }
+    if (liveStage === "retrieved" || (liveThinking?.retrieved_items || []).length > 0) {
+      setStepIndex(3);
+      return undefined;
+    }
+    setStepIndex(0);
+    const timer = window.setInterval(() => {
+      setStepIndex((prev) => (prev < DEEP_SEARCH_STEPS.length - 1 ? prev + 1 : prev));
+    }, 750);
+    return () => window.clearInterval(timer);
+  }, [isLive, mode, liveStage, liveThinking?.retrieved_items]);
 
   useEffect(() => {
     if (!isLive || mode === "deep_search") return undefined;
-    liveStartedAt.current = Date.now();
+    const startedAt = Date.now();
     setLiveElapsedMs(0);
     const timer = window.setInterval(() => {
-      setLiveElapsedMs(Date.now() - liveStartedAt.current);
+      setLiveElapsedMs(Date.now() - startedAt);
     }, 100);
     return () => window.clearInterval(timer);
   }, [isLive, mode]);
@@ -184,106 +322,242 @@ export default function ThinkingTimeline({
     const retrievedCount = activeData?.retrieved_count ?? retrievedItems.length;
     const stage =
       activeData?.stage || (retrievedItems.length > 0 ? "retrieved" : "searching");
+    const cited =
+      !isLive && searchStats?.cited_count != null
+        ? searchStats.cited_count
+        : !isLive && citedCount != null
+          ? citedCount
+          : 0;
+    const shownRetrieved = retrievedCount || cited;
     const visibleDocs = showAllDocs ? retrievedItems : retrievedItems.slice(0, 4);
+    const visibleQueries = showAllQueries ? queries : queries.slice(0, 4);
+    const moreQueryCount = Math.max(0, queries.length - 4);
     const isOpen = isLive ? true : expanded;
 
-    if (!isLive && !steps?.length && !retrievedItems.length && !queries.length) {
-      return null;
+    const hasData =
+      isLive ||
+      queries.length > 0 ||
+      retrievedItems.length > 0 ||
+      shownRetrieved > 0 ||
+      cited > 0 ||
+      (steps || []).length > 0;
+    if (!hasData) return null;
+
+    const planning = isLive && !liveThinking;
+    const searchDone = !isLive || stage === "retrieved" || retrievedItems.length > 0;
+    const searchLoading = isLive && !searchDone;
+
+    let headerText;
+    if (isLive) {
+      if (planning) headerText = "正在生成研究计划…";
+      else if (stage === "retrieved" && shownRetrieved > 0) {
+        headerText = `总计检索 ${shownRetrieved} 篇专业文献`;
+      } else headerText = "文献检索中…";
+    } else if (shownRetrieved > 0 || cited > 0) {
+      headerText = `总计检索 ${shownRetrieved} 篇专业文献，引用 ${cited} 篇`;
+    } else {
+      headerText = "暂无文献";
     }
 
+    const showHeaderArrow = shownRetrieved > 0 && isLive && stage === "retrieved";
+    const settledSeconds = Math.round(computedTotal / 1000) || 0;
+    const settleLabel = `已深度思考（用时${settledSeconds}秒）`;
+
+    const firstTitle = String(retrievedItems[0]?.title || "").trim();
+    const rawPurpose = String(queries[0] || "").trim();
+    const purpose =
+      rawPurpose.length > 28 ? `${rawPurpose.slice(0, 28)}…` : rawPurpose;
+    const readingDoneText = firstTitle
+      ? `从"${firstTitle}"等${retrievedItems.length}篇文献中 获取关于"${purpose || "当前问题"}"的专业信息`
+      : retrievedItems.length > 0
+        ? `已从 ${retrievedItems.length} 篇专业文献中提取相关信息`
+        : "";
+
+    const searchLineText = planning
+      ? "正在理解问题并规划检索方向…"
+      : searchDone
+        ? "已完成关键词分析与专业文献检索"
+        : "正在检索关键词与专业文献…";
+
+    const headerMain = (
+      <>
+        <SearchSparkIcon live={isLive} />
+        <span className="af-ds-header-text">{headerText}</span>
+        {(showHeaderArrow || (!isLive && shownRetrieved > 0)) && (
+          <span className="af-ds-header-arrow">
+            <ChevronRightIcon />
+          </span>
+        )}
+      </>
+    );
+
     return (
-      <div className={`af-thinking ${isLive ? "is-live" : "is-settled"}`}>
-        {isLive ? (
-          <div className="af-thinking-head">
-            <span className="af-thinking-head-left">
-              <span className="af-atom-wrap">
-                <AtomIcon spinning />
-              </span>
-              <span>
-                {stage === "retrieved"
-                  ? `深度思考中 · 已检索 ${retrievedCount} 篇权威资料…`
-                  : "正在规划检索式并搜索权威文献…"}
-              </span>
-            </span>
+      <div className={`af-ds ${isLive ? "is-live" : "is-settled"}`}>
+        <div className="af-ds-header">
+          {onOpenCitations ? (
+            <button
+              type="button"
+              className="af-ds-header-main is-clickable"
+              onClick={onOpenCitations}
+              title="查看引用资料"
+            >
+              {headerMain}
+            </button>
+          ) : (
+            <div className="af-ds-header-main">{headerMain}</div>
+          )}
+          <div className="af-ds-sub">
+            深度搜索
+            <span>: 基于权威文献与指南的综合分析</span>
           </div>
-        ) : (
+
+          {isLive && (
+            <div className="af-steps">
+              {DEEP_SEARCH_STEPS.map((item, idx) => {
+                const state =
+                  idx < stepIndex
+                    ? "completed"
+                    : idx === stepIndex
+                      ? "active"
+                      : "pending";
+                return (
+                  <div
+                    key={item.step}
+                    className={`af-step is-${state} ${
+                      idx === DEEP_SEARCH_STEPS.length - 1 ? "is-last" : ""
+                    }`}
+                  >
+                    <div className="af-step-circle-wrap">
+                      <span className="af-step-circle">
+                        {state === "completed" ? (
+                          <CheckCircleIcon />
+                        ) : (
+                          <span className={`af-step-ring is-${state}`} />
+                        )}
+                      </span>
+                      <span className="af-step-title">{item.title}</span>
+                    </div>
+                    {idx < DEEP_SEARCH_STEPS.length - 1 && (
+                      <span className="af-step-connector" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div
+          className={`af-think ${isLive ? "is-live" : "is-settled"} ${
+            isOpen ? "is-open" : ""
+          }`}
+        >
           <button
             type="button"
-            className="af-thinking-head af-thinking-btn"
+            className="af-think-toggle"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={isOpen}
           >
-            <span className="af-thinking-head-left">
-              <span className="af-atom-wrap">
-                <AtomIcon />
-              </span>
-              <span>已深度思考{durationLabel ? `（用时 ${durationLabel}）` : ""}</span>
+            <span className="af-think-icon">
+              <AtomIcon spinning={isLive} />
             </span>
-            <span className={`af-chevron ${isOpen ? "open" : ""}`}>▾</span>
+            <span className="af-think-label">
+              {isLive ? "思考中..." : settleLabel}
+            </span>
+            <span className={`af-think-chevron ${isOpen ? "is-open" : ""}`}>
+              <ChevronDownIcon />
+            </span>
           </button>
-        )}
 
-        {isOpen && (queries.length > 0 || retrievedItems.length > 0) && (
-          <div className="af-timeline">
-            {queries.length > 0 && (
-              <div className="af-tl-node">
-                <span className="af-tl-icon af-icon-search">
-                  <SearchIcon />
-                </span>
-                <div className="af-tl-content">
-                  <div className="af-tl-title">
-                    {stage === "searching" && isLive
-                      ? "智能搜索进行中…"
-                      : "智能搜索已完成"}
+          {isOpen && (
+            <div className="af-think-detail">
+              {(queries.length > 0 || isLive) && (
+                <>
+                  <div className="af-process-line">
+                    <span
+                      className={`af-process-icon ${
+                        searchLoading ? "is-loading" : ""
+                      }`}
+                    >
+                      <SearchLineIcon loading={searchLoading} />
+                    </span>
+                    <span className="af-process-text">{searchLineText}</span>
                   </div>
-                  <div className="af-query-pills">
-                    {queries.map((q, qIdx) => (
-                      <span key={qIdx} className="af-query-pill">
-                        {q}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
 
-            {retrievedItems.length > 0 && (
-              <div className="af-tl-node">
-                <span className="af-tl-icon af-icon-cap">
-                  <CapIcon />
-                </span>
-                <div className="af-tl-content">
-                  <div className="af-tl-title">
-                    检索到 {retrievedCount} 篇相关权威内容，
-                    {isLive ? "分析中…" : "已完成交叉提炼"}
-                  </div>
-                  <ul className="af-doc-list">
-                    {visibleDocs.map((doc, dIdx) => (
-                      <li key={dIdx} className="af-doc-item">
-                        <span className="af-doc-link-icon">
-                          <LinkIcon />
+                  {queries.length > 0 && (
+                    <div className="af-keyword-row">
+                      {searchDone && <span className="af-keyword-line" />}
+                      {visibleQueries.map((q, qIdx) => (
+                        <span key={qIdx} className="af-keyword-tag">
+                          {q}
                         </span>
-                        <span className="af-doc-title">{doc.title}</span>
-                        {doc.tag && <span className="af-doc-tag">{doc.tag}</span>}
-                      </li>
-                    ))}
+                      ))}
+                      {!showAllQueries && moreQueryCount > 0 && (
+                        <button
+                          type="button"
+                          className="af-keyword-tag af-keyword-more"
+                          onClick={() => setShowAllQueries(true)}
+                        >
+                          +{moreQueryCount}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {retrievedItems.length > 0 && readingDoneText && (
+                <div className="af-process-line af-reading-line">
+                  <span className="af-process-icon">
+                    <ReadLineIcon />
+                  </span>
+                  <p className="af-process-text af-reading-text">
+                    {readingDoneText}
+                  </p>
+                </div>
+              )}
+
+              {retrievedItems.length > 0 && (
+                <>
+                  <ul className="af-ref-list">
+                    {visibleDocs.map((doc, dIdx) => {
+                      const site = shortDocSource(doc);
+                      return (
+                        <li key={dIdx} className="af-ref-item">
+                          <span className="af-ref-icon">
+                            <LinkIcon />
+                          </span>
+                          <span className="af-ref-title">
+                            {doc.title || "未命名文献"}
+                          </span>
+                          {site && <span className="af-ref-sitename">{site}</span>}
+                        </li>
+                      );
+                    })}
                   </ul>
                   {retrievedItems.length > 4 && (
                     <button
                       type="button"
-                      className="af-expand-docs"
+                      className="af-ref-more"
                       onClick={() => setShowAllDocs((prev) => !prev)}
                     >
-                      {showAllDocs
-                        ? "收起文献列表 ▴"
-                        : `展开全部 ${retrievedItems.length} 篇文献 ▾`}
+                      <span>
+                        {showAllDocs
+                          ? "收起"
+                          : `展开全部${retrievedItems.length}篇文献`}
+                      </span>
+                      <ChevronDownIcon
+                        className={`af-ref-more-arrow ${
+                          showAllDocs ? "is-open" : ""
+                        }`}
+                      />
                     </button>
                   )}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     );
   }

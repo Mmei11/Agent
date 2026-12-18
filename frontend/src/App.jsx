@@ -1441,10 +1441,6 @@ export default function App() {
                                       (index === messages.length - 1
                                         ? state?.task_result?.search_stats
                                         : null);
-                                    const retrieved =
-                                      msgStats?.retrieved_count ?? msgCitations.length;
-                                    const cited =
-                                      msgStats?.cited_count ?? msgCitations.length;
                                     const openDrawer = (citeNum = null) => {
                                       if (!msgCitations.length) return;
                                       setDrawerCitations(msgCitations);
@@ -1452,29 +1448,9 @@ export default function App() {
                                     };
                                     return (
                                       <>
-                                        {msgCitations.length > 0 && (
-                                          <button
-                                            type="button"
-                                            className="ds-summary-bar"
-                                            onClick={() => openDrawer(null)}
-                                          >
-                                            <div className="ds-summary-main">
-                                              <span className="ds-summary-icon">✦</span>
-                                              <span>
-                                                总计检索 <strong>{retrieved}</strong>{" "}
-                                                篇专业资料，引用{" "}
-                                                <strong>{cited}</strong> 篇
-                                              </span>
-                                              <span className="ds-summary-arrow">
-                                                ›
-                                              </span>
-                                            </div>
-                                            <div className="ds-summary-sub">
-                                              深度搜索 · 基于权威文献与指南的综合分析
-                                            </div>
-                                          </button>
-                                        )}
-                                        {(thinkingHistory[index] || msgStats) && (
+                                        {(thinkingHistory[index] ||
+                                          msgStats ||
+                                          msgCitations.length > 0) && (
                                           <ThinkingTimeline
                                             steps={thinkingHistory[index]?.steps || []}
                                             totalMs={
@@ -1483,6 +1459,12 @@ export default function App() {
                                             mode="deep_search"
                                             searchStats={msgStats}
                                             isLive={false}
+                                            citedCount={msgCitations.length}
+                                            onOpenCitations={
+                                              msgCitations.length
+                                                ? () => openDrawer(null)
+                                                : null
+                                            }
                                           />
                                         )}
                                         <DeepSearchBody
