@@ -93,9 +93,9 @@ def test_invited_users_cannot_share_history_or_files(app):
     path = f"/sessions/{sid}"
     assert a.get(path).status_code == 200
     assert b.get("/me/sessions").json() == []
-    for suffix in ("", "/events", "/branches"):
+    for suffix in ("", "/events"):
         assert b.get(path + suffix).status_code == 404
-    for suffix in ("/messages", "/stream", "/feedback", "/branches"):
+    for suffix in ("/messages", "/stream", "/feedback"):
         assert b.post(path + suffix, json={}).status_code == 404
     assert b.delete(path).status_code == 404
     assert b.post("/me/sessions/claim", json={"session_id": sid}).status_code == 404

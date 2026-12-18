@@ -341,7 +341,6 @@ def tool(state: ConsultationState) -> dict:
 
     ctx = TurnContext(
         session_id=state.session_id,
-        branch_id=state.branch_id or "main",
         turn_id=state.turn_id,
         mode=state.entry_mode or "health_qa",
         user_message=state.latest_user_message,
@@ -499,7 +498,6 @@ def output(state: ConsultationState) -> dict:
 
     ctx = TurnContext(
         session_id=state.session_id,
-        branch_id=state.branch_id or "main",
         turn_id=state.turn_id,
         mode=state.entry_mode or "health_qa",
         user_message=state.latest_user_message,

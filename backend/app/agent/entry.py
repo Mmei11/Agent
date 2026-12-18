@@ -115,7 +115,7 @@ def entry_route(state: ConsultationState) -> dict:
             state.session_id, "user_message",
             {"text": message.get("text", state.latest_user_message), "mode": mode,
              "pending_question": None, "attachments_count": len(current_files)},
-            branch_id=state.branch_id or "main", turn_id=turn_id,
+            turn_id=turn_id,
         )
     return result
 
@@ -297,7 +297,6 @@ def task_output(state: ConsultationState) -> dict:
     mode = state.entry_mode or "health_qa"
     ctx = TurnContext(
         session_id=state.session_id,
-        branch_id=state.branch_id or "main",
         turn_id=state.turn_id,
         mode=mode,
         user_message=state.latest_user_message,

@@ -312,9 +312,7 @@ LANGFUSE_HOST=http://127.0.0.1:3000
 
 ### 状态与持久化
 
-主线沿用 `thread_id=session_id`。新分支按父事件定位历史状态，并在单独的 `session_id:branch_id` 线程中继续。分叉后两边的对话、事实、待确认问题、记忆、工具结果与反馈分别保存。允许从子分支继续分叉。删除会话时会清理所有分支的 checkpoint、事件、反馈和历史行。
-
-旧分支缺少独立 checkpoint 时，只能从现有事件恢复可重放内容。此前已经混入主线的历史数据不会被自动改写。关闭事件写入后，新对话轮次没有可用于分叉的事件。
+会话是持久化的最小单位：每个会话固定使用 `thread_id=session_id`，只保留一条顺序追加的 main 事件链（append-only），用于审计与回放。已移除分支功能；删除会话时会一并清理 checkpoint、事件日志、反馈和历史行。`EVENT_LOG_ENABLED=0` 时事件日志跳过写入，不影响主流程。
 
 健康问答最终结果的 `status` 为 `completed`、`risk_route`、`refused` 或 `error`。正常结果会区分已知事实与未知信息，并附带温和的后续可补充方向（`pending_question`）；系统不生成确定诊断、处方或剂量。
 
@@ -494,10 +492,8 @@ trace 默认落 JSONL，也可同时送 Langfuse；采集端对手机号、身�
 | `POST` | `/sessions` | 创建会话；可传 `initial_message` |
 | `POST` | `/sessions/{session_id}/messages` | 向会话发送一轮消息 |
 | `POST` | `/sessions/{session_id}/stream` | SSE 流式处理一轮消息 |
-| `GET` | `/sessions/{session_id}` | 按 `branch_id` 读取持久化状态 |
-| `GET` | `/sessions/{session_id}/events` | 读取 append-only 会话事件链（支持按 `branch_id` 过滤） |
-| `POST` | `/sessions/{session_id}/branch` | 从指定 `parent_event_id` 开启新分支并返回重放状态 |
-| `GET` | `/sessions/{session_id}/branches` | 列出会话全部分支 |
+| `GET` | `/sessions/{session_id}` | 读取会话持久化状态 |
+| `GET` | `/sessions/{session_id}/events` | 读取会话的 append-only main 事件链 |
 | `DELETE` | `/sessions/{session_id}` | 删除会话及其检查点 |
 | `POST` | `/sessions/{session_id}/feedback` | 提交本轮反馈 |
 | `GET` | `/me/sessions` | 当前账号的会话历史 |
@@ -530,14 +526,13 @@ curl -s http://localhost:8081/sessions/SESSION_ID
 curl -X DELETE http://localhost:8081/sessions/SESSION_ID
 ```
 
-响应包含 `session_id`、`branch_id`、`trace_id`、`collected_facts`、`missing_fields`、`asked_questions`、`followup_count`、`suggested_replies`、`risk_flags`、`final_result`、`rendered_text` 和 `conversation`。
+响应包含 `session_id`、`trace_id`、`collected_facts`、`missing_fields`、`asked_questions`、`followup_count`、`suggested_replies`、`risk_flags`、`final_result`、`rendered_text` 和 `conversation`。
 
-普通补充会触发重评估，急诊红旗后的追问进入专用通道。不存在的会话或不属于该会话的分支返回 `404`。同一会话已有一轮运行时，重复发送返回 `409`。
+普通补充会触发重评估，急诊红旗后的追问进入专用通道。不存在的会话返回 `404`。同一会话已有一轮运行时，重复发送返回 `409`。
 
-#### 分支和附件
+#### 事件日志和附件
 
-- 从 `GET /sessions/{id}/events?branch_id=main` 选择父事件。向 `POST /sessions/{id}/branch` 提交 `{"parent_event_id":"事件 ID"}`，保存响应的 `branch.branch_id`。
-- 查询会话、记忆、单条分支事件链时在 URL 传 `?branch_id=分支ID`。发送消息、SSE、反馈时在请求体传 `branch_id`。省略时默认主线，唯独 `/events` 省略时会返回整个会话的事件。
+- `GET /sessions/{id}/events` 返回该会话唯一的顺序事件链，每个事件包含 `event_id`、`parent_event_id`、`turn_id`、`type`、`payload` 和 `created_at`。
 - 上传后在消息中传 `mode` 和 `attachment_ids`。每个文件必须属于当前用户或游客会话，且 `purpose` 必须匹配入口。报告示例为 `{"mode":"report","message":"解读虚构报告","attachment_ids":["图片ID","PDF的ID"]}`。
 - 普通照片、截图和文档可以直接发送，也可以附上想了解的问题。扫描 PDF 与图片需要启用视觉模型，文字版 PDF 可以在离线模式查看文字摘录。每次最多读取 PDF 的前 24 页，其中最多识读 3 页无文字层的页面。
 - 图片和扫描页提取画面及可见文字，文字版 PDF 直接提取文字。模型在同一步结合脱敏后的附件内容、问题和当前入口决定直接回答、引用原文交给当前入口处理，或补问一句。模型未启用或调用失败时，展示可读的附件摘录。
@@ -645,10 +640,10 @@ USE_MODEL=1 uv run python -m eval.baseline --cases eval/cases.jsonl --output eva
 │   │   ├── privacy/        # 数据保留期清理（含事件日志 TTL）
 │   │   ├── feedback/       # 反馈存储与评分旁路
 │   │   ├── llm/            # 模型客户端（含 chat_with_tools）、结构化 Schema、embedding
-│   │   ├── storage/        # SQLite Checkpointer 与 append-only 事件/分支存储（events.py、branches.py）
+│   │   ├── storage/        # SQLite Checkpointer 与 append-only 会话事件日志（events.py、saver.py）
 │   │   └── config.py       # 统一加载 .env
 │   └── tests/              # 单元、API、集成与发布门禁测试
-├── frontend/               # React + Vite 演示界面（四模式、图片缩略图、富文本、分支管理）
+├── frontend/               # React + Vite 演示界面（四模式、图片缩略图、富文本）
 ├── skills/                 # 10 个技能包（default + 9 个专科技能）
 ├── prompts/                # 版本化 system prompt：intake / decision / router / followup / answer / drug
 ├── eval/                   # 33 条案例、探针、红队、judge、压测与评测 runner

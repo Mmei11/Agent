@@ -133,7 +133,6 @@ def run_deep_search(state: ConsultationState) -> dict:
         ext_ctx = TurnContext(
             session_id=state.session_id,
             turn_id=state.turn_id,
-            branch_id=state.branch_id or "main",
             mode="deep_search",
             user_message=raw_query,
             state=state,
@@ -229,7 +228,6 @@ def run_deep_search(state: ConsultationState) -> dict:
     )
     ctx = TurnContext(
         session_id=state.session_id,
-        branch_id=state.branch_id or "main",
         turn_id=state.turn_id,
         mode="deep_search",
         user_message=query,

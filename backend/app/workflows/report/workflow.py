@@ -61,7 +61,6 @@ def run_report(state: ConsultationState) -> dict:
 
     ctx = TurnContext(
         session_id=state.session_id,
-        branch_id=state.branch_id or "main",
         turn_id=state.turn_id,
         mode="report",
         user_message=user_message,

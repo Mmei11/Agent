@@ -589,8 +589,7 @@
 .file-picker,
 .send-button,
 .header-action,
-.jump-button,
-.message-branch-btn {
+.jump-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -826,17 +825,6 @@
   gap: 6px;
   font-size: 13px;
 }
-.branch-pill {
-  min-width: 0;
-  min-height: 33px;
-  border-radius: 10px;
-}
-.branch-pill > span:first-of-type {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 130px;
-}
 .chat-turns,
 .composer-dock {
   width: min(calc(100% - 2 * var(--gutter)), var(--chat-width));
@@ -1042,16 +1030,6 @@
 .message-image-thumb {
   min-width: 52px;
   min-height: 52px;
-}
-.message-branch-bar {
-  margin-top: 5px;
-}
-.message-branch-btn {
-  font-weight: 400;
-  font-size: 12px;
-  gap: 4px;
-  min-height: 26px;
-  padding: 0 5px;
 }
 .reply-chips {
   margin-top: -8px;
@@ -1265,9 +1243,6 @@
   .panel-actions {
     gap: 3px;
   }
-  .branch-pill {
-    padding-inline: 8px;
-  }
   .chat-turns {
     padding-block: 18px 26px;
     gap: 20px;
@@ -1327,19 +1302,6 @@
   .jump-button {
     padding-inline: 9px;
     margin-right: 3px;
-  }
-  .branch-event-main {
-    flex-wrap: wrap;
-  }
-  .branch-event-preview {
-    width: 100%;
-  }
-
-  .memory-backdrop {
-    padding: 12px;
-  }
-  .memory-panel {
-    padding: 16px;
   }
 }
 @media (max-width: 379px) {

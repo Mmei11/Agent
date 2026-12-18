@@ -285,7 +285,6 @@ def intake(state: ConsultationState) -> dict:
                 "pending_question": next_pending,
                 "answered_pending": bool(answered_pending),
             },
-            branch_id=state.branch_id or "main",
             turn_id=turn_id,
         )
 

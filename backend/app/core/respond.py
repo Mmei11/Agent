@@ -196,7 +196,6 @@ def respond(
 
     pending_question_dump = message.question.model_dump() if message.question else None
     if ctx.session_id:
-        branch_id = ctx.branch_id or "main"
         if blocked:
             safe_append_event(
                 ctx.session_id,
@@ -208,7 +207,6 @@ def respond(
                     "reason": block_reason,
                     "rule": block_rule,
                 },
-                branch_id=branch_id,
                 turn_id=ctx.turn_id,
             )
 

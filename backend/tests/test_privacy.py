@@ -155,26 +155,21 @@ def test_retention_dry_run_and_purge():
     assert account_store.sessions_before(retention.cutoff_iso(30)) == []
 
 
-def test_branch_export_and_feedback_are_isolated_across_event_expiry():
+def test_session_export_and_feedback_are_isolated_across_event_expiry():
     from backend.app.storage import events
     from backend.app.feedback import store
 
     register()
     sid = client.post("/sessions", json={"initial_message": "头痛两天"}).json()["session_id"]
     url = f"/sessions/{sid}"
-    anchor = events.list_events(sid)[-1]["event_id"]
-    bid = client.post(f"{url}/branch", json={"parent_event_id": anchor}).json()["branch"]["branch_id"]
-    for branch, rating in [("main", "helpful"), (bid, "unhelpful")]:
-        assert client.post(f"{url}/feedback", json={"branch_id": branch, "rating": rating}).status_code == 200
-    assert client.post(f"{url}/messages", json={"branch_id": bid, "message": "分支独有"}).status_code == 200
+    assert client.post(f"{url}/feedback", json={"rating": "helpful"}).status_code == 200
+    assert events.list_events(sid)
     assert events.purge_expired_events(days=-1, dry_run=False) > 0
-    assert client.get(url, params={"branch_id": bid}).status_code == 200
+    assert client.get(url).status_code == 200
     exported = client.get("/auth/export").json()["sessions"][0]
-    assert {row["rating"] for row in exported["feedback"]} == {"helpful", "unhelpful"}
-    assert "分支独有" not in str(exported["state"])
-    assert exported["branches"][0]["branch_id"] == bid
-    assert "分支独有" in str(exported["branches"][0]["state"])
+    assert {row["rating"] for row in exported["feedback"]} == {"helpful"}
+    assert "branches" not in exported
     assert client.delete(f"/me/sessions/{sid}").status_code == 200
     assert not store.list_for_session(sid)
-    assert not events.list_branches(sid)
-    assert not routes.get_app().get_state({"configurable": {"thread_id": f"{sid}:{bid}"}}).values
+    assert not events.list_events(sid)
+    assert not routes.get_app().get_state({"configurable": {"thread_id": sid}}).values

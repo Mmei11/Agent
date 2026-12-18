@@ -54,8 +54,7 @@ from backend.app.observability import current_trace, start_trace  # 一次请求
 from backend.app.observability.instrument import summarize_node_result  # 节点摘要白名单
 from backend.app.observability.redact import redact_text  # 反馈原因脱敏
 from backend.app.observability.request_trace import RequestTraceMiddleware  # 请求级 trace
-from backend.app.storage import branches as branch_store
-from backend.app.storage import events as event_store  # R4：事件日志与分支
+from backend.app.storage import events as event_store  # R4：append-only 会话事件日志
 from backend.app.storage.saver import DEFAULT_DB_PATH, create_saver  # SQLite saver
 
 logger = logging.getLogger(__name__)
@@ -240,14 +239,6 @@ class SendMessageRequest(BaseModel):
     message: str = ""
     mode: Literal["health_qa", "deep_search", "report", "drug"] = "health_qa"
     attachment_ids: list[str] = Field(default_factory=list)
-    branch_id: str = "main"
-
-
-class CreateBranchRequest(BaseModel):
-    """R4：从指定事件开新分支的请求体。"""
-
-    parent_event_id: str = Field(min_length=1)
-    title: str = Field(default="", max_length=80)
 
 
 class FileUploadResponse(BaseModel):
@@ -263,7 +254,6 @@ class FileUploadResponse(BaseModel):
 class FeedbackRequest(BaseModel):
     """反馈请求：评分 + 可选原因。"""
 
-    branch_id: str = "main"
     rating: Literal["helpful", "unhelpful"]
     reason: str = Field(default="", max_length=200)
 
@@ -304,7 +294,6 @@ class SessionResponse(BaseModel):
     asked_questions 显示追问历史，final_result 显示最终结果。
     """
     session_id: str  # 会话 ID，前端保存用于后续请求
-    branch_id: str = "main"
     trace_id: str = ""  # 本轮请求的观测 id，可用于跳转完整轨迹
     entry_mode: str = "health_qa"
     attachments: list = []
@@ -521,7 +510,7 @@ async def send_message(
     # 同一会话一次只跑一轮，防止两个请求同时改同一份 checkpoint。
     with inflight.session_guard(session_id):
         values = await _run_sync(
-            _run_turn_sync, session_id, message, req.mode, attachments, req.branch_id
+            _run_turn_sync, session_id, message, req.mode, attachments
         )
     return _to_response(session_id, values)
 
@@ -531,10 +520,9 @@ def _run_turn_sync(
     message: str,
     mode: str = "health_qa",
     attachments: list | None = None,
-    branch_id: str = "main",
 ) -> dict:
     """前置检查 + 调图放在同一个线程里，保证用的是同一个 saver 连接。"""
-    config, turn_id = _prepare_turn_sync(session_id, branch_id)
+    config, turn_id = _prepare_turn_sync(session_id)
     graph = get_app()
 
     with start_trace(
@@ -546,13 +534,12 @@ def _run_turn_sync(
                 "session_id": session_id,
                 "entry_mode": mode,
                 "attachments": attachments or [],
-                "branch_id": branch_id or "main",
             },
             config=config,
         )
 
     event_store.record_completed_turn(values)
-    account_store.touch_session_record(session_id, _title_from_values(values) if branch_id == "main" else "")
+    account_store.touch_session_record(session_id, _title_from_values(values))
     return values
 
 
@@ -596,7 +583,7 @@ async def stream_message(
 
     queue: asyncio.Queue = asyncio.Queue()
     try:
-        config, turn_id = await _run_sync(_prepare_turn_sync, session_id, req.branch_id)
+        config, turn_id = await _run_sync(_prepare_turn_sync, session_id)
         task = asyncio.create_task(
             _stream_turn(
                 config,
@@ -607,7 +594,6 @@ async def stream_message(
                 caller_id,
                 req.mode,
                 attachments,
-                req.branch_id,
             )
         )
     except Exception:
@@ -656,7 +642,6 @@ async def _stream_turn(
     caller_id: str,
     mode: str = "health_qa",
     attachments: list | None = None,
-    branch_id: str = "main",
 ):
     """在线程里跑图，把节点事件推回事件循环。
 
@@ -684,7 +669,6 @@ async def _stream_turn(
                     "session_id": session_id,
                     "entry_mode": mode,
                     "attachments": attachments or [],
-                    "branch_id": branch_id or "main",
                 }
                 with (
                     use_stream_emitter(lambda delta: push("chunk", {"delta": delta})),
@@ -712,7 +696,7 @@ async def _stream_turn(
                 state = graph.get_state(config)
                 event_store.record_completed_turn(state.values)
                 account_store.touch_session_record(
-                    session_id, _title_from_values(state.values) if branch_id == "main" else ""
+                    session_id, _title_from_values(state.values)
                 )
                 push("result", _to_response(session_id, state.values).model_dump())
             except Exception:
@@ -740,20 +724,17 @@ def _on_background_done(task: asyncio.Task) -> None:
         logger.warning("stream background task failed: %r", error)
 
 
-def _session_config(session_id: str, branch_id: str = "main") -> dict:
-    try:
-        return branch_store.config_for(get_app(), session_id, branch_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+def _session_config(session_id: str) -> dict:
+    return {"configurable": {"thread_id": session_id}}
 
 
-def _prepare_turn_sync(session_id: str, branch_id: str = "main"):
+def _prepare_turn_sync(session_id: str):
     """校验会话可继续，返回 config 和本轮 turn_id。
 
     同步接口与流式接口共用同一套前置检查，避免两条路径行为不一致。
     """
     graph = get_app()
-    config = _session_config(session_id, branch_id)
+    config = _session_config(session_id)
 
     snapshot = graph.get_state(config)
     if snapshot is None or not snapshot.values:
@@ -770,17 +751,17 @@ def _prepare_turn_sync(session_id: str, branch_id: str = "main"):
     response_model=SessionResponse,
     dependencies=[Depends(rate_limit)],
 )
-async def get_session(session_id: str, branch_id: str = "main"):
+async def get_session(session_id: str):
     """查看会话当前状态，不处理新消息。
 
     前端可以用这个接口刷新页面后恢复会话显示。
     """
-    values = await _run_sync(_read_state_sync, session_id, branch_id)
+    values = await _run_sync(_read_state_sync, session_id)
     return _to_response(session_id, values)
 
 
-def _read_state_sync(session_id: str, branch_id: str = "main") -> dict:
-    config = _session_config(session_id, branch_id)
+def _read_state_sync(session_id: str) -> dict:
+    config = _session_config(session_id)
     return _read_values(get_app(), config)
 
 
@@ -788,69 +769,19 @@ def _read_state_sync(session_id: str, branch_id: str = "main") -> dict:
     "/sessions/{session_id}/events",
     dependencies=[Depends(rate_limit)],
 )
-async def get_session_events(session_id: str, branch_id: str | None = None):
-    """R4：查看会话事件链（指定 branch_id 时返回该分支完整事件链）。"""
-    return await _run_sync(_get_session_events_sync, session_id, branch_id)
+async def get_session_events(session_id: str):
+    """查看会话的 append-only 事件链（每个会话一条 main 事件日志）。"""
+    return await _run_sync(_get_session_events_sync, session_id)
 
 
-def _get_session_events_sync(session_id: str, branch_id: str | None = None) -> dict:
-    events = event_store.list_events(session_id, branch_id=branch_id)
-    branches = event_store.list_branches(session_id)
-    if not events and not branches:
+def _get_session_events_sync(session_id: str) -> dict:
+    events = event_store.list_events(session_id)
+    if not events:
         # 若事件日志为空（例如历史会话或 EVENT_LOG_ENABLED=0），检查 checkpoint 是否存在
         _read_state_sync(session_id)
     return {
         "session_id": session_id,
-        "branch_id": branch_id,
         "events": events,
-        "branches": branches,
-    }
-
-
-@app.post(
-    "/sessions/{session_id}/branch",
-    dependencies=[Depends(rate_limit)],
-)
-async def create_session_branch(session_id: str, req: CreateBranchRequest):
-    """R4：从指定事件节点开新分支，并返回分支详情与重放状态摘要。"""
-    with inflight.session_guard(session_id):
-        return await _run_sync(
-            _create_session_branch_sync, session_id, req.parent_event_id, req.title
-        )
-
-
-def _create_session_branch_sync(
-    session_id: str, parent_event_id: str, title: str = ""
-) -> dict:
-    try:
-        result = event_store.create_branch(session_id, parent_event_id, title)
-        _session_config(session_id, result["branch"]["branch_id"])
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {
-        "session_id": session_id,
-        **result,
-    }
-
-
-@app.get(
-    "/sessions/{session_id}/branches",
-    dependencies=[Depends(rate_limit)],
-)
-async def get_session_branches(session_id: str):
-    """R4：返回会话的所有分支列表。"""
-    return await _run_sync(_get_session_branches_sync, session_id)
-
-
-def _get_session_branches_sync(session_id: str) -> dict:
-    branches = event_store.list_branches(session_id)
-    if not branches:
-        _read_state_sync(session_id)
-    return {
-        "session_id": session_id,
-        "branches": branches,
     }
 
 
@@ -873,8 +804,8 @@ async def delete_session(session_id: str):
 
 
 def _delete_session_sync(session_id: str) -> None:
-    _session_config(session_id)
-    branch_store.delete_session(_current_saver(), session_id)
+    _current_saver().delete_thread(session_id)
+    event_store.delete_session_events(session_id)
     feedback_store.delete_for_sessions([session_id])
 
 
@@ -882,12 +813,12 @@ def _delete_session_sync(session_id: str) -> None:
 async def submit_feedback(session_id: str, req: FeedbackRequest):
     """提交本轮反馈；同一会话同一轮重复提交会覆盖。"""
     return await _run_sync(
-        _save_feedback_sync, session_id, req.rating, req.reason, req.branch_id
+        _save_feedback_sync, session_id, req.rating, req.reason
     )
 
 
-def _save_feedback_sync(session_id: str, rating: str, reason: str, branch_id: str = "main") -> dict:
-    config = _session_config(session_id, branch_id)
+def _save_feedback_sync(session_id: str, rating: str, reason: str) -> dict:
+    config = _session_config(session_id)
     values = _read_values(get_app(), config)
 
     turn_id = int(values.get("turn_id", 0))
@@ -898,7 +829,7 @@ def _save_feedback_sync(session_id: str, rating: str, reason: str, branch_id: st
     safe_reason = redact_text(reason)[:200]
     feedback_store.save(
         FeedbackRecord(
-            session_id=branch_store.thread_id(session_id, branch_id),
+            session_id=session_id,
             turn_id=turn_id,
             rating=rating,
             reason=safe_reason,
@@ -928,7 +859,6 @@ def _to_response(session_id: str, values: dict) -> SessionResponse:
     values = values or {}
     return SessionResponse(
         session_id=session_id,
-        branch_id=values.get("branch_id", "main"),
         trace_id=values.get("trace_id", ""),
         entry_mode=values.get("entry_mode", "health_qa") or "health_qa",
         attachments=values.get("attachments", []),
@@ -1054,21 +984,9 @@ def _export_state(values: dict) -> dict:
 
 def _export_session_sync(row: dict) -> dict:
     sid = row["session_id"]
-    branches = []
-    for branch in event_store.list_branches(sid):
-        bid = branch["branch_id"]
-        if bid == "main":
-            continue
-        # 导出不创建或修改 checkpoint。历史分支可能只剩事件记录。
-        thread_id = branch_store.thread_id(sid, bid)
-        values = get_app().get_state({"configurable": {"thread_id": thread_id}}).values
-        if not values:
-            values = event_store.replay_branch_events(sid, bid)
-        branches.append({**branch, "state": _export_state(values)})
     return {
         "session": row,
         "state": _export_state(_read_state_sync(sid)),
-        "branches": branches,
         "feedback": feedback_store.list_for_session(sid),
     }
 

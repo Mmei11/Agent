@@ -70,7 +70,6 @@ def execute_tool(
 
     hook_traces: list[dict[str, Any]] = []
     hook_errors: list[dict[str, Any]] = []
-    branch_id = ctx.branch_id or "main"
 
     if ctx.session_id:
         safe_append_event(
@@ -81,7 +80,6 @@ def execute_tool(
                 "tool_args": dict(request.tool_args),
                 "scope": scope,
             },
-            branch_id=branch_id,
             turn_id=ctx.turn_id,
         )
 
@@ -102,7 +100,6 @@ def execute_tool(
                         "reason": pre.reason,
                         "rule": pre.rule,
                     },
-                    branch_id=branch_id,
                     turn_id=ctx.turn_id,
                 )
             return ToolExecOutcome(
@@ -184,7 +181,6 @@ def execute_tool(
                         "reason": post.reason,
                         "rule": post.rule,
                     },
-                    branch_id=branch_id,
                     turn_id=ctx.turn_id,
                 )
         elif isinstance(post.payload, ToolExecOutcome):
@@ -205,7 +201,6 @@ def execute_tool(
                 "blocked": outcome.blocked,
                 "data_keys": sorted(outcome.data.keys()) if isinstance(outcome.data, dict) else [],
             },
-            branch_id=branch_id,
             turn_id=ctx.turn_id,
         )
 

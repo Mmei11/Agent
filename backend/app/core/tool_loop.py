@@ -280,7 +280,6 @@ def maybe_run_external_mcp_loop(
     ctx = TurnContext(
         session_id=str(getattr(state, "session_id", "") or ""),
         turn_id=int(getattr(state, "turn_id", 0) or 0),
-        branch_id=str(getattr(state, "branch_id", "") or "main"),
         mode=mode,
         user_message=message,
         state=state,
