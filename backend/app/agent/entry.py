@@ -7,9 +7,12 @@ from backend.app.core.contracts import Plan, TurnContext
 from backend.app.core.hooks import HookBus
 from backend.app.core.respond import respond
 from backend.app.core.safety_hooks import task_post_output_hooks
+from backend.app.files.extractor import extract_attachments
 from backend.app.files.store import attachment_error
 from backend.app.observability import current_trace
+from backend.app.safety.input_rail import inspect
 from backend.app.storage.events import safe_append_event
+from backend.app.workflows.attachments import has_medical_question, use_document_answer
 
 VALID_MODES = {"health_qa", "deep_search", "report", "drug"}
 
@@ -36,23 +39,50 @@ def _task_result(
     }
 
 
-def _attachment_names(attachments: list) -> str:
-    names = [str(item.get("filename") or item.get("kind") or "文件") for item in attachments]
-    return "、".join(names)
-
-
 def entry_route(state: ConsultationState) -> dict:
     result = _route(state)
     mode = result["entry_mode"]
-    if mode != "health_qa":
-        # 健康问答在 intake 中记录，其他工作流不经过该节点。
+    result["attachment_documents"] = None
+    current_files = list(state.attachments or [])
+    previous = state.task_result or {}
+    text = state.latest_user_message.strip()
+    continuing_document = (
+        not current_files
+        and previous.get("task") == mode
+        and previous.get("attachment_reading")
+        and not has_medical_question(text)
+    )
+    prior_files = list(previous.get("attachments") or []) if continuing_document else []
+    files = current_files or prior_files
+    if files and not attachment_error([file.get("kind", "") for file in files]):
+        verdict = inspect(text)
+        # 原话命中健康问答的风险入口时，保留现有分流优先级。
+        if mode == "health_qa" and (verdict.level == "risk" or verdict.is_jailbreak):
+            result["attachment_documents"] = []
+        else:
+            docs = extract_attachments(files)
+            result["attachment_documents"] = docs
+            if continuing_document or use_document_answer(mode, text, docs):
+                question = verdict.redacted_text or "请阅读这些附件"
+                result.update(
+                    latest_user_message=question,
+                    task_status="reading_attachment",
+                    task_result={},
+                    attachments=files,
+                    conversation=[{
+                        "role": "user", "text": question, "mode": mode,
+                        "attachments": current_files,
+                    }],
+                )
+    if mode != "health_qa" or result["task_status"] == "reading_attachment":
+        # 普通健康问答在 intake 中记录，附件解读与其他入口在这里记录。
         turn_id = state.turn_id + 1
         result.update(turn_id=turn_id, pending_question=None, suggested_replies=[])
         message = (result.get("conversation") or [{}])[0]
         safe_append_event(
             state.session_id, "user_message",
             {"text": message.get("text", state.latest_user_message), "mode": mode,
-             "pending_question": None, "attachments_count": len(state.attachments)},
+             "pending_question": None, "attachments_count": len(current_files)},
             branch_id=state.branch_id or "main", turn_id=turn_id,
         )
     return result
@@ -69,7 +99,7 @@ def _route(state: ConsultationState) -> dict:
         return {"entry_mode": mode, "task_status": "", "task_result": {}}
 
     # 切换到非健康问答模式时清空 health_qa 遗留的 pending_question。
-    text = state.latest_user_message.strip()
+    text = state.latest_user_message.strip() or ("请阅读这些附件" if attachments else "")
     scope = current_trace()
     trace_id = scope.trace_id if scope else ""
 
@@ -135,7 +165,7 @@ def _route(state: ConsultationState) -> dict:
         }
 
     kinds = [str(item.get("kind") or "") for item in attachments]
-    error = attachment_error(mode, kinds)
+    error = attachment_error(kinds)
     if error:
         label = "报告解读" if mode == "report" else "药盒识别"
         return {
@@ -179,6 +209,8 @@ def _route(state: ConsultationState) -> dict:
 
 
 def route_entry(state: ConsultationState) -> str:
+    if state.task_status == "reading_attachment":
+        return "attachment_answer"
     if state.task_status == "need_more_info":
         return "task_output"
     if state.entry_mode == "deep_search":
@@ -255,6 +287,8 @@ def task_output(state: ConsultationState) -> dict:
     )
     outcome = respond(ctx, plan, bus=HookBus(task_post_output_hooks()))
     conversation_entry = dict(outcome.conversation_entry)
+    if task_result.get("attachment_reading"):
+        conversation_entry["attachment_reading"] = True
     if task_result.get("citations"):
         conversation_entry["citations"] = list(task_result["citations"])
     if task_result.get("search_stats"):

@@ -13,7 +13,7 @@
 | 项目 | 现状 |
 | --- | --- |
 | 四入口工作流 | `health_qa` 先答后问，`deep_search` 多源检索，`report` 报告解读，`drug` 药盒识别与说明书核对 |
-| 附件 | 前三个入口每轮可混传最多 5 张图片和 1 份 PDF，药盒入口只接收最多 5 张图片 |
+| 附件 | 四个入口每轮均可混传最多 5 张图片和 1 份 PDF。普通附件可做内容解读，医学材料进入相应工作流 |
 | 模型 | Compose 默认主模型 `qwen3.8-max`、快模型 `qwen3.8-flash`、识图模型 `qwen3-vl-plus`。Nightly 使用 `qwen-plus` 和 `qwen-max` |
 | 运行开关 | `GET /health` 返回 `EVENT_LOG_ENABLED` 和 `NATIVE_TOOL_LOOP_ENABLED` 的实际状态 |
 | 后端测试 | `uv run pytest -q`，覆盖 API、图、分支隔离、附件、工具与输出安全。可选数据库测试需要本地 pgvector |
@@ -542,6 +542,7 @@ curl -X DELETE http://localhost:8081/sessions/SESSION_ID
 - 从 `GET /sessions/{id}/events?branch_id=main` 选择父事件。向 `POST /sessions/{id}/branch` 提交 `{"parent_event_id":"事件 ID"}`，保存响应的 `branch.branch_id`。
 - 查询会话、记忆、单条分支事件链时在 URL 传 `?branch_id=分支ID`。发送消息、SSE、反馈时在请求体传 `branch_id`。省略时默认主线，唯独 `/events` 省略时会返回整个会话的事件。
 - 上传后在消息中传 `mode` 和 `attachment_ids`。每个文件必须属于当前用户或游客会话，且 `purpose` 必须匹配入口。报告示例为 `{"mode":"report","message":"解读虚构报告","attachment_ids":["图片ID","PDF的ID"]}`。
+- 普通照片、截图和文档可以直接发送，也可以附上想了解的问题。扫描 PDF 与图片需要启用视觉模型，文字版 PDF 可以在离线模式查看文字摘录。每次最多读取 PDF 的前 24 页，其中最多识读 3 页无文字层的页面。
 
 ---
 

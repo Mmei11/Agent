@@ -52,6 +52,7 @@ from backend.app.core.safety_hooks import health_qa_post_output_hooks
 from backend.app.core.tool_executor import execute_tool
 from backend.app.observability import current_trace, span, traced_node
 from backend.app.skills.context import allowed_tools, skill_for
+from backend.app.workflows.attachments import run_document_answer
 from backend.app.workflows.health_qa.hooks import health_qa_tool_hooks
 from backend.app.workflows.health_qa.policy import (
     SHORT_ANSWER_WORDS,
@@ -710,6 +711,7 @@ def build_graph(checkpointer=None):
     graph.add_node("deep_search", traced_node("deep_search")(deep_search))
     graph.add_node("report", traced_node("report")(report))
     graph.add_node("drug", traced_node("drug")(drug))
+    graph.add_node("attachment_answer", traced_node("attachment_answer")(run_document_answer))
     graph.add_node("task_output", traced_node("task_output")(task_output))
 
     # 连边
@@ -722,6 +724,7 @@ def build_graph(checkpointer=None):
             "deep_search": "deep_search",
             "report": "report",
             "drug": "drug",
+            "attachment_answer": "attachment_answer",
             "task_output": "task_output",
         },
     )
@@ -736,6 +739,7 @@ def build_graph(checkpointer=None):
     graph.add_edge("deep_search", "task_output")
     graph.add_edge("report", "task_output")
     graph.add_edge("drug", "task_output")
+    graph.add_edge("attachment_answer", "task_output")
     graph.add_edge("task_output", END)
 
     return graph.compile(checkpointer=checkpointer)  # 编译图，传入 checkpointer 启用持久化

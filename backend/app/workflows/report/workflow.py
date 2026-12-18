@@ -7,7 +7,7 @@ from backend.app.core.contracts import Plan, RespondMessage, TurnContext, Workfl
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
 from backend.app.core.respond import respond
-from backend.app.files.extractor import extract_attachments
+from backend.app.files.extractor import ATTACHMENT_IMAGE_PROMPT, extract_attachments
 from backend.app.observability import current_trace
 from backend.app.workflows.report.analyzer import (
     build_report_explanation,
@@ -15,12 +15,6 @@ from backend.app.workflows.report.analyzer import (
     extract_report_indicators,
 )
 from backend.app.workflows.report.hooks import report_post_output_hooks
-
-_REPORT_IMAGE_PROMPT = (
-    "请逐行准确提取这张医学检查/检验报告图片中的所有检验项目名称、检测数值、单位及参考范围。"
-    "保持清晰格式（每行一个指标：项目名 数值 单位），不要做诊断解释，若图片模糊无法辨认请回复“无法识别”。"
-)
-
 
 def _render_report_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
     return RespondMessage(
@@ -54,9 +48,12 @@ def run_report(state: ConsultationState) -> dict:
     effective_attachments = list(
         state.attachments or (state.task_result or {}).get("attachments") or []
     )
-    docs = extract_attachments(effective_attachments, image_prompt=_REPORT_IMAGE_PROMPT)
+    docs = state.attachment_documents
+    if docs is None:
+        docs = extract_attachments(effective_attachments, image_prompt=ATTACHMENT_IMAGE_PROMPT)
+    report_texts = [doc.text for doc in docs if doc.content_category == "lab_report"]
     combined_text = "\n\n".join(
-        part for part in [*[d.text for d in docs if d.text], user_message] if part
+        part for part in [*report_texts, user_message] if part
     )
     extracted = extract_report_indicators(combined_text)
     eval_result = evaluate_indicators(extracted.indicators)
@@ -111,7 +108,7 @@ def run_report(state: ConsultationState) -> dict:
         "citations": [],
         "disposition": {"level": brief["disposition"], "department": ""},
         "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
-        "attachments": list(state.attachments or []),
+        "attachments": effective_attachments,
     }
 
     return {

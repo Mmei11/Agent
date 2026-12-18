@@ -144,15 +144,14 @@ def intake(state: ConsultationState) -> dict:
     raw_display_message = verdict.redacted_text
     message = raw_display_message
     if state.attachments:
-        from backend.app.files.extractor import extract_attachment_context
+        from backend.app.files.extractor import extract_attachments, format_attachment_context
 
-        att_ctx = extract_attachment_context(
-            list(state.attachments),
-            image_prompt=(
-                "请准确提取这张医疗图片中的核心文字、检验指标、药名或可见症状描述，"
-                "简明列出关键信息；若无法识别请说明。"
-            ),
-        )
+        docs = state.attachment_documents
+        if docs is None:
+            docs = extract_attachments(list(state.attachments))
+        att_ctx = format_attachment_context([
+            doc for doc in docs if doc.content_category != "general"
+        ])
         if att_ctx:
             message = f"{message}\n\n{att_ctx}".strip()
     meta = {}

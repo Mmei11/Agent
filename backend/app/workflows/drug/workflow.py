@@ -7,7 +7,7 @@ from backend.app.core.contracts import Plan, RespondMessage, TurnContext, Workfl
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
 from backend.app.core.respond import respond
-from backend.app.files.extractor import extract_attachments
+from backend.app.files.extractor import ATTACHMENT_IMAGE_PROMPT, extract_attachments
 from backend.app.observability import current_trace
 from backend.app.workflows.drug.hooks import drug_post_output_hooks
 from backend.app.workflows.drug.recognizer import (
@@ -17,13 +17,6 @@ from backend.app.workflows.drug.recognizer import (
     is_user_confirmation,
     lookup_nmpa_drug,
 )
-
-_DRUG_IMAGE_PROMPT = (
-    "请识别这张药盒图片上的信息，按如下格式输出：\n"
-    "药品名称：<通用名或商品名>\n规格：<如无请写未知>\n国药准字：<如有请提取>\n"
-    "若图片模糊或无法看清药名，请回复“无法识别”。"
-)
-
 
 def _render_drug_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
     return RespondMessage(
@@ -56,12 +49,15 @@ def run_drug(state: ConsultationState) -> dict:
     trace_id = scope.trace_id if scope else ""
     user_message = (state.latest_user_message or "").strip()
 
-    prev_candidate = str((state.task_result or {}).get("pending_candidate") or "")
-    docs = extract_attachments(list(state.attachments or []), image_prompt=_DRUG_IMAGE_PROMPT)
-    query = extract_drug_query(docs, user_message, prev_candidate=prev_candidate)
+    prev_candidate = "" if state.attachments else str((state.task_result or {}).get("pending_candidate") or "")
+    docs = state.attachment_documents
+    if docs is None:
+        docs = extract_attachments(list(state.attachments or []), image_prompt=ATTACHMENT_IMAGE_PROMPT)
+    labels = [doc for doc in docs if doc.content_category == "drug_label"]
+    query = extract_drug_query(labels, user_message, prev_candidate=prev_candidate)
     candidate = lookup_nmpa_drug(query)
 
-    confirmed = is_user_confirmation(user_message) and candidate is not None
+    confirmed = bool(prev_candidate) and is_user_confirmation(user_message) and candidate is not None
     if confirmed:
         result = build_confirmed_label_result(candidate)
     else:

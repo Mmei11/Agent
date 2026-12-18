@@ -60,10 +60,8 @@ class UploadError(ValueError):
     """文件校验失败；message 可以直接给用户看。"""
 
 
-def attachment_error(mode: str, kinds: list[str]) -> str | None:
+def attachment_error(kinds: list[str]) -> str | None:
     """API 与图共用每轮附件规则。图片与 PDF 的配额分别计算。"""
-    if mode == "drug" and any(kind != "image" for kind in kinds):
-        return "药盒识别只接受图片"
     if any(kind not in {"image", "pdf"} for kind in kinds):
         return "只支持图片或 PDF"
     if kinds.count("image") > MAX_IMAGES:

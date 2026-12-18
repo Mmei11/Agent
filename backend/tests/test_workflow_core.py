@@ -388,7 +388,7 @@ def test_health_qa_and_deep_search_extract_attachments(monkeypatch):
     )
     monkeypatch.setattr(
         "backend.app.files.extractor.extract_attachments",
-        lambda attachments, image_prompt: [fake_doc],
+        lambda attachments, **kwargs: [fake_doc],
     )
 
     qa_state = ConsultationState(

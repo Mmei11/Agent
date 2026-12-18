@@ -43,7 +43,7 @@ def _fork_values(graph, session_id: str, branch_id: str) -> dict:
         # 用户消息取 intake 后的状态，工具事件最多包含已完成的调用。
         if snapshot.next == ("decision",) and 0 < values.get("tool_call_count", 0) <= tool_count:
             return dict(values)
-        if snapshot.next in {("risk_check",), ("report",), ("drug",), ("deep_search",)}:
+        if snapshot.next in {("risk_check",), ("report",), ("drug",), ("deep_search",), ("attachment_answer",)}:
             return dict(values)
 
     # 旧版分支只有事件，没有独立 checkpoint。仅恢复可重放的内容，

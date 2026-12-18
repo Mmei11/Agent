@@ -59,15 +59,14 @@ def run_deep_search(state: ConsultationState) -> dict:
     raw_query = (state.latest_user_message or "").strip()
     query = raw_query
     if state.attachments:
-        from backend.app.files.extractor import extract_attachment_context
+        from backend.app.files.extractor import extract_attachments, format_attachment_context
 
-        att_ctx = extract_attachment_context(
-            list(state.attachments),
-            image_prompt=(
-                "请提取这张医疗或文献图片中的关键问题、药品名称、指标异常或核心文字摘要，"
-                "以便用于医学文献检索。"
-            ),
-        )
+        docs = state.attachment_documents
+        if docs is None:
+            docs = extract_attachments(list(state.attachments))
+        att_ctx = format_attachment_context([
+            doc for doc in docs if doc.content_category != "general"
+        ])
         if att_ctx:
             query = f"{raw_query}\n\n{att_ctx}".strip()
 

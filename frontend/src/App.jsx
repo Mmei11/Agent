@@ -25,6 +25,7 @@ const USER_QUESTION_START =
 
 // 后端 SSE 事件里的节点名 → 用户可读的进度文案。
 const NODE_LABELS = {
+  attachment_answer: "整理附件内容",
   intake: "提取关键信息",
   risk_check: "检查安全边界",
   decision: "规划下一步",
@@ -554,27 +555,15 @@ export default function App() {
       return;
     }
 
-    if (mode === "drug") {
-      if (pdfs.length) {
-        setUploadError("药盒识别只接受图片");
-        return;
-      }
-      if (attachments.length + files.length > 5) {
-        setUploadError("药盒图片最多 5 张");
-        return;
-      }
-    } else {
-      // 报告解读 / 健康问答 / 深度搜索：图片最多 5 张 + PDF 最多 1 份，支持混合上传。
-      const existingImages = attachments.filter((item) => item.kind === "image").length;
-      const existingPdfs = attachments.filter((item) => item.kind === "pdf").length;
-      if (existingImages + images.length > 5) {
-        setUploadError("图片最多 5 张");
-        return;
-      }
-      if (existingPdfs + pdfs.length > 1) {
-        setUploadError("PDF 最多 1 份");
-        return;
-      }
+    const existingImages = attachments.filter((item) => item.kind === "image").length;
+    const existingPdfs = attachments.filter((item) => item.kind === "pdf").length;
+    if (existingImages + images.length > 5) {
+      setUploadError("图片最多 5 张");
+      return;
+    }
+    if (existingPdfs + pdfs.length > 1) {
+      setUploadError("PDF 最多 1 份");
+      return;
     }
 
     for (const file of files) {
@@ -627,7 +616,9 @@ export default function App() {
   async function handleSend(raw = input) {
     const needsAttachment = mode === "report" || mode === "drug";
     const mustHaveAttachment = needsAttachment && messages.length === 0;
-    const defaultMessage = MODE_DEFAULTS[mode] || "";
+    const defaultMessage = attachments.length
+      ? "请阅读这些附件"
+      : MODE_DEFAULTS[mode] || "";
     const message = (raw.trim() || defaultMessage).trim();
     if (mustHaveAttachment && !attachments.length) {
       setError("请先上传文件，再发送。");
@@ -1433,7 +1424,10 @@ export default function App() {
                                   : "")
                               }
                             >
-                              {item.role === "agent" && item.mode === "deep_search" ? (
+                              {item.role === "agent" && item.attachment_reading ? (
+                                <DeepSearchBody text={item.text} />
+                              ) : item.role === "agent" &&
+                                item.mode === "deep_search" ? (
                                 <div className="ds-card">
                                   {(() => {
                                     const msgCitations =

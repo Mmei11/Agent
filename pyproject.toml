@@ -36,6 +36,8 @@ dependencies = [
     # FastAPI 接收 multipart 上传（报告/药盒文件）。
     "python-multipart==0.0.33",
     "pypdf>=7.2.0",
+    "pypdfium2>=5.15.1",
+    "pillow>=12.2.0",
     "python-docx>=1.2.0",
 ]
 

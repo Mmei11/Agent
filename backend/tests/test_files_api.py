@@ -129,7 +129,7 @@ def test_report_mixed_limits(images, pdfs, expected):
         assert events[0]["type"] == "user_message"
 
 
-def test_drug_rejects_pdf():
+def test_drug_reports_unreadable_pdf():
     session_id = _session()
     pdf = _upload(session_id, PDF, "a.pdf", "drug").json()["file_id"]
 
@@ -138,7 +138,9 @@ def test_drug_rejects_pdf():
         json={"message": "", "mode": "drug", "attachment_ids": [pdf]},
     )
 
-    assert response.status_code == 400
+    assert response.status_code == 200
+    assert response.json()["task_status"] == "need_more_info"
+    assert "PDF 无法打开" in response.json()["rendered_text"]
 
 
 def test_file_is_owner_scoped():
@@ -228,3 +230,139 @@ def test_upload_body_can_exceed_normal_json_limit():
     response = _upload(session_id, large_png, "large.png", "report")
 
     assert response.status_code == 200
+
+
+def _ordinary_pdf() -> bytes:
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=540, height=540)
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+    })
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 16 Tf 24 480 Td (Community workshop: Bring a notebook.) Tj ET")
+    page[NameObject("/Contents")] = content
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("mode", ["health_qa", "deep_search", "report", "drug"])
+@pytest.mark.parametrize("file_type", ["text_pdf", "photo", "scan"])
+def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_type):
+    import json
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from backend.app.files import extractor
+    from backend.app.workflows import attachments as document_workflow
+
+    if file_type == "text_pdf":
+        monkeypatch.setenv("USE_MODEL", "0")
+        content = _ordinary_pdf()
+        filename = "workshop.pdf"
+        expected = "Bring a notebook."
+    else:
+        monkeypatch.setenv("USE_MODEL", "1")
+        buf = io.BytesIO()
+        scanned = file_type == "scan"
+        with Image.new("RGB", (300, 240), (210, 230, 219)) as image:
+            image.save(buf, format="PDF" if scanned else "PNG")
+        content = buf.getvalue()
+        filename = "workshop.pdf" if scanned else "landscape.png"
+        expected = "社区活动通知" if scanned else "绿色山坡"
+        calls = []
+
+        def fake_vision(**kwargs):
+            parts = kwargs["messages"][-1]["content"]
+            assert any(part["type"] == "image_url" for part in parts)
+            calls.append(parts)
+            payload = {"category": "general", "text": "", "description": "绿色山坡"}
+            if scanned:
+                payload = {"category": "general", "text": "社区活动通知", "description": ""}
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content=json.dumps(payload, ensure_ascii=False)
+            ))])
+
+        monkeypatch.setattr(extractor, "get_client", lambda: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=fake_vision))
+        ))
+
+        def fake_document_chat(messages, **kwargs):
+            documents = json.loads(messages[-1]["content"])["documents"]
+            assert expected in documents[0]["text"] + documents[0]["description"]
+            return SimpleNamespace(content=f"附件内容：{expected}")
+
+        monkeypatch.setattr(document_workflow, "chat", fake_document_chat)
+
+    session_id = _session()
+    uploaded = _upload(session_id, content, filename, mode)
+    assert uploaded.status_code == 200
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"message": "", "mode": mode, "attachment_ids": [uploaded.json()["file_id"]]},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["entry_mode"] == mode
+    assert data["task_status"] == "completed"
+    assert data["task_result"]["attachment_reading"] is True
+    assert data["task_result"]["citations"] == []
+    assert data["pending_question"] is None
+    assert expected in data["rendered_text"]
+    assert data["conversation"][-1]["attachment_reading"] is True
+    assert "无法识别" not in data["rendered_text"]
+    if file_type != "text_pdf":
+        assert len(calls) == 1
+
+
+def test_document_followup_keeps_files_without_reattaching(monkeypatch):
+    monkeypatch.setenv("USE_MODEL", "0")
+    session_id = _session()
+    pdf = _upload(session_id, _ordinary_pdf(), "workshop.pdf", "drug").json()
+    first = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"message": "", "mode": "drug", "attachment_ids": [pdf["file_id"]]},
+    )
+    assert first.json()["task_result"]["attachment_reading"] is True
+
+    second = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"message": "活动要带什么？", "mode": "drug"},
+    )
+    assert second.status_code == 200
+    data = second.json()
+    assert "Bring a notebook." in data["rendered_text"]
+    assert data["conversation"][-2]["attachments"] == []
+    assert data["task_result"]["attachments"][0]["file_id"] == pdf["file_id"]
+
+
+def test_stream_persists_attachment_answer_without_medical_search(monkeypatch):
+    import json
+
+    monkeypatch.setenv("USE_MODEL", "0")
+    session_id = _session()
+    pdf = _upload(session_id, _ordinary_pdf(), "workshop.pdf", "deep_search").json()
+    with client.stream(
+        "POST",
+        f"/sessions/{session_id}/stream",
+        json={"message": "", "mode": "deep_search", "attachment_ids": [pdf["file_id"]]},
+    ) as response:
+        assert response.status_code == 200
+        stream = "".join(response.iter_text())
+    frames = stream.replace("\r\n", "\n").split("\n\n")
+    event = next(frame for frame in frames if "event: result" in frame.splitlines())
+    data = json.loads(next(line[6:] for line in event.splitlines() if line.startswith("data: ")))
+    assert "Bring a notebook." in data["rendered_text"]
+    assert data["task_result"]["citations"] == []
+    restored = client.get(f"/sessions/{session_id}").json()
+    assert restored["conversation"][-1]["attachment_reading"] is True
+    assert restored["rendered_text"] == data["rendered_text"]

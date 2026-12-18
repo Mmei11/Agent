@@ -338,7 +338,7 @@ def _resolve_attachments(
     """校验附件归属、用途与数量，返回可进图的元数据（不含二进制）。"""
     if mode not in ENTRY_MODES:
         raise HTTPException(status_code=400, detail="不支持的任务模式")
-    max_files = file_store.MAX_IMAGES + (0 if mode == "drug" else file_store.MAX_PDFS)
+    max_files = file_store.MAX_IMAGES + file_store.MAX_PDFS
     if len(file_ids) > max_files:
         raise HTTPException(status_code=400, detail=f"最多上传 {max_files} 个文件")
 
@@ -353,7 +353,7 @@ def _resolve_attachments(
             raise HTTPException(status_code=400, detail="附件用途与当前模式不匹配")
         records.append(record)
 
-    error = file_store.attachment_error(mode, [record.kind for record in records])
+    error = file_store.attachment_error([record.kind for record in records])
     if error:
         raise HTTPException(status_code=400, detail=error)
     return [record.public() for record in records]
@@ -526,7 +526,7 @@ async def send_message(
     message = req.message.strip()  # 取消息内容，去首尾空格
     owner_key = _owner_key(user, session_id)
     attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
-    if not message and req.mode in {"health_qa", "deep_search"}:
+    if not message and not attachments and req.mode in {"health_qa", "deep_search"}:
         raise HTTPException(status_code=400, detail="消息不能为空")
     if req.mode in {"report", "drug"} and not attachments and not message:
         raise HTTPException(status_code=400, detail="请先上传文件")
@@ -586,7 +586,7 @@ async def stream_message(
     message = req.message.strip()
     owner_key = _owner_key(user, session_id)
     attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
-    if not message and req.mode in {"health_qa", "deep_search"}:
+    if not message and not attachments and req.mode in {"health_qa", "deep_search"}:
         raise HTTPException(status_code=400, detail="消息不能为空")
     if req.mode in {"report", "drug"} and not attachments and not message:
         raise HTTPException(status_code=400, detail="请先上传文件")

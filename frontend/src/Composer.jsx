@@ -26,8 +26,11 @@ const MODES = {
       ["book", "如何理解临床试验中的相对风险？"],
     ],
   },
-  report: { label: "报告解读", placeholder: "可以补充想了解的指标或问题（选填）…" },
-  drug: { label: "药盒识别", placeholder: "可以补充想了解的药盒信息（选填）…" },
+  report: { label: "报告解读", placeholder: "可以补充想了解的指标或附件内容（选填）…" },
+  drug: {
+    label: "药盒识别",
+    placeholder: "可以补充药品名称或想了解的附件内容（选填）…",
+  },
 };
 
 export const MODE_LABELS = Object.fromEntries(
@@ -70,7 +73,7 @@ function FilePicker({ kind, disabled, onFiles }) {
   const ref = useRef(null);
   const images = kind === "image";
   const pdf = kind === "pdf";
-  const title = images ? "上传图片" : pdf ? "上传 PDF" : "上传报告";
+  const title = images ? "上传图片" : pdf ? "上传 PDF" : "上传附件";
   return (
     <>
       <input
@@ -131,8 +134,7 @@ export default function Composer({
   const needsFile = mode === "drug" || mode === "report";
   const requiresUpload = hero && needsFile && !attachments.length;
   const busy = loading || restoring || uploading;
-  const canSend =
-    !busy && !requiresUpload && (input.trim() || (needsFile && attachments.length));
+  const canSend = !busy && !requiresUpload && (input.trim() || attachments.length);
   const [dragging, setDragging] = useState(false);
 
   useLayoutEffect(() => {
@@ -183,16 +185,8 @@ export default function Composer({
       )}
       {requiresUpload && (
         <div className="upload-panel">
-          <FilePicker
-            kind={mode === "drug" ? "image" : ""}
-            onFiles={onFiles}
-            disabled={busy}
-          />
-          <span>
-            {mode === "drug"
-              ? "拖入或选择药盒照片，最多 5 张"
-              : "可混传 5 张图片和 1 份 PDF"}
-          </span>
+          <FilePicker kind="" onFiles={onFiles} disabled={busy} />
+          <span>可混传 5 张图片和 1 份 PDF</span>
         </div>
       )}
       {attachments.length > 0 && (
@@ -255,9 +249,7 @@ export default function Composer({
         {!requiresUpload && (
           <>
             <FilePicker kind="image" onFiles={onFiles} disabled={busy} />
-            {mode !== "drug" && (
-              <FilePicker kind="pdf" onFiles={onFiles} disabled={busy} />
-            )}
+            <FilePicker kind="pdf" onFiles={onFiles} disabled={busy} />
           </>
         )}
         {uploading && <span role="status">上传中…</span>}

@@ -3,7 +3,10 @@
 import operator
 from typing import Annotated
 
+from langgraph.channels import UntrackedValue
 from pydantic import BaseModel, Field
+
+from backend.app.files.extractor import ExtractedDocument
 
 # trace 只保留最近这么多条，避免 checkpoint 随对话轮次无限膨胀。
 # 评测集最多 4 轮、约 24 条，80 条留有充足余量。
@@ -57,6 +60,8 @@ class ConsultationState(BaseModel):
     entry_mode: str = "health_qa"
     # attachments: 上传文件的元数据，不含二进制；由 API 校验后传入。
     attachments: list = []
+    # 完整的附件提取结果只在本轮节点间传递，不进检查点。
+    attachment_documents: Annotated[list[ExtractedDocument] | None, UntrackedValue] = None
     task_status: str = ""
     task_result: dict = {}
 
