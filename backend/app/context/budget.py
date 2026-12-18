@@ -21,3 +21,5 @@ REFERENCE_RECENT_CHARS = 800
 # 工具结果 / 外部证据进入模型上下文前的长度上限（原始结果留在 state）
 TOOL_RESULT_CHARS = 400
 EVIDENCE_SNIPPET_CHARS = 400
+# 每轮外部 MCP 补充证据最多回传多少条给主流程
+EXTERNAL_MCP_EVIDENCE_ITEMS = 5

@@ -301,6 +301,47 @@ def test_blocked_answer_is_safe():
     assert check(text, uses_knowledge=True).passed
 
 
+def test_emergency_followup_external_loop_only_returns_final_text(monkeypatch):
+    monkeypatch.setenv("USE_MODEL", "1")
+    from backend.app.core import tool_loop as tool_loop_module
+    from backend.app.core.tool_executor import ToolExecOutcome
+    from backend.app.core.tool_loop import ToolLoopResult
+
+    state = make_state("等救护车时该怎么做？")
+    state.active_risk_flags = ["R001"]
+    state.final_result = {
+        "status": "risk_route",
+        "risk_message": "你描述的情况可能需要紧急处理，请立即寻求专业帮助。",
+        "next_step": "请立即联系急救或前往最近医院",
+        "disposition": "emergency",
+        "rule": "R001",
+        "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+    }
+    monkeypatch.setattr(
+        tool_loop_module,
+        "maybe_run_external_mcp_loop",
+        lambda *args, **kwargs: ToolLoopResult(
+            text="请立即拨打 120，保持安静，等待救护车。",
+            rounds=2,
+            tool_outcomes=[
+                ToolExecOutcome(
+                    ok=True,
+                    tool_name="time_tool",
+                    scope="external",
+                    data={"raw": "RAW_TOOL_DATA"},
+                )
+            ],
+            tool_results={"time_tool": {"ok": True, "data": {"raw": "RAW_TOOL_DATA"}}},
+        ),
+    )
+
+    result = answer_module.answer_followup(state)
+
+    assert "120" in result["rendered_text"]
+    assert "RAW_TOOL_DATA" not in str(result)
+    assert "tool_results" not in result
+
+
 def test_followup_after_risk_keeps_risk_result(tmp_path):
     with get_saver(str(tmp_path / "risk-answer.sqlite")) as saver:
         app = build_graph(checkpointer=saver)

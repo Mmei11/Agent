@@ -426,6 +426,79 @@ def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
     assert "北京协和医院今日呼吸内科有号源" in captured_evidences[0].snippet
 
 
+def test_deep_search_external_mcp_evidence_is_capped(monkeypatch):
+    from backend.app.agent.state import ConsultationState
+    from backend.app.context.budget import (
+        EVIDENCE_SNIPPET_CHARS,
+        EXTERNAL_MCP_EVIDENCE_ITEMS,
+    )
+    from backend.app.core.tool_executor import ToolExecOutcome
+    from backend.app.core.tool_loop import ToolLoopResult
+    from backend.app.tools.catalog import ToolCatalog
+    from backend.app.workflows.deep_search import workflow as ds_workflow
+    from backend.app.workflows.deep_search.planner import SearchPlan
+
+    ext_spec = ToolSpec(
+        name="ext_mcp_demo_lookup",
+        description="外部 MCP 示例查询",
+        params_model=_SearchParams,
+        handler=_dummy_handler,
+        scope="external",
+        risk_class="read_only",
+    )
+    monkeypatch.setattr("backend.app.tools.catalog.DEFAULT_CATALOG", ToolCatalog([ext_spec]))
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("NATIVE_TOOL_LOOP_ENABLED", "1")
+    monkeypatch.setattr(
+        ds_workflow,
+        "plan_search",
+        lambda q: SearchPlan(
+            chinese_query="感冒发热",
+            english_query="common cold fever",
+            sources=["pubmed"],
+        ),
+    )
+    monkeypatch.setattr(
+        ds_workflow,
+        "execute_search",
+        lambda plan: {"evidences": [], "tool_results": {}},
+    )
+    captured_evidences: list = []
+    monkeypatch.setattr(
+        ds_workflow,
+        "synthesize_brief",
+        lambda q, plan, out: captured_evidences.extend(out["evidences"])
+        or {"status": "completed", "text": "汇总。", "blocks": [], "citations": []},
+    )
+    outcomes = [
+        ToolExecOutcome(
+            ok=True,
+            tool_name=f"ext_tool_{i}",
+            scope="external",
+            data={"text": f"证据{i}" + "长" * 1000},
+        )
+        for i in range(EXTERNAL_MCP_EVIDENCE_ITEMS + 3)
+    ]
+    monkeypatch.setattr(
+        "backend.app.core.tool_loop.run_tool_loop",
+        lambda ctx, msgs, **kw: ToolLoopResult(text="无需补充", rounds=2, tool_outcomes=outcomes),
+    )
+
+    state = ConsultationState(
+        session_id="s-ds-cap",
+        turn_id=1,
+        entry_mode="deep_search",
+        latest_user_message="发烧去哪家医院",
+    )
+    ds_workflow.run_deep_search(state)
+
+    assert len(captured_evidences) == EXTERNAL_MCP_EVIDENCE_ITEMS
+    assert [item.title for item in captured_evidences] == [
+        f"外部 MCP 工具：ext_tool_{i}" for i in range(EXTERNAL_MCP_EVIDENCE_ITEMS)
+    ]
+    assert all(len(item.snippet) == EVIDENCE_SNIPPET_CHARS for item in captured_evidences)
+
+
 def test_health_qa_first_turn_auto_discovers_external_mcp(monkeypatch):
     from backend.app.agent.opening import general_answer
     from backend.app.agent.state import ConsultationState

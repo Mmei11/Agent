@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from backend.app.agent.state import ConsultationState
-from backend.app.context.budget import EVIDENCE_SNIPPET_CHARS
+from backend.app.context.budget import (
+    EVIDENCE_SNIPPET_CHARS,
+    EXTERNAL_MCP_EVIDENCE_ITEMS,
+)
 from backend.app.core.contracts import Plan, RespondMessage, TurnContext, WorkflowSpec
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
@@ -124,7 +127,10 @@ def run_deep_search(state: ConsultationState) -> dict:
                 max_rounds=2,
             )
             tool_results = dict(search_output.get("tool_results") or {})
+            added_evidence = 0
             for outcome in loop_out.tool_outcomes:
+                if added_evidence >= EXTERNAL_MCP_EVIDENCE_ITEMS:
+                    break
                 if not outcome.ok or not outcome.data:
                     continue
                 tool_results[outcome.tool_name] = outcome.data
@@ -137,6 +143,7 @@ def run_deep_search(state: ConsultationState) -> dict:
                         identifiers=(),
                     )
                 )
+                added_evidence += 1
             search_output = {
                 **search_output,
                 "evidences": all_evidences,
