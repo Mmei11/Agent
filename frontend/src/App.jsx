@@ -337,11 +337,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  // 切换或新建会话时关闭记忆弹层与分支弹层，避免显示上一段会话的内容。
+  // 切换或新建会话时关闭分支弹层，避免显示上一段会话的内容。
   useEffect(() => {
-    setMemoryOpen(false);
-    setMemoryData(null);
-    setMemoryError("");
     setBranchModalOpen(false);
     setPendingBranchEvent(null);
     setBranchError("");
@@ -928,8 +925,6 @@ export default function App() {
       setInput("");
       setError("");
       setUploadError("");
-      setMemoryOpen(false);
-      setMemoryData(null);
     } finally {
       setRestoring(false);
     }
