@@ -56,6 +56,7 @@ class LLMResult:
     latency_ms: int
     cost_estimate: float | None
     tool_calls: tuple[ToolCallRequest, ...] = ()
+    cached_input_tokens: int | None = None
 
 
 class LLMError(RuntimeError):
@@ -194,6 +195,35 @@ def _llm_span_attributes(
     return attributes
 
 
+def _cached_input_tokens(usage) -> int | None:
+    """读取供应商返回的缓存命中输入 token；字段缺失返回 None。"""
+    if usage is None:
+        return None
+    details = (
+        usage.get("prompt_tokens_details")
+        if isinstance(usage, dict)
+        else getattr(usage, "prompt_tokens_details", None)
+    )
+    candidates = []
+    if details is not None:
+        candidates.append(
+            details.get("cached_tokens")
+            if isinstance(details, dict)
+            else getattr(details, "cached_tokens", None)
+        )
+    for name in ("prompt_cache_hit_tokens", "cached_tokens"):
+        candidates.append(
+            usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+        )
+    for value in candidates:
+        if value is not None:
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def _record_usage(record, result: LLMResult) -> None:
     """把用量写进当前 span；拿不到的值不写，避免出现误导性的 null。"""
     record.attributes["gen_ai.response.model"] = result.model
@@ -201,6 +231,8 @@ def _record_usage(record, result: LLMResult) -> None:
         record.attributes["gen_ai.usage.input_tokens"] = result.input_tokens
     if result.output_tokens is not None:
         record.attributes["gen_ai.usage.output_tokens"] = result.output_tokens
+    if result.cached_input_tokens is not None:
+        record.attributes["llm.cached_input_tokens"] = result.cached_input_tokens
     if result.cost_estimate is not None:
         record.attributes["llm.cost_estimate"] = result.cost_estimate
     record.attributes["llm.latency_ms"] = result.latency_ms
@@ -284,6 +316,7 @@ def chat_structured(
                 price_input_per_1k=price_input_per_1k,
                 price_output_per_1k=price_output_per_1k,
             ),
+            cached_input_tokens=_cached_input_tokens(usage),
         )
         _record_usage(record, result)
         return parsed, result
@@ -353,6 +386,7 @@ def chat(
             output_tokens=output_tokens,
             latency_ms=latency_ms,
             cost_estimate=estimate_cost(input_tokens, output_tokens),
+            cached_input_tokens=_cached_input_tokens(usage),
         )
         _record_usage(record, result)
         return result
@@ -436,6 +470,7 @@ def chat_stream(
         chunks: list[str] = []
         input_tokens: int | None = None
         output_tokens: int | None = None
+        cached_input_tokens: int | None = None
         model_name = active_model
         try:
             stream = active_client.chat.completions.create(**kwargs)
@@ -446,6 +481,9 @@ def chat_stream(
                 if part_usage is not None:
                     input_tokens = getattr(part_usage, "prompt_tokens", input_tokens)
                     output_tokens = getattr(part_usage, "completion_tokens", output_tokens)
+                    part_cached = _cached_input_tokens(part_usage)
+                    if part_cached is not None:
+                        cached_input_tokens = part_cached
                 choices = getattr(part, "choices", None) or []
                 if not choices:
                     continue
@@ -469,6 +507,7 @@ def chat_stream(
             output_tokens=output_tokens,
             latency_ms=latency_ms,
             cost_estimate=estimate_cost(input_tokens, output_tokens),
+            cached_input_tokens=cached_input_tokens,
         )
         _record_usage(record, result)
         return result
@@ -571,6 +610,7 @@ def chat_with_tools(
             latency_ms=latency_ms,
             cost_estimate=estimate_cost(input_tokens, output_tokens),
             tool_calls=tool_calls,
+            cached_input_tokens=_cached_input_tokens(usage),
         )
         _record_usage(record, result)
         return result

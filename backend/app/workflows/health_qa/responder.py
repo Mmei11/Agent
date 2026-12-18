@@ -218,27 +218,29 @@ def build_answer_first_plan(
                 generate_answer_plan_with_meta,
             )
 
+            # 键序按稳定性排列：稳定前缀在前、易变内容在后，便于命中前缀缓存。
             llm_ctx = {
-                "latest_user_message": user_message,
-                "recent_conversation": _recent_dialogue(conversation),
-                "history_summary": str(history_summary or "").strip()[:SUMMARY_MAX_CHARS],
-                "case_summary": summary,
-                "collected_facts": collected_facts,
                 "skill": skill_name,
                 "protocol_guidance": (
                     manifest.care_guidance.model_dump()
                     if manifest.care_guidance is not None
                     else {}
                 ),
-                "department_intent": department_intent,
+                "collected_facts": collected_facts,
                 "asked_questions": list(asked_questions or []),
+                "case_summary": summary,
+                "history_summary": str(history_summary or "").strip()[:SUMMARY_MAX_CHARS],
+                "recent_conversation": _recent_dialogue(conversation),
+                "department_intent": department_intent,
                 "existing_pending_question": pending_question,
+                "latest_user_message": user_message,
             }
             llm_plan, usage = generate_answer_plan_with_meta(llm_ctx)
             llm_usage = {
                 "model": usage.model,
                 "input_tokens": usage.input_tokens,
                 "output_tokens": usage.output_tokens,
+                "cached_input_tokens": getattr(usage, "cached_input_tokens", None),
                 "latency_ms": usage.latency_ms,
                 "cost_estimate": usage.cost_estimate,
             }

@@ -141,3 +141,26 @@ def test_chat_passes_response_format_and_limits():
     assert call["timeout"] == 3.0
     assert call["model"] == "qwen-plus"
     assert call["extra_body"] == {"enable_thinking": False}
+
+
+def test_chat_reads_cached_input_tokens():
+    """供应商返回缓存命中明细时，归一化到 cached_input_tokens。"""
+    response = fake_response()
+    response.usage.prompt_tokens_details = SimpleNamespace(cached_tokens=6)
+
+    result = chat(
+        [{"role": "user", "content": "hi"}],
+        client=FakeClient(response),
+    )
+
+    assert result.cached_input_tokens == 6
+
+
+def test_chat_cached_input_tokens_none_when_absent():
+    """没有缓存字段时保持 None，不写 0。"""
+    result = chat(
+        [{"role": "user", "content": "hi"}],
+        client=FakeClient(fake_response()),
+    )
+
+    assert result.cached_input_tokens is None

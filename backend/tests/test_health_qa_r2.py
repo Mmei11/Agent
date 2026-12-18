@@ -425,6 +425,18 @@ def test_llm_ctx_includes_history_summary(monkeypatch):
 
     call(history_summary="更早对话摘要：头痛三天，无发热")
     assert captured["history_summary"] == "更早对话摘要：头痛三天，无发热"
+    assert list(captured) == [
+        "skill",
+        "protocol_guidance",
+        "collected_facts",
+        "asked_questions",
+        "case_summary",
+        "history_summary",
+        "recent_conversation",
+        "department_intent",
+        "existing_pending_question",
+        "latest_user_message",
+    ]
 
     call()
     assert captured["history_summary"] == ""
