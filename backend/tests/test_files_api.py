@@ -1,6 +1,8 @@
 """四入口 Phase 1：文件上传与入口分派。"""
 
 import io
+import json
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -232,7 +234,7 @@ def test_upload_body_can_exceed_normal_json_limit():
     assert response.status_code == 200
 
 
-def _ordinary_pdf() -> bytes:
+def _ordinary_pdf(text: str = "Community workshop: Bring a notebook.") -> bytes:
     from pypdf import PdfWriter
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
@@ -246,8 +248,12 @@ def _ordinary_pdf() -> bytes:
     page[NameObject("/Resources")] = DictionaryObject({
         NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
     })
+    lines = []
+    for line in text.splitlines():
+        escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        lines.append(f"({escaped}) Tj")
     content = DecodedStreamObject()
-    content.set_data(b"BT /F1 16 Tf 24 480 Td (Community workshop: Bring a notebook.) Tj ET")
+    content.set_data(("BT /F1 16 Tf 18 TL 24 480 Td " + " T* ".join(lines) + " ET").encode("ascii"))
     page[NameObject("/Contents")] = content
     buf = io.BytesIO()
     writer.write(buf)
@@ -257,9 +263,6 @@ def _ordinary_pdf() -> bytes:
 @pytest.mark.parametrize("mode", ["health_qa", "deep_search", "report", "drug"])
 @pytest.mark.parametrize("file_type", ["text_pdf", "photo", "scan"])
 def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_type):
-    import json
-    from types import SimpleNamespace
-
     from PIL import Image
 
     from backend.app.files import extractor
@@ -322,6 +325,104 @@ def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_t
     assert "无法识别" not in data["rendered_text"]
     if file_type != "text_pdf":
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize("mode", ["health_qa", "deep_search", "report", "drug"])
+@pytest.mark.parametrize("needs_model", [False, True])
+def test_text_pdf_with_medical_terms_stays_in_document_workflow(monkeypatch, mode, needs_model):
+    from backend.app.files import extractor
+    from backend.app.workflows import attachments as document_workflow
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    heading = "Team checklist" if needs_model else "City Hospital Procurement Notice"
+    excerpt = f"{heading}\nPurchase of a blood glucose meter.\nContact: orders@example.com"
+    classifier_calls = []
+
+    def fake_classifier(messages, response_model, **kwargs):
+        sample = json.loads(messages[-1]["content"])["pdf_excerpt"]
+        assert "[邮箱]" in sample
+        assert "orders@example.com" not in sample
+        classifier_calls.append(sample)
+        return response_model(category="general"), None
+
+    monkeypatch.setattr(extractor, "chat_structured", fake_classifier)
+    monkeypatch.setattr(
+        document_workflow, "chat", lambda *args, **kwargs: SimpleNamespace(content=heading)
+    )
+    session_id = _session()
+    uploaded = _upload(session_id, _ordinary_pdf(excerpt), "document.pdf", mode)
+    assert uploaded.status_code == 200
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={
+            "message": "请总结这份医院采购文件",
+            "mode": mode,
+            "attachment_ids": [uploaded.json()["file_id"]],
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["task_result"]["attachment_reading"] is True
+    assert data["task_result"]["citations"] == []
+    assert heading in data["rendered_text"]
+    assert len(classifier_calls) == int(needs_model)
+
+
+@pytest.mark.parametrize(("source", "category"), [
+    ("Laboratory Report\nALT 120 U/L", "lab_report"),
+    ("Medication Guide\nActive ingredient: Example\nIndications: See label", "drug_label"),
+    ("Discharge Summary\nChief complaint: Persistent cough", "medical"),
+    ("Purchase order\nWBC 100 boxes\nALT 500 kits", "general"),
+])
+def test_text_pdf_rule_classifies_clear_structure_without_model(tmp_path, monkeypatch, source, category):
+    from backend.app.files import extractor
+
+    monkeypatch.setenv("USE_MODEL", "1")
+
+    def unexpected_classifier(*args, **kwargs):
+        pytest.fail("明确的 PDF 结构无需调用分类模型")
+
+    monkeypatch.setattr(extractor, "chat_structured", unexpected_classifier)
+    path = tmp_path / "document.pdf"
+    path.write_bytes(_ordinary_pdf(source))
+    assert extractor._pdf_content(path, extractor.ATTACHMENT_IMAGE_PROMPT)[2] == category
+
+
+@pytest.mark.parametrize(("decision", "category"), [
+    ("confirmed", "lab_report"),
+    ("uncertain", "general"),
+    ("unsupported", "general"),
+    ("unavailable", "general"),
+    ("offline", "general"),
+])
+def test_ambiguous_pdf_uses_supported_model_decisions(tmp_path, monkeypatch, decision, category):
+    from backend.app.files import extractor
+
+    monkeypatch.setenv("USE_MODEL", "0" if decision == "offline" else "1")
+    calls = []
+
+    def fake_classifier(messages, response_model, **kwargs):
+        calls.append(messages)
+        if decision == "unavailable":
+            raise extractor.LLMError("test timeout", retryable=True)
+        if decision == "uncertain":
+            return response_model(category="uncertain"), None
+        evidence = "ALT 120 U/L" if decision == "confirmed" else "missing evidence"
+        return response_model(category="lab_report", evidence=evidence), None
+
+    monkeypatch.setattr(extractor, "chat_structured", fake_classifier)
+    path = tmp_path / "document.pdf"
+    path.write_bytes(_ordinary_pdf("ALT 120 U/L"))
+    assert extractor._pdf_content(path, extractor.ATTACHMENT_IMAGE_PROMPT)[2] == category
+    assert len(calls) == int(decision != "offline")
+
+
+def test_document_request_keeps_explicit_health_questions_in_medical_workflow():
+    from backend.app.files.extractor import ExtractedDocument
+    from backend.app.workflows.attachments import use_document_answer
+
+    docs = [ExtractedDocument("1", "采购文件.pdf", "pdf", "采购文件", 1.0, category="general")]
+    assert not use_document_answer("health_qa", "我咳嗽三天了，需要去医院吗？", docs)
 
 
 def test_document_followup_keeps_files_without_reattaching(monkeypatch):

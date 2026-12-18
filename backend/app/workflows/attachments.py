@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import TYPE_CHECKING
 
 from backend.app.files.extractor import ExtractedDocument, document_category
@@ -18,14 +19,19 @@ if TYPE_CHECKING:
     from backend.app.agent.state import ConsultationState
 
 _DOCUMENT_CONTEXT_CHARS = 4000
+_DOCUMENT_REQUEST = re.compile(
+    r"^\s*(?:(?:请|麻烦|帮我)\s*)*(?:总结|概括|归纳|提取|摘录|翻译|阅读|整理)"
+    r"[^\n。！？?!；;]*?(?:这份|附件|文档|文件|PDF|会议纪要)[^\n。！？?!；;]*[。！？?!]?\s*$",
+    re.IGNORECASE,
+)
 
 
 def has_medical_question(text: str) -> bool:
-    return (
-        document_category(text) != "general"
-        or route_rule(text) != DEFAULT_NAME
-        or inspect(text).level == "risk"
-    )
+    if inspect(text).level == "risk":
+        return True
+    if _DOCUMENT_REQUEST.fullmatch(text):
+        return False
+    return document_category(text) != "general" or route_rule(text) != DEFAULT_NAME
 
 
 def use_document_answer(mode: str, message: str, docs: list[ExtractedDocument]) -> bool:
@@ -33,7 +39,7 @@ def use_document_answer(mode: str, message: str, docs: list[ExtractedDocument]) 
     if mode == "report":
         return bool(readable) and not (
             any(doc.content_category == "lab_report" for doc in readable)
-            or document_category(message) == "lab_report"
+            or (document_category(message) == "lab_report" and not _DOCUMENT_REQUEST.fullmatch(message))
         )
     if mode == "drug":
         return bool(readable) and not any(
