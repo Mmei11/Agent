@@ -423,8 +423,12 @@ def test_llm_ctx_includes_history_summary(monkeypatch):
         kwargs.update(overrides)
         return build_answer_first_plan(**kwargs)
 
-    call(history_summary="更早对话摘要：头痛三天，无发热")
+    pending = {"slot": "red_flags", "text": "有没有发热？", "options": ["有", "没有"]}
+    call(history_summary="更早对话摘要：头痛三天，无发热", pending_question=pending)
     assert captured["history_summary"] == "更早对话摘要：头痛三天，无发热"
+    assert captured["collected_facts"] == {"主要症状": ["头痛"]}
+    assert captured["skill"] == "headache"
+    assert captured["existing_pending_question"] == pending
     assert list(captured) == [
         "skill",
         "protocol_guidance",
@@ -473,3 +477,33 @@ def test_output_passes_session_memory_summary_to_plan(monkeypatch):
     graph_module.output(state)
 
     assert captured["history_summary"] == "更早对话摘要：头痛三天"
+
+
+def test_emergency_context_preserves_final_result_with_summary():
+    from backend.app.agent.state import ConsultationState
+    from backend.app.context.assembler import assemble_answer_context
+
+    final_result = {
+        "status": "risk_route",
+        "risk_message": "请立即就医",
+        "next_step": "急诊",
+        "rule": "R001",
+        "disposition": "emergency",
+        "limitations": "本系统不提供确诊、处方或用药建议，请咨询专业人员。",
+    }
+    state = ConsultationState(
+        latest_user_message="等救护车时该怎么做？",
+        collected_facts={"主要症状": ["胸痛"]},
+        final_result=final_result,
+        session_memory={"summary": "更早摘要"},
+        conversation=[
+            {"role": "user", "text": "胸口突然很痛"},
+            {"role": "agent", "text": "请立即联系急救"},
+        ],
+    )
+
+    ctx = assemble_answer_context(state)
+
+    assert ctx["final_result"] == final_result
+    assert ctx["collected_facts"] == {"主要症状": ["胸痛"]}
+    assert ctx["session_memory"]["summary"] == "更早摘要"

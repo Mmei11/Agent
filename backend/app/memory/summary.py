@@ -15,8 +15,20 @@ from backend.app.context.budget import ANSWER_RECENT_ITEMS
 SUMMARY_TRIGGER_ITEMS = 12
 # 摘要正文上限，和 SessionSummary.max_length 保持一致。
 SUMMARY_MAX_CHARS = 300
+# 压缩只允许写这些摘要键；事实、风险、结论等固定字段不由此处触碰。
+SUMMARY_UPDATE_KEYS = frozenset(
+    {"summary", "summary_upto_index", "summary_turns", "summary_source"}
+)
 
 Summarizer = Callable[[str, list[dict]], str]
+
+
+def _apply_summary_update(result: dict, updates: dict) -> dict:
+    """只把白名单里的摘要键写回，防止压缩结果覆盖其他记忆字段。"""
+    for key, value in updates.items():
+        if key in SUMMARY_UPDATE_KEYS:
+            result[key] = value
+    return result
 
 
 def should_rollup(
@@ -76,17 +88,26 @@ def rollup_memory(
         if not previous:
             fallback = fallback_summary(turns)
             if fallback:
-                result["summary"] = fallback
-                result["summary_upto_index"] = end
-                result["summary_source"] = "fallback"
+                _apply_summary_update(
+                    result,
+                    {
+                        "summary": fallback,
+                        "summary_upto_index": end,
+                        "summary_source": "fallback",
+                    },
+                )
         return result
 
     summary = str(summary or "").strip()[:SUMMARY_MAX_CHARS]
     if not summary:
         return result
 
-    result["summary"] = summary
-    result["summary_upto_index"] = end
-    result["summary_turns"] = len(turns)
-    result["summary_source"] = "model"
-    return result
+    return _apply_summary_update(
+        result,
+        {
+            "summary": summary,
+            "summary_upto_index": end,
+            "summary_turns": len(turns),
+            "summary_source": "model",
+        },
+    )

@@ -113,3 +113,76 @@ def test_intake_rolls_up_long_conversation(monkeypatch):
     assert result["session_memory"]["summary"] == "更早对话摘要"
     assert result["session_memory"]["summary_upto_index"] == 14
     assert result["trace"][0]["summary_updated"] is True
+
+
+def test_rollup_only_writes_summary_keys():
+    memory = {
+        "summary": "旧摘要",
+        "summary_upto_index": 0,
+        "details": [{"text": "偏好下午就诊", "turn": 1}],
+        "open_questions": ["年龄"],
+        "recent_topic": "头痛",
+        "turns": 3,
+    }
+    updated = rollup_memory(memory, make_turns(20), summarizer=lambda p, t: "新摘要")
+
+    assert updated["summary"] == "新摘要"
+    assert updated["details"] == memory["details"]
+    assert updated["open_questions"] == ["年龄"]
+    assert updated["recent_topic"] == "头痛"
+    assert updated["turns"] == 3
+    assert set(updated) - set(memory) <= {"summary_turns", "summary_source"}
+
+
+def test_intake_rollup_preserves_pinned_state(monkeypatch):
+    """长对话触发摘要时，事实、风险结论、待答问题和技能字段不被改写。"""
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("SUMMARY_ENABLED", "1")
+    import backend.app.memory.summary_llm as summary_llm
+
+    usage = SimpleNamespace(
+        model="fake",
+        input_tokens=1,
+        output_tokens=1,
+        latency_ms=1,
+        cost_estimate=0.0,
+    )
+    monkeypatch.setattr(
+        summary_llm,
+        "summarize_with_meta",
+        lambda previous, turns: ("更早对话摘要", usage),
+    )
+
+    pending = {
+        "slot": "red_flags",
+        "text": "有没有发热？",
+        "options": ["有", "没有", "说不清"],
+        "asked_turn": 1,
+        "expires_turn": 5,
+    }
+    final_result = {
+        "status": "risk_route",
+        "risk_message": "请立即就医",
+        "next_step": "急诊",
+        "rule": "R001",
+    }
+    state = ConsultationState(
+        latest_user_message="继续",
+        collected_facts={"主要症状": ["头痛"]},
+        active_risk_flags=["R001"],
+        final_result=final_result,
+        pending_question=pending,
+        skill="headache",
+        conversation=[
+            {"role": "user" if index % 2 == 0 else "agent", "text": f"第{index}条"}
+            for index in range(20)
+        ],
+    )
+
+    result = intake(state)
+
+    assert result["session_memory"]["summary"] == "更早对话摘要"
+    assert result["collected_facts"] == {"主要症状": ["头痛"]}
+    assert result["final_result"] == final_result
+    assert result["pending_question"] == pending
+    assert result["turn_kind"] == "followup"
