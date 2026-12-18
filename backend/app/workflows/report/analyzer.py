@@ -99,6 +99,16 @@ def extract_report_indicators(raw_text: str) -> ExtractedReport:
         return fallback
 
 
+def _format_value_display(raw_value: str, unit: str) -> str:
+    raw = (raw_value or "").strip()
+    unit = (unit or "").strip()
+    if not raw:
+        return unit
+    if not unit or unit.lower() in raw.lower():
+        return raw
+    return f"{raw} {unit}"
+
+
 def evaluate_indicators(indicators: list[ReportIndicator]) -> dict:
     """逐项调用 clinical_lab_reference 核查参考范围与危急值。"""
     evaluated: list[dict] = []
@@ -119,7 +129,10 @@ def evaluate_indicators(indicators: list[ReportIndicator]) -> dict:
             record = {
                 "name": ind.name,
                 "matched_name": f"{hit['name']}（{hit['code']}）",
-                "value_display": f"{ind.raw_value or ind.value} {ind.unit or hit.get('unit', '')}".strip(),
+                "value_display": _format_value_display(
+                    str(ind.raw_value or ind.value or ""),
+                    str(ind.unit or hit.get("unit", "")),
+                ),
                 "reference_range": hit.get("reference_range", ""),
                 "status": status,
                 "is_critical": is_critical,
@@ -142,7 +155,9 @@ def evaluate_indicators(indicators: list[ReportIndicator]) -> dict:
                 {
                     "name": ind.name,
                     "matched_name": ind.name,
-                    "value_display": f"{ind.raw_value or ind.value or ''} {ind.unit}".strip(),
+                    "value_display": _format_value_display(
+                        str(ind.raw_value or ind.value or ""), str(ind.unit)
+                    ),
                     "reference_range": "本地参考库暂未收录（请以化验单印刷参考区间为准）",
                     "status": "unmatched",
                     "is_critical": False,
@@ -185,8 +200,8 @@ def build_report_explanation(
         reason_hint = f"（{'；'.join(reasons)}）" if reasons else ""
         names = "、".join(d.filename for d in docs) or "上传文件"
         text = (
-            f"已收到 {names}，但未能从中提取出清晰的检验指标与数值{reason_hint}。"
-            "为避免误读，请重新上传光线充足、文字清晰的正面报告照片（或 PDF 电子报告），"
+            f"已收到 {names}，不过这次我**未能从中提取出清晰**的检验指标与数值{reason_hint}。"
+            "先别着急，为了不误读，麻烦重新上传光线充足、文字清晰的正面报告照片（或 PDF 电子报告），"
             "也可以直接把关键指标名称和数值发给我（例如：`谷丙转氨酶 120 U/L`）。"
         )
         blocks = [
@@ -210,13 +225,19 @@ def build_report_explanation(
     if critical_items:
         crit_names = "、".join(f"{c['matched_name']}（{c['value_display']}）" for c in critical_items)
         rule_parts.append(
-            f"**紧急提示**：检测到危急值指标 **{crit_names}**，可能存在急性健康风险，请**立即前往医院急诊科**或第一时间联系主诊医生复核处理！"
+            f"先别耽搁：报告里的 **{crit_names}** 已达到危急值范围，可能带来急性健康风险，请**立即前往医院急诊科**，或马上联系开单医生复核处理。"
         )
     elif abnormal_items:
         abn_names = "、".join(f"{a['matched_name']}（{_status_badge(a['status'])}）" for a in abnormal_items)
-        rule_parts.append(f"本次共核对 {len(evaluated)} 项指标，其中 **{abn_names}** 超出常见参考区间，建议结合自身症状携带原报告前往对应专科门诊复诊。")
+        rule_parts.append(
+            f"先别太紧张，我帮您把这次核对的 {len(evaluated)} 项指标逐一看过了：其中 **{abn_names}** 超出了常见参考区间。"
+            "单次结果会受采血状态、作息和近期用药等因素影响，建议带上原报告和近期用药情况，尽快到相应门诊请医生结合症状判断。"
+        )
     else:
-        rule_parts.append(f"本次共核对 {len(evaluated)} 项指标，已收录项目均处于成人常见参考区间内；最终结论请以接诊医生结合临床症状评估为准。")
+        rule_parts.append(
+            f"先松一口气，这次核对的 {len(evaluated)} 项指标中，已收录项目都在成人常见参考区间内。"
+            "不过检查结果仍要结合您的实际感受，最终请以接诊医生评估为准。"
+        )
 
     for item in [*critical_items, *abnormal_items]:
         if item.get("meaning"):
@@ -231,13 +252,16 @@ def build_report_explanation(
             for item in evaluated
         )
         system_prompt = (
-            "你是严谨、亲和的临床检验报告解读助手。请严格依据提供的指标核对结果进行通俗解读。\n"
+            "你是严谨、亲和、会站在用户角度说话的临床检验报告解读助手。"
+            "用户刚拿到报告，看到箭头或异常值可能会不安；你的任务是用通俗、有温度的话帮他看懂这次结果、知道接下来怎么做，同时守住医学边界。\n"
             "硬性规则：\n"
-            "1. 如果存在危急值，必须在第一段醒目提醒“立即前往急诊科或联系主诊医生”。\n"
-            "2. 严格使用提供的参考范围与说明，**不要补充未在结果中出现的外部参考范围**。\n"
-            "3. **严禁下确诊结论、严禁开具处方药或具体剂量**。\n"
-            "4. 使用规范中文 Markdown 排版（如 `### 一、核心异常解读`、`### 二、常见可能原因`、`### 三、就医与复查建议`，配合 `- **要点**：说明` 无序列表），**严禁使用任何 emoji 符号**（如 ✅、⚠️、📌 等）。\n"
-            "5. 重点解释偏高/偏低项的常见原因及就医前准备，语言简洁清晰（250-450字）。"
+            "1. 如果存在危急值，必须在第一段开头醒目提醒“立即前往急诊科或联系主诊医生”，语气坚定但不制造恐慌，危急提示必须是最醒目的第一信息。\n"
+            "2. 严格使用提供的参考范围与说明，**不要补充未在结果中出现的外部参考范围、数值或疾病**。\n"
+            "3. **严禁下确诊结论、严禁开具处方药或具体剂量**，不推荐具体药物，不保证“肯定没事”。\n"
+            "4. 用自然、口语化的聊天口吻，先具体接住用户的情绪（例如“看到报告上有箭头，心里有点打鼓很正常，我陪你一项一项看”），再解释异常项的常见含义和就医前准备。"
+            "不要机械拆成三段模板，不要使用 `###` 标题或“核心异常解读 / 常见可能原因 / 就医与复查建议”等固定栏目名；用 3–4 个自然段即可，确需列行动项时最多用 2–3 条 `- ` 短要点。\n"
+            "5. 严禁使用任何 emoji 符号，不使用过度亲昵或夸张的称呼。\n"
+            "6. 重点解释偏高/偏低项的常见原因及就医前准备，语言简洁清晰（250-450字）。"
         )
         try:
             res = chat_stream(
@@ -251,7 +275,7 @@ def build_report_explanation(
                 temperature=0.2,
                 timeout=30.0,
                 prompt_name="report_interpret",
-                prompt_version="v1",
+                prompt_version="v2",
             )
             if (res.content or "").strip():
                 final_text = res.content.strip()
@@ -264,8 +288,8 @@ def build_report_explanation(
         blocks.append(
             {
                 "type": "warning",
-                "title": "危急值预警 · 建议立即急诊",
-                "content": f"检测到危急值指标：{crit_str}。请勿等待，立即前往医院急诊或联系开单医师处理。",
+                "title": "危急值提醒 · 请立即前往急诊",
+                "content": f"报告中的 {crit_str} 已达到危急值范围，先别耽搁，请立即前往医院急诊或马上联系开单医生复核处理。",
             }
         )
     blocks.append({"type": "assessment", "title": "报告解读要点", "content": final_text})

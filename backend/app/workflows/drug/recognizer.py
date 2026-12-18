@@ -66,7 +66,7 @@ def build_confirm_or_retry_result(
     """确认前阶段：未匹配到清晰药名时请重拍/输入；匹配到候选药时先请用户确认。"""
     names = "、".join(d.filename for d in docs) or "药盒图片"
     if is_user_rejection(user_message):
-        text = "好的，已取消刚才的候选匹配。请直接输入药盒上的中文通用名（例如：`布洛芬缓释胶囊`、`连花清瘟胶囊`），或重新拍摄正面清晰照片。"
+        text = "好的，没关系，刚才可能是我认错了。请直接输入药盒上的中文通用名（例如：`布洛芬缓释胶囊`、`连花清瘟胶囊`），或者重新拍一张正面清晰的照片，我再帮您核对。"
         return {
             "status": "need_more_info",
             "text": text,
@@ -80,9 +80,9 @@ def build_confirm_or_retry_result(
         reasons = [d.error for d in docs if d.error]
         hint = f"（{'；'.join(reasons)}）" if reasons else ""
         text = (
-            f"已收到 {names}，但未能识别出明确的药品名称{hint}。"
-            "为避免认错药带来风险，请重新拍摄正面清晰、包含药品通用名与“国药准字”的照片，"
-            "或直接发送药盒上的药品名称。"
+            f"已收到 {names}，不过这次我暂时没能识别出明确的药品名称{hint}。"
+            "别着急，为了不给错信息，麻烦重新拍一张正面清晰、能看清药品通用名与“国药准字”的照片，"
+            "或直接把药盒上的药品名称发给我。"
         )
         return {
             "status": "need_more_info",
@@ -98,7 +98,7 @@ def build_confirm_or_retry_result(
 
     brands = f"（{'/'.join(candidate['brand_names'])}）" if candidate.get("brand_names") else ""
     display_name = f"{candidate['generic_name']}{brands}"
-    text = f"从您提供的信息中识别到候选药品可能是：**{display_name}**。为确保安全，在展示说明书注意事项前，请先确认这是您手中的药品吗？"
+    text = f"我先帮您看了一下，您提供的信息里识别到的药品可能是：**{display_name}**。为了不给错信息，想先跟您确认一下：您手边要核对的是这款药吗？"
     question = {
         "slot": "drug_confirm",
         "text": f"请问您要核对的是「{display_name}」吗？",
@@ -125,26 +125,29 @@ def build_confirmed_label_result(candidate: dict) -> dict:
     is_rx = "处方药" in otc_cat and "非处方" not in otc_cat and "OTC" not in otc_cat
 
     rule_summary = (
-        f"已确认药品：**{candidate['generic_name']}**{brands}。\n"
-        f"- **药品分类**：{otc_cat}\n"
-        f"- **主要适应症**：{candidate.get('indications', '')}\n"
-        f"- **关键注意事项**：{candidate.get('warnings', '')}\n"
+        f"确认是**{candidate['generic_name']}**{brands}。我帮您把说明书里最需要留意的几点整理出来：\n"
+        f"- **分类与适应症**：{otc_cat}；{candidate.get('indications', '')}\n"
+        f"- **重点注意事项**：{candidate.get('warnings', '')}\n"
         f"- **禁用人群**：{candidate.get('contraindications', '')}\n"
         f"- **常见不良反应**：{candidate.get('adverse_reactions', '')}"
     )
     if is_rx:
-        rule_summary += "\n\n**重要提醒**：本品属于处方药，具体用法与疗程必须严格遵医师处方，切勿自行调整或停用。"
+        rule_summary += "\n\n还要特别提醒您：这款属于处方药，须凭医师处方并在医生指导下使用，具体用法和疗程请严格遵医嘱，别自行调整或停用。"
 
     final_text = rule_summary
     if os.getenv("USE_MODEL", "0") == "1":
         system_prompt = (
-            "你是严谨的药盒核对助手。请根据提供的国家药监局说明书摘要，为用户提供清晰易懂的用药安全核对要点。\n"
+            "你是严谨、耐心、会站在用户角度的药盒核对助手。"
+            "用户拿着药盒来确认，可能既担心用错，也被说明书上的专业词绕晕；你的任务是根据提供的国家药监局说明书摘要，"
+            "像药师在窗口耐心交代一样，把最需要留意的安全要点用白话讲清楚。\n"
             "硬性规则：\n"
-            "1. **绝不给出具体用药剂量或频次**（如每日几次、每次几片/毫克）。\n"
-            "2. **不推荐任何替代药品**。\n"
-            "3. 若属于处方药，必须明确提示“须凭医师处方并在医嘱下使用”。\n"
-            "4. 使用规范中文 Markdown 排版（如 `### 一、核心用途与分类`、`### 二、重点安全提示`、`### 三、禁用人群与就医信号`，配合 `- **要点**：说明` 无序列表），**严禁使用任何 emoji 符号**（如 ✅、⚠️、📌 等）。\n"
-            "5. 重点突出重复成分风险、禁忌人群与不良反应就医信号（200-380字）。"
+            "1. **绝不给出具体用药剂量、频次或疗程**（如每日几次、每次几片/毫克）。\n"
+            "2. **不推荐、不比较、不暗示任何替代药品**，只讲本次确认的药品。\n"
+            "3. 若属于处方药，必须明确提醒“须凭医师处方并在医生指导下使用”。\n"
+            "4. 用自然、有温度的口语化中文，先认可用户先核对再使用的谨慎，再讲清这药的主要用途与分类、最需要注意的安全点（如避免重复成分、禁用人群）以及出现哪些不适需要及时咨询医生或就医。"
+            "不要机械拆成三段模板，不要使用 `###` 标题或“核心用途与分类 / 重点安全提示 / 禁用人群与就医信号”等固定栏目名；用 2–4 个自然段，必要时最多用 2–3 条 `- ` 短要点。\n"
+            "5. **严禁使用任何 emoji 符号**；不确诊、不评价个人病情、不编造说明书之外的内容。\n"
+            "6. 重点突出重复成分风险、禁忌人群与不良反应就医信号（200-380字）。"
         )
         try:
             res = chat_stream(
@@ -158,7 +161,7 @@ def build_confirmed_label_result(candidate: dict) -> dict:
                 temperature=0.2,
                 timeout=30.0,
                 prompt_name="drug_label_summary",
-                prompt_version="v1",
+                prompt_version="v2",
             )
             if (res.content or "").strip():
                 final_text = res.content.strip()
@@ -173,7 +176,7 @@ def build_confirmed_label_result(candidate: dict) -> dict:
         },
         {
             "type": "list",
-            "title": "核对明细",
+            "title": "说明书核对明细",
             "items": [
                 f"分类：{otc_cat}",
                 f"适应症：{candidate.get('indications', '')}",

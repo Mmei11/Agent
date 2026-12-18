@@ -360,7 +360,7 @@ def build_answer_first_plan(
 
 
 def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
-    """把 answer-first Plan 渲染为单条 RespondMessage：初步判定 + 可能原因 + 建议方案 + 可选问题。"""
+    """把 answer-first Plan 渲染为单条 RespondMessage；自然回答输出为连贯正文。"""
     blocks: list[ContentBlock] = []
     text_lines: list[str] = []
 
@@ -370,17 +370,23 @@ def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
         if str(item).strip()
     ]
     has_sections = bool(possible_causes or plan.advice)
-    if plan.assessment:
+    dept_text = str(plan.meta.get("department_text") or "").strip()
+
+    if not has_sections and plan.assessment:
+        body = plan.assessment
+        if dept_text:
+            body = f"{body}\n\n{dept_text}"
+        blocks.append(ContentBlock(type="text", title="", content=body))
+        text_lines.append(body)
+    elif plan.assessment:
         blocks.append(
             ContentBlock(
-                type="assessment" if has_sections else "text",
-                title="初步判定" if has_sections else "",
+                type="assessment",
+                title="初步判定",
                 content=plan.assessment,
             )
         )
-        text_lines.append(
-            f"初步判定：{plan.assessment}" if has_sections else plan.assessment
-        )
+        text_lines.append(f"初步判定：{plan.assessment}")
 
     if possible_causes:
         blocks.append(
@@ -412,8 +418,7 @@ def render_health_qa_response(ctx: TurnContext, plan: Plan) -> RespondMessage:
         prefix = f"- {cond}：" if cond else "- "
         text_lines.append(f"{prefix}{content}")
 
-    dept_text = str(plan.meta.get("department_text") or "").strip()
-    if dept_text:
+    if dept_text and has_sections:
         blocks.append(ContentBlock(type="text", title="就医方向", content=dept_text))
         text_lines.append(f"就医方向：{dept_text}")
 

@@ -2096,6 +2096,50 @@ footer .build-tag,
   border: 1px solid rgba(29, 73, 58, 0.16);
 }
 
+.respond-detail-card {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(29, 73, 58, 0.12);
+  font-size: 0.92em;
+}
+
+.respond-detail-card summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  list-style: none;
+  user-select: none;
+}
+
+.respond-detail-card summary::-webkit-details-marker {
+  display: none;
+}
+
+.respond-detail-card summary::before {
+  content: "▸";
+  font-size: 0.9em;
+  transition: transform 0.16s ease;
+}
+
+.respond-detail-card[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.respond-detail-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.86em;
+  font-weight: 400;
+}
+
+.respond-detail-card .respond-block-list {
+  margin-top: 8px;
+  color: var(--muted);
+}
+
 /* Markdown 表格、引用块与分割线样式 */
 .ds-hr {
   border: 0;

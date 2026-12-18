@@ -325,6 +325,14 @@ def task_output(state: ConsultationState) -> dict:
         conversation_entry["citations"] = list(task_result["citations"])
     if task_result.get("search_stats"):
         conversation_entry["search_stats"] = dict(task_result["search_stats"])
+    if outcome.message.blocks:
+        conversation_entry["blocks"] = [b.model_dump() for b in outcome.message.blocks]
+    if outcome.message.question:
+        conversation_entry["question"] = outcome.message.question.model_dump()
+    if outcome.message.follow_up_prompts:
+        conversation_entry["follow_up_prompts"] = list(outcome.message.follow_up_prompts)
+    if outcome.message.suggested_replies:
+        conversation_entry["suggested_replies"] = list(outcome.message.suggested_replies)
     return {
         "task_status": status,
         "task_result": outcome.task_result,

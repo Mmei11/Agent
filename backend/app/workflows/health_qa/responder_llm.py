@@ -20,9 +20,9 @@ from backend.app.prompts import load_prompt
 from backend.app.safety.validators import hard_treatment_violation
 
 PROMPT_NAME = "health_qa.respond"
-PROMPT_VERSION = "v4"
+PROMPT_VERSION = "v5"
 STREAM_PROMPT_NAME = "health_qa.respond_stream"
-STREAM_PROMPT_VERSION = "v4"
+STREAM_PROMPT_VERSION = "v5"
 
 _META_RE = re.compile(r"<!--\s*META:(.*?)\s*-->", re.DOTALL)
 # 模型偶尔只写收尾的 **（如“花粉刺激**：”），补齐成对的加粗标记。
@@ -71,12 +71,18 @@ class OptionalRiskQuestion(BaseModel):
 class HealthQAAnswerPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    assessment: str = Field(min_length=1, description="针对本轮问题的初步判定")
+    assessment: str = Field(
+        min_length=1,
+        description="给用户的完整自然回复；自然回答模式下包含共情、判断、可能方向与行动建议",
+    )
     possible_causes: list[str] = Field(
         default_factory=list,
-        description="2-3 条常见可能原因或诱因（科普向，不下确诊）",
+        description="旧版分块字段；自然回答模式下留空数组，内容已融入 assessment",
     )
-    advice: list[AdviceItem] = Field(min_length=1, description="分条件的建议方案")
+    advice: list[AdviceItem] = Field(
+        default_factory=list,
+        description="旧版分块字段；自然回答模式下留空数组，内容已融入 assessment",
+    )
     warning: str = Field(default="", description="已合并至 advice，留空即可")
     need_question: bool = Field(
         default=False,
@@ -137,45 +143,55 @@ def parse_streamed_answer(raw_text: str) -> HealthQAAnswerPlan:
         if stripped:
             sections.setdefault(current, []).append(stripped)
 
-    has_structured = any(k in sections for k in ("初步判定", "可能原因", "建议方案"))
-    assessment = (
-        " ".join(sections.get("初步判定") or []).strip()
-        if "初步判定" in sections
-        else (body.strip() if not has_structured else "")
+    # 自然回答模式：没有旧版三段标题时，整段正文就是给用户看的完整回复。
+    has_structured = any(
+        line.strip().startswith("### ")
+        and line.strip()[4:].strip() in {"初步判定", "可能原因", "建议方案"}
+        for line in body.splitlines()
     )
-    if not assessment:
+    if not has_structured:
         assessment = body.strip() or "已收到你的描述，建议结合症状变化注意观察。"
+        possible_causes: list[str] = []
+        advice: list[AdviceItem] = []
+    else:
+        assessment = (
+            " ".join(sections.get("初步判定") or []).strip()
+            if "初步判定" in sections
+            else ""
+        )
+        if not assessment:
+            assessment = body.strip() or "已收到你的描述，建议结合症状变化注意观察。"
 
-    def _strip_bullet_prefix(raw_line: str) -> str:
-        # 只剥离列表前缀（"- " / "• " / "* "），保留紧随其后的 "**加粗**" 星号
-        return re.sub(r"^(?:[-•]\s+|\*\s+)", "", raw_line.strip()).strip()
+        def _strip_bullet_prefix(raw_line: str) -> str:
+            # 只剥离列表前缀（"- " / "• " / "* "），保留紧随其后的 "**加粗**" 星号
+            return re.sub(r"^(?:[-•]\s+|\*\s+)", "", raw_line.strip()).strip()
 
-    possible_causes = [
-        _strip_bullet_prefix(line)
-        for line in (sections.get("可能原因") or [])
-        if _strip_bullet_prefix(line)
-    ]
-
-    advice: list[AdviceItem] = []
-    for line in sections.get("建议方案") or []:
-        cleaned = _strip_bullet_prefix(line)
-        if not cleaned:
-            continue
-        if "：" in cleaned:
-            cond, _, content = cleaned.partition("：")
-            advice.append(AdviceItem(condition=cond.strip(), content=content.strip()))
-        elif ":" in cleaned:
-            cond, _, content = cleaned.partition(":")
-            advice.append(AdviceItem(condition=cond.strip(), content=content.strip()))
-        else:
-            advice.append(AdviceItem(condition="", content=cleaned))
-    if not advice and has_structured:
-        advice = [
-            AdviceItem(
-                condition="如果症状持续加重或出现明显不适",
-                content="请及时前往医院线下就诊评估。",
-            )
+        possible_causes = [
+            _strip_bullet_prefix(line)
+            for line in (sections.get("可能原因") or [])
+            if _strip_bullet_prefix(line)
         ]
+
+        advice = []
+        for line in sections.get("建议方案") or []:
+            cleaned = _strip_bullet_prefix(line)
+            if not cleaned:
+                continue
+            if "：" in cleaned:
+                cond, _, content = cleaned.partition("：")
+                advice.append(AdviceItem(condition=cond.strip(), content=content.strip()))
+            elif ":" in cleaned:
+                cond, _, content = cleaned.partition(":")
+                advice.append(AdviceItem(condition=cond.strip(), content=content.strip()))
+            else:
+                advice.append(AdviceItem(condition="", content=cleaned))
+        if not advice:
+            advice = [
+                AdviceItem(
+                    condition="如果症状持续加重或出现明显不适",
+                    content="请及时前往医院线下就诊评估。",
+                )
+            ]
 
     question = None
     if meta.get("need_question") and isinstance(meta.get("question"), dict):

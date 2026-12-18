@@ -1510,15 +1510,18 @@ export default function App() {
                                         block.items?.length > 0,
                                     )
                                     .map((block, bIdx) => (
-                                      <div
+                                      <details
                                         key={`list-${bIdx}`}
-                                        className="respond-block respond-block-list-card"
+                                        className="respond-detail-card"
                                       >
-                                        {block.title && (
-                                          <div className="respond-block-title">
-                                            <ReplyInline text={block.title} />
-                                          </div>
-                                        )}
+                                        <summary>
+                                          <span>
+                                            {block.title || "查看核对明细"}
+                                          </span>
+                                          <span className="respond-detail-count">
+                                            共 {block.items.length} 项
+                                          </span>
+                                        </summary>
                                         <ul className="respond-block-list">
                                           {block.items.map((sub, sIdx) => (
                                             <li key={sIdx}>
@@ -1526,7 +1529,7 @@ export default function App() {
                                             </li>
                                           ))}
                                         </ul>
-                                      </div>
+                                      </details>
                                     ))}
                                   {item.question && (
                                     <div className="respond-question-card">
