@@ -18,6 +18,6 @@ services:
       - key: DASHSCOPE_FAST_MODEL
         value: qwen3.8-flash
       - key: DASHSCOPE_VL_MODEL
-        value: qwen3-vl-plus
+        value: qwen3.8-flash
       - key: MODEL_REQUESTS_PER_HOUR
         value: "60"

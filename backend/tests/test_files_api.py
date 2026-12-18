@@ -261,6 +261,136 @@ def _ordinary_pdf(text: str = "Community workshop: Bring a notebook.") -> bytes:
 
 
 @pytest.mark.parametrize("mode", ["health_qa", "deep_search", "report", "drug"])
+def test_image_question_is_answered_from_original_image_in_all_modes(monkeypatch, mode):
+    from PIL import Image
+
+    from backend.app.files import extractor
+    from backend.app.workflows import attachments as document_workflow
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    buf = io.BytesIO()
+    with Image.new("RGB", (64, 64), (20, 30, 40)) as image:
+        image.save(buf, format="PNG")
+    content = buf.getvalue()
+    answer_calls: list[list[dict]] = []
+
+    def fake_create(**kwargs):
+        system = kwargs["messages"][0]["content"]
+        parts = kwargs["messages"][-1]["content"]
+        assert kwargs["model"] == "qwen3.8-flash"
+        if "客观识读附件" in system:
+            payload = {"text": "", "description": "多幅头颈部CT横断面胶片"}
+        else:
+            assert "你可以直接看到" in system
+            assert any(part["type"] == "image_url" for part in parts)
+            answer_calls.append(parts)
+            payload = {
+                "action": "answer",
+                "answer": "这是头颈部CT横断面胶片，可见多层面图像；具体异常需结合报告和医生面诊判断。",
+            }
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps(payload, ensure_ascii=False)
+                    )
+                )
+            ]
+        )
+
+    fake_client = lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+    )
+    monkeypatch.setattr(extractor, "get_client", fake_client)
+    monkeypatch.setattr(document_workflow, "get_client", fake_client)
+    monkeypatch.setattr(
+        document_workflow,
+        "chat_structured",
+        lambda *args, **kwargs: pytest.fail("图片问题应直接走视觉模型回答"),
+    )
+
+    session_id = _session()
+    uploaded = _upload(session_id, content, "ct.png", mode)
+    assert uploaded.status_code == 200
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={
+            "message": "这张ct我没看懂，帮我看下",
+            "mode": mode,
+            "attachment_ids": [uploaded.json()["file_id"]],
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert len(answer_calls) == 1
+    assert data["task_result"]["attachment_reading"] is True
+    assert "头颈部CT横断面" in data["rendered_text"]
+    assert "暂时无法生成可靠的解读" not in data["rendered_text"]
+
+
+def test_report_image_vision_plan_can_use_workflow_evidence(monkeypatch):
+    from PIL import Image
+
+    from backend.app.files import extractor
+    from backend.app.workflows import attachments as document_workflow
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    buf = io.BytesIO()
+    with Image.new("RGB", (64, 64), (240, 240, 240)) as image:
+        image.save(buf, format="PNG")
+
+    def fake_create(**kwargs):
+        system = kwargs["messages"][0]["content"]
+        assert kwargs["model"] == "qwen3.8-flash"
+        if "客观识读附件" in system:
+            payload = {"text": "ALT 120 U/L", "description": ""}
+        else:
+            parts = kwargs["messages"][-1]["content"]
+            assert any(part["type"] == "image_url" for part in parts)
+            payload = {
+                "action": "use_attachment",
+                "answer": "",
+                "references": [{"index": 0, "quote": "ALT 120 U/L"}],
+            }
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps(payload, ensure_ascii=False)
+                    )
+                )
+            ]
+        )
+
+    fake_client = lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
+    )
+    monkeypatch.setattr(extractor, "get_client", fake_client)
+    monkeypatch.setattr(document_workflow, "get_client", fake_client)
+    monkeypatch.setattr(
+        document_workflow,
+        "chat_structured",
+        lambda *args, **kwargs: pytest.fail("图片报告应走视觉模型判断"),
+    )
+
+    session_id = _session()
+    uploaded = _upload(session_id, buf.getvalue(), "lab.png", "report")
+    assert uploaded.status_code == 200
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={
+            "message": "帮我看看这份化验单",
+            "mode": "report",
+            "attachment_ids": [uploaded.json()["file_id"]],
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["entry_mode"] == "report"
+    assert "120" in data["rendered_text"]
+
+
+@pytest.mark.parametrize("mode", ["health_qa", "deep_search", "report", "drug"])
 @pytest.mark.parametrize("file_type", ["text_pdf", "photo", "scan"])
 def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_type):
     from PIL import Image
@@ -298,6 +428,10 @@ def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_t
         monkeypatch.setattr(extractor, "get_client", lambda: SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=fake_vision))
         ))
+        # 本用例覆盖旧的中转描述链路；原图直传视觉模型由单独用例覆盖。
+        monkeypatch.setattr(
+            document_workflow, "image_parts_for_documents", lambda docs: []
+        )
 
         def fake_document_plan(messages, response_model, **kwargs):
             context = json.loads(messages[-1]["content"])

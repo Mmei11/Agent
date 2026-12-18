@@ -14,7 +14,7 @@
 | --- | --- |
 | 四入口工作流 | `health_qa` 先答后问，`deep_search` 多源检索，`report` 报告解读，`drug` 药盒识别与说明书核对 |
 | 附件 | 四个入口每轮均可混传最多 5 张图片和 1 份 PDF。共用附件读取和任务判断，按用户问题直接回答或交给当前入口处理 |
-| 模型 | Compose 默认主模型 `qwen3.8-max`、快模型 `qwen3.8-flash`、识图模型 `qwen3-vl-plus`。Nightly 使用 `qwen-plus` 和 `qwen-max` |
+| 模型 | Compose 默认主模型 `qwen3.8-max`、快模型 `qwen3.8-flash`、识图模型 `qwen3.8-flash`。Nightly 使用 `qwen-plus` 和 `qwen-max` |
 | 运行开关 | `GET /health` 返回 `EVENT_LOG_ENABLED` 和 `NATIVE_TOOL_LOOP_ENABLED` 的实际状态 |
 | 后端测试 | `uv run pytest -q`，覆盖 API、图、分支隔离、附件、工具与输出安全。可选数据库测试需要本地 pgvector |
 | Agent 图与核心 | LangGraph 状态机 + `WorkflowSpec` / `HookBus` / `ToolExecutor` / `run_tool_loop` / `respond` |
@@ -50,7 +50,7 @@
 | --- | --- |
 | 后端 API | Python 3.11、FastAPI、Uvicorn、Pydantic 2 |
 | Agent 工作流 | LangGraph 单图状态机、SQLite Checkpointer |
-| 模型接入 | OpenAI 兼容客户端（DashScope `qwen3.8-max` / `qwen3.8-flash` / `qwen3-vl-plus`）、原生 Function Calling（`run_tool_loop`）、instructor 结构化输出 |
+| 模型接入 | OpenAI 兼容客户端（DashScope `qwen3.8-max` / `qwen3.8-flash`）、原生 Function Calling（`run_tool_loop`）、instructor 结构化输出 |
 | 知识检索 | PostgreSQL 16 + pgvector、向量 + 关键词双路检索、加权融合 |
 | 工具协议 | MCP（stdio / streamable HTTP，`allowed_tools` 支持 `"*"` 通配符）、ToolSpec 契约、重试与熔断 |
 | 安全 | 分层护栏、guardrails-ai 校验器、语义风险分诊、有界 critic、审计 JSONL |
