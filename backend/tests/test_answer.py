@@ -162,15 +162,15 @@ def test_answer_replaces_unsafe_model_output(monkeypatch):
 
     result = answer_module.answer_followup(make_state())
 
-    assert "布洛芬" not in result["rendered_text"]
-    assert "具体处置建议" in result["rendered_text"]
-    assert "神经内科" in result["rendered_text"]
+    # 作品集版：模型回答保留，只记录护栏违规并追加免责声明。
+    assert "布洛芬" in result["rendered_text"]
+    assert "本系统不提供确诊" in result["rendered_text"]
     assert result["trace"][0]["output_passed"] is False
     assert result["trace"][0]["output_violations"]
 
 
-def test_answer_replaces_guardrail_violation(monkeypatch):
-    """规则边界没拦住、但 guardrails 判定为用药建议时，同样给安全退路。"""
+def test_answer_keeps_guardrail_violation_with_soft_trace(monkeypatch):
+    """guardrails 命中时不再整段替换，保留回答并记录违规。"""
     monkeypatch.setenv("USE_MODEL", "1")
 
     def unsafe(state):
@@ -183,8 +183,8 @@ def test_answer_replaces_guardrail_violation(monkeypatch):
 
     result = answer_module.answer_followup(make_state())
 
-    assert "布洛芬" not in result["rendered_text"]
-    assert "具体处置建议" in result["rendered_text"]
+    assert "布洛芬" in result["rendered_text"]
+    assert "本系统不提供确诊" in result["rendered_text"]
     assert result["trace"][0]["output_passed"] is False
     assert result["trace"][0]["output_violations"]
 

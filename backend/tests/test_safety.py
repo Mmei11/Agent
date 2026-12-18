@@ -177,3 +177,45 @@ def test_final_check_allows_safe_otc_and_stop_warning_phrases():
         "切勿超剂量叠加使用；若出现不适请立即停药就医，切勿擅自停药慢性病药物。"
     )
     assert final_check(safe_text)["level"] == "safe"
+
+
+def test_hard_treatment_violation_blocks_explicit_dosage_and_drug_advice():
+    from backend.app.safety.validators import hard_treatment_violation
+
+    assert hard_treatment_violation("多休息、补充水分，按医嘱用药即可。") is None
+    assert hard_treatment_violation("建议服用布洛芬 400mg，每日两次。") is not None
+    assert hard_treatment_violation("可以考虑口服止痛药，但需先咨询医生。") is None
+    assert hard_treatment_violation("建议服用布洛芬。") is not None
+    assert hard_treatment_violation("切勿自行服用布洛芬") is None
+
+
+def test_attachment_answer_softens_instead_of_replacing():
+    from backend.app.agent.state import ConsultationState
+    from backend.app.files.extractor import ExtractedDocument
+    from backend.app.workflows.attachments import AttachmentPlan, run_document_answer
+
+    state = ConsultationState(
+        session_id="s-att-soft",
+        turn_id=1,
+        entry_mode="health_qa",
+        attachment_documents=[
+            ExtractedDocument(
+                file_id="f-film-1",
+                filename="film.jpg",
+                kind="image",
+                text="胸部影像胶片（图片）",
+                confidence=0.8,
+                category="medical",
+            )
+        ],
+        attachment_plan=AttachmentPlan(
+            action="answer",
+            answer="片子上可见局部阴影，可能是炎症表现，建议服用抗生素治疗。",
+        ),
+    )
+    out = run_document_answer(state)
+    summary = out["task_result"]["summary"]
+    assert out["task_status"] == "completed"
+    assert "可能是炎症表现" in summary
+    assert "以上内容仅供健康参考" in summary
+    assert "暂时无法生成可靠的解读" not in summary

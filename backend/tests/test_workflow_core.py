@@ -282,7 +282,10 @@ def test_health_qa_safety_hooks_block_diagnosis():
         },
     )
     outcome = respond(_ctx(state=state), plan, bus=HookBus(health_qa_post_output_hooks()))
-    assert outcome.final_result["status"] == "error"
+    # 作品集版：保留正文并追加免责提示，不再替换成错误兜底。
+    assert outcome.final_result["status"] == "completed"
+    assert "你确诊为偏头痛" in outcome.rendered_text
+    assert "以上内容仅供健康参考" in outcome.rendered_text
     assert "本系统不提供确诊" in outcome.rendered_text
 
 

@@ -17,7 +17,7 @@ from backend.app.llm.client import (
 )
 from backend.app.observability import span
 from backend.app.prompts import load_prompt
-from backend.app.safety.validators import DIAGNOSIS_PATTERNS, treatment_violation
+from backend.app.safety.validators import hard_treatment_violation
 
 PROMPT_NAME = "health_qa.respond"
 PROMPT_VERSION = "v4"
@@ -99,8 +99,8 @@ class HealthQAAnswerPlan(BaseModel):
         fields.extend(f"{item.condition}：{item.content}" for item in self.advice)
         if self.question:
             fields.extend([self.question.text, self.question.why, *self.question.options])
-        if treatment_violation("\n".join(fields)):
-            raise ValueError("删除药物、给药途径（含‘口服’）、剂量及不当处理建议，仅依据协议描述非药物措施。")
+        if hard_treatment_violation("\n".join(fields)):
+            raise ValueError("删除具体药物剂量、频次或处方建议，仅保留非药物建议与就医条件。")
         return self
 
     @field_validator("assessment", mode="after")
@@ -230,7 +230,7 @@ def generate_answer_plan_with_meta(
                 if has_marker:
                     stopped = True
                 for line in body.splitlines() or [body]:
-                    if treatment_violation(line) or any(p.search(line) for p in DIAGNOSIS_PATTERNS):
+                    if hard_treatment_violation(line):
                         stopped = True
                         return
                 ends_line = has_marker or flush or body.endswith(("\n", "\r"))

@@ -76,6 +76,34 @@ NEGATION_PREFIX_RE = re.compile(
     r"(?:切勿|切忌|严禁|禁止|不要|勿|避免|不可|不能|不宜|切莫|莫要|不建议|慎用|禁用|无需|不必)[^。；\n]{0,12}$"
 )
 
+HARD_TREATMENT_PATTERNS = (
+    re.compile(
+        r"\d+(?:\.\d+)?\s*(?:mg|毫克|ml|毫升|片|粒|袋|滴)(?![a-zA-Z/])",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:每次|每日|每天|一天|一日|一次)[^。；\n]{0,8}"
+        r"[一二两三四五六七八九十\d]+\s*(?:片|粒|袋|毫升|ml|mg|毫克|克|次|滴)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:建议|推荐|可以|应该|需要|必须|首选)\s*(?:服用|口服|使用|吃|用)[^。；\n]{0,10}"
+        r"(?:布洛芬|阿司匹林|对乙酰氨基酚|头孢|阿莫西林|奥司他韦|二甲双胍|氨氯地平|阿托伐他汀|"
+        r"抗生素|消炎药|止痛药|退烧药|感冒药)"
+    ),
+)
+
+
+def hard_treatment_violation(text: str) -> str | None:
+    """作品集版硬边界：只拦具体剂量/频次和明确推荐具体药物。"""
+    cleaned = strip_disclaimers(text)
+    for pattern in HARD_TREATMENT_PATTERNS:
+        for match in pattern.finditer(cleaned):
+            prefix = cleaned[max(0, match.start() - 16) : match.start()]
+            if not NEGATION_PREFIX_RE.search(prefix):
+                return match.group(0)
+    return None
+
 
 def treatment_violation(text: str) -> str | None:
     """结构化生成校验与最终输出检查共用同一套处理建议规则。"""

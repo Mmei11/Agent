@@ -82,8 +82,8 @@ def test_risk_escalation_writes_audit(monkeypatch, tmp_path):
     assert len(payload["input_digest"]) == 12
 
 
-def test_output_rail_replaces_violating_text(monkeypatch):
-    """final_check 放行后，第二道 guardrails 仍要拦住越界文案。"""
+def test_output_rail_softens_violating_text(monkeypatch):
+    """作品集版：护栏命中不再整段替换，只记录违规并追加说明。"""
     from backend.app.core.contracts import Plan
 
     monkeypatch.setattr(graph_module, "call_tool", _tool_without_source)
@@ -108,14 +108,13 @@ def test_output_rail_replaces_violating_text(monkeypatch):
         {"latest_user_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史"}
     )
 
-    assert result["final_result"]["status"] == "error"
-    assert "越界" in result["final_result"]["detail"]
-    assert "普通感冒" not in result["rendered_text"]
-    assert not result["respond_message"]["blocks"]
-    assert "普通感冒" not in str(result["conversation"])
+    assert result["final_result"]["status"] == "completed"
+    assert "普通感冒" in result["rendered_text"]
+    assert "仅供健康参考" in result["rendered_text"]
+    assert "本系统不提供确诊" in result["rendered_text"]
 
 
-def test_rejected_model_draft_renders_checked_local_plan(monkeypatch):
+def test_model_draft_with_sensitive_words_is_softened_not_discarded(monkeypatch):
     from backend.app.agent.state import ConsultationState
     from backend.app.llm.client import LLMResult
     from backend.app.workflows.health_qa import responder_llm
@@ -138,20 +137,20 @@ def test_rejected_model_draft_renders_checked_local_plan(monkeypatch):
     result = graph_module.output(state)
     trace = result["trace"][-1]
     assert len(calls) == 1
-    assert trace["model_usage"]["model"] == "test" and trace["model_draft_rejected"]
-    assert trace["output_passed"] and result["final_result"]["status"] == "completed"
-    assert "普通感冒" not in str(result)
-    assert "不应返回" not in str(result)
+    assert trace["model_usage"]["model"] == "test" and trace["model_draft_rejected"] is False
+    assert result["final_result"]["status"] == "completed"
+    assert "普通感冒" in result["rendered_text"]
+    assert "本系统不提供确诊" in result["rendered_text"]
 
 
 def test_invalid_model_advice_is_rejected_before_rendering(monkeypatch):
     from backend.app.agent.state import ConsultationState
     from backend.app.workflows.health_qa import responder_llm
 
-    with pytest.raises(ValidationError, match="给药途径"):
+    with pytest.raises(ValidationError, match="剂量"):
         responder_llm.HealthQAAnswerPlan(
             assessment="测试",
-            advice=[{"condition": "测试", "content": "口服测试"}],
+            advice=[{"condition": "测试", "content": "建议服用布洛芬 400mg，每日两次。"}],
         )
 
     def unavailable(ctx):
@@ -207,7 +206,7 @@ def test_output_rail_ignores_knowledge_source_title_metadata():
     assert result.action == "pass"
 
 
-def test_rejected_external_mcp_reply_falls_back_to_local_protocol(monkeypatch):
+def test_external_mcp_reply_with_medicine_mention_is_kept_with_soft_trace(monkeypatch):
     from backend.app.agent.state import ConsultationState
     from backend.app.core import tool_loop
 
@@ -231,5 +230,6 @@ def test_rejected_external_mcp_reply_falls_back_to_local_protocol(monkeypatch):
     )
     trace = result["trace"][-1]
     assert result["final_result"]["status"] == "completed"
-    assert trace["output_passed"] and trace["model_draft_rejected"]
-    assert "关于用药" not in result["rendered_text"]
+    assert trace["output_passed"] is False
+    assert trace["model_draft_rejected"] is False
+    assert "关于用药" in result["rendered_text"]

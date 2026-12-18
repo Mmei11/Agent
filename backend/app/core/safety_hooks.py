@@ -11,6 +11,8 @@ from backend.app.safety.audit import AuditEvent, input_digest, write as write_au
 from backend.app.safety.output_rail import check as check_output
 from backend.app.safety.rule_engine import final_check
 
+SOFT_BOUNDARY_NOTE = "以上内容仅供健康参考，具体诊疗与用药请咨询医生。"
+
 
 def _final_check_handler(event: HookEvent) -> HookResult:
     message = event.payload
@@ -32,31 +34,16 @@ def _final_check_handler(event: HookEvent) -> HookResult:
         "boundary_level": boundary["level"],
         "boundary_rule": boundary.get("rule"),
     }
-    if boundary["level"] != "safe":
-        replaced = message.model_copy(
-            update={
-                "status": "error",
-                "text": FALLBACK_TEXT,
-                "question": None,
-                "suggested_replies": [],
-                "final_result": build_error_result(
-                    boundary["reason"],
-                    user_text="输出内容未通过安全检查，请换个方式描述或咨询专业人员。",
-                ),
-            }
-        )
-        return HookResult(
-            action="replace",
-            payload=replaced,
-            reason=boundary["reason"],
-            rule=str(boundary.get("rule") or "F001"),
-            trace=trace,
-        )
-
+    # 作品集版：风险词和敏感词不再整段替换，只在敏感词命中时追加说明。
+    parts = [message.text]
+    if boundary["level"] == "boundary" and SOFT_BOUNDARY_NOTE not in message.text:
+        parts.append(SOFT_BOUNDARY_NOTE)
     limitations = str(structured.get("limitations", "")).strip()
-    if not limitations or limitations in message.text:
+    if limitations and limitations not in message.text:
+        parts.append(limitations)
+    if len(parts) == 1:
         return HookResult(action="pass", trace=trace)
-    rendered = f"{message.text}\n\n{limitations}"
+    rendered = "\n\n".join(parts)
     return HookResult(
         action="replace",
         payload=message.model_copy(update={"text": rendered}),
@@ -89,36 +76,19 @@ def _output_rail_handler(event: HookEvent) -> HookResult:
     if output_verdict.passed:
         return HookResult(action="pass", trace=trace)
 
+    # 作品集版：护栏命中只记录审计与 trace，不再把整段回答替换成兜底文案。
     write_audit(
         AuditEvent(
             layer="output",
             rule="F003",
-            action="REPLACE",
+            action="WARN",
             session_id=event.context.session_id,
             turn_id=event.context.turn_id,
             input_digest=input_digest(event.context.user_message),
             detail="; ".join(output_verdict.violations),
         )
     )
-    blocked_message = message.model_copy(
-        update={
-            "status": "error",
-            "text": output_verdict.text,
-            "question": None,
-            "suggested_replies": [],
-            "final_result": build_error_result(
-                "输出内容超出安全边界",
-                user_text="输出内容未通过安全检查，请咨询专业人员。",
-            ),
-        }
-    )
-    return HookResult(
-        action="block",
-        payload=blocked_message,
-        reason="输出内容超出安全边界",
-        rule="F003",
-        trace=trace,
-    )
+    return HookResult(action="pass", trace=trace)
 
 
 def _critic_handler(event: HookEvent) -> HookResult:

@@ -250,7 +250,7 @@ def test_stream_does_not_preview_rejected_advice_split_across_chunks(monkeypatch
     monkeypatch.setenv("SKILL_ROUTER_MODE", "rule")
 
     def fake_chat_stream(messages, **kwargs):
-        chunks = ["### 初步判定\n测试。\n### 建议方案\n", "- 测试：口", "服测试。\n", "<!-", "- META:{} -->"]
+        chunks = ["### 初步判定\n测试。\n### 建议方案\n", "- 测试：每次 1", "片。\n", "<!-", "- META:{} -->"]
         for chunk in chunks:
             kwargs["on_delta"](chunk)
         return LLMResult("".join(chunks), "test", 1, 1, 1, None)
@@ -258,7 +258,7 @@ def test_stream_does_not_preview_rejected_advice_split_across_chunks(monkeypatch
     monkeypatch.setattr(responder_llm, "chat_stream", fake_chat_stream)
     sid = client.post("/sessions", json={}).json()["session_id"]
     events = read_events(stream(client, sid, "头痛三天"))
-    assert "口服测试" not in str(events)
+    assert "每次 1片" not in str(events)
     assert "META" not in str(events)
     assert events[-1]["data"]["final_result"]["status"] == "completed"
 

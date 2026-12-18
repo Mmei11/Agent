@@ -483,36 +483,30 @@ def answer_followup(state: ConsultationState) -> dict:
         differential_replaced = True
         _audit_replaced(state, "F002", "鉴别诊断式列举")
 
-    # 与 output 节点相同的两道检查：规则边界 + guardrails 复核。
+    # 与 output 节点相同的两道检查：作品集版只记录违规，不再整段替换模型回答。
     boundary = final_check(text)
     boundary_rule = boundary.get("rule")
     output_passed = True
-    output_violations = []
+    output_violations: list[str] = []
     if boundary["level"] != "safe":
         _audit_replaced(state, boundary_rule or "F001", boundary["reason"])
-        # 不提供具体处理，但保留就医方向；比固定拒绝文案更有用。
-        text = blocked_answer(result)
-        grounded = False
         output_passed = False
-        output_violations = [boundary["reason"]]
-    else:
-        # 先过规则边界再补免责声明/依据，避免把“处方”等词喂给 final_check。
-        if not service_unavailable:
-            text = _with_context(
-                text, result, grounded, memory_reference=memory_reference
-            )
-        with span("safety.output", kind="safety") as record:
-            verdict = check_output(
-                text,
-                uses_knowledge=grounded and bool(result.get("source_note")),
-            )
-            record.attributes["output.passed"] = verdict.passed
-            record.attributes["output.violations"] = len(verdict.violations)
-        if not verdict.passed:
-            _audit_replaced(state, "F003", "; ".join(verdict.violations))
-            output_passed = False
-            output_violations = list(verdict.violations)
-            text = blocked_answer(result) if result else SAFE_FALLBACK
+        output_violations.append(str(boundary["reason"]))
+    if not service_unavailable:
+        text = _with_context(
+            text, result, grounded, memory_reference=memory_reference
+        )
+    with span("safety.output", kind="safety") as record:
+        verdict = check_output(
+            text,
+            uses_knowledge=grounded and bool(result.get("source_note")),
+        )
+        record.attributes["output.passed"] = verdict.passed
+        record.attributes["output.violations"] = len(verdict.violations)
+    if not verdict.passed:
+        _audit_replaced(state, "F003", "; ".join(verdict.violations))
+        output_passed = False
+        output_violations.extend(verdict.violations)
 
     scope = current_trace()
     return {

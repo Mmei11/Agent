@@ -90,9 +90,10 @@ def test_unified_post_output_safety_chain_clean_and_blocks_unsafe():
         },
     )
     unsafe_outcome = respond(unsafe_ctx, unsafe_plan, bus=bus)
-    assert unsafe_outcome.message.status == "error"
-    assert "阿莫西林" not in unsafe_outcome.rendered_text
-    assert "偏头痛" not in unsafe_outcome.rendered_text
+    # 作品集版：不再整段拦截，保留正文并追加免责提示。
+    assert unsafe_outcome.message.status == "completed"
+    assert "阿莫西林" in unsafe_outcome.rendered_text
+    assert "以上内容仅供健康参考" in unsafe_outcome.rendered_text
 
 
 def test_health_endpoint_reports_workflows_and_feature_flags(monkeypatch):
