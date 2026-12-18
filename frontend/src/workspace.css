@@ -1335,8 +1335,7 @@
     width: 100%;
   }
 
-  .memory-backdrop,
-  .memory-overlay {
+  .memory-backdrop {
     padding: 12px;
   }
   .memory-panel {

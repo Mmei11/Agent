@@ -125,8 +125,7 @@ button:disabled {
   color: #1a7458;
 }
 
-.memory-backdrop,
-.memory-overlay {
+.memory-backdrop {
   position: fixed;
   inset: 0;
   z-index: 50;
@@ -1021,31 +1020,6 @@ footer .build-tag,
 
 .confirm-actions button:disabled {
   opacity: 0.55;
-}
-
-.memory-details {
-  margin-top: 16px;
-  padding: 0 18px 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: #f7faf8;
-  font-size: 14px;
-  line-height: 1.8;
-  overflow-wrap: anywhere;
-}
-
-.memory-details h3 {
-  font-size: 15px;
-  color: var(--accent);
-  margin: 14px 0 4px;
-}
-
-.memory-details p,
-.memory-details ul {
-  margin: 0;
-}
-.memory-details ul {
-  padding-left: 18px;
 }
 
 /* R2: RespondMessage 结构化块与内嵌问题卡 */

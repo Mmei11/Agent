@@ -36,58 +36,6 @@ const NODE_LABELS = {
   general_answer: "整理回答",
 };
 
-// 面向使用者展示结构化记忆，省略导出文本中的会话 ID 和调试接口。
-function SessionMemory({ data }) {
-  const {
-    summary,
-    details = [],
-    open_questions: questions = [],
-    recent_topic: topic,
-  } = data;
-  if (!summary && !topic && !details.length && !questions.length) {
-    return <p className="muted">还没有可展示的记忆。</p>;
-  }
-  return (
-    <div className="memory-details">
-      {topic && (
-        <>
-          <h3>最近话题</h3>
-          <p>{topic}</p>
-        </>
-      )}
-      {summary && (
-        <>
-          <h3>更早对话摘要</h3>
-          <p>{summary}</p>
-        </>
-      )}
-      {details.length > 0 && (
-        <>
-          <h3>记住的细节</h3>
-          <ul>
-            {details.map((item, index) => (
-              <li key={index}>
-                {item.turn ? `第 ${item.turn} 轮 · ` : ""}
-                {item.text}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {questions.length > 0 && (
-        <>
-          <h3>待补充的信息</h3>
-          <ul>
-            {questions.map((question, index) => (
-              <li key={index}>{question}</li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
-  );
-}
-
 const EVENT_LABELS = {
   user_message: "提问",
   assistant_message: "回答",
@@ -280,11 +228,6 @@ export default function App() {
   const liveStoreRef = useRef(null);
   // 反馈提交状态："" → submitting → done / error
   const [feedbackStatus, setFeedbackStatus] = useState("");
-  // 记忆弹层：打开时才请求，避免每轮都拉一次。
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const [memoryData, setMemoryData] = useState(null);
-  const [memoryLoading, setMemoryLoading] = useState(false);
-  const [memoryError, setMemoryError] = useState("");
   // R4：事件日志与分支状态
   const [branches, setBranches] = useState([]);
   const [activeBranchId, setActiveBranchId] = useState("main");
@@ -436,16 +379,15 @@ export default function App() {
   }, [sessionId, activeBranchId, restoring, refreshBranchesAndEvents]);
 
   useEffect(() => {
-    if (!memoryOpen && !branchModalOpen && !pendingBranchEvent) return;
+    if (!branchModalOpen && !pendingBranchEvent) return;
     function onKeyDown(event) {
       if (event.key !== "Escape" || creatingBranch) return;
       if (pendingBranchEvent) setPendingBranchEvent(null);
       else if (branchModalOpen) setBranchModalOpen(false);
-      else setMemoryOpen(false);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [memoryOpen, branchModalOpen, pendingBranchEvent, creatingBranch]);
+  }, [branchModalOpen, pendingBranchEvent, creatingBranch]);
 
   // 所有 Hook 都已声明完毕，可以按登录态切换整页内容。
   if (user === undefined) {
@@ -1025,22 +967,6 @@ export default function App() {
 
   const activeBranchObj = branches.find((b) => b.branch_id === activeBranchId);
 
-  // 打开记忆导出视图：只读请求，不改变会话状态。
-  async function openMemory() {
-    if (!sessionId) return;
-    setMemoryOpen(true);
-    setMemoryLoading(true);
-    setMemoryError("");
-    try {
-      const data = await requestJson(sessionPath(sessionId, activeBranchId, "/memory"));
-      setMemoryData(data);
-    } catch (err) {
-      setMemoryError(err.message || "读取失败，请稍后重试。");
-    } finally {
-      setMemoryLoading(false);
-    }
-  }
-
   const greeting = (() => {
     // 按北京时间（Asia/Shanghai）计算，不依赖浏览器所在时区。
     const hourText = new Intl.DateTimeFormat("en-US", {
@@ -1321,19 +1247,6 @@ export default function App() {
                         {branches.length > 1 && (
                           <span className="branch-count">{branches.length}</span>
                         )}
-                      </button>
-                    )}
-                    {sessionId && (
-                      <button
-                        className="header-action"
-                        type="button"
-                        onClick={openMemory}
-                        disabled={locked}
-                        aria-label="会话记忆"
-                        title="会话记忆"
-                      >
-                        <Icon name="book" />
-                        <span>会话记忆</span>
                       </button>
                     )}
                     <button
@@ -1710,37 +1623,6 @@ export default function App() {
         </main>
       </div>
 
-      {memoryOpen && (
-        <div
-          className="memory-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label="会话记忆"
-          onClick={() => setMemoryOpen(false)}
-        >
-          <div className="memory-panel" onClick={(event) => event.stopPropagation()}>
-            <div className="memory-header">
-              <div>
-                <span className="section-kicker">SESSION MEMORY</span>
-                <h2>会话记忆</h2>
-              </div>
-              <button
-                className="history-close"
-                onClick={() => setMemoryOpen(false)}
-                aria-label="关闭记忆视图"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="memory-note">这里只展示当前会话中跨轮保留的补充信息。</p>
-            {memoryLoading && <p className="muted">正在读取记忆…</p>}
-            {memoryError && <p className="feedback-error">{memoryError}</p>}
-            {!memoryLoading && !memoryError && memoryData && (
-              <SessionMemory data={memoryData} />
-            )}
-          </div>
-        </div>
-      )}
       {branchModalOpen && (
         <div
           className="memory-backdrop"

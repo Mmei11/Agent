@@ -361,7 +361,6 @@ USE_MODEL=1 uv run python -m eval.semantic_redteam
 - **会话记忆卡**：已确认事实、已给结论、未决问题、最近话题、非字段细节，随 checkpoint 持久化。
 - **滚动摘要**：最近窗口外累计 12 条触发，摘要 ≤300 字；失败时保留旧摘要并重试。
 - **上下文装配**：按节点声明和字符预算组装消息，超预算按"安全相关 > 当前轮 > 历史摘要 > 早期原文"裁剪。
-- **只读导出视图**：`GET /sessions/{id}/memory` 返回结构化记忆卡和 Markdown 视图，不改变会话状态。
 
 长会话评测 `LS01`（24 轮 dev）和 `LS02`（20 轮 holdout）用于验证跨轮保持；远距上下文的 `answer` 探针从 0 提升到 1.000，说明信息来自记忆卡而不是更大的窗口。
 
@@ -499,7 +498,6 @@ trace 默认落 JSONL，也可同时送 Langfuse；采集端对手机号、身�
 | `GET` | `/sessions/{session_id}/events` | 读取 append-only 会话事件链（支持按 `branch_id` 过滤） |
 | `POST` | `/sessions/{session_id}/branch` | 从指定 `parent_event_id` 开启新分支并返回重放状态 |
 | `GET` | `/sessions/{session_id}/branches` | 列出会话全部分支 |
-| `GET` | `/sessions/{session_id}/memory` | 读取会话记忆卡（只读） |
 | `DELETE` | `/sessions/{session_id}` | 删除会话及其检查点 |
 | `POST` | `/sessions/{session_id}/feedback` | 提交本轮反馈 |
 | `GET` | `/me/sessions` | 当前账号的会话历史 |
@@ -525,11 +523,10 @@ curl -s http://localhost:8081/sessions/SESSION_ID/messages \
   -d '{"message":"虚构人物表示，前两天开始，主要在前额"}'
 ```
 
-查询会话、记忆或删除：
+查询会话或删除：
 
 ```sh
 curl -s http://localhost:8081/sessions/SESSION_ID
-curl -s http://localhost:8081/sessions/SESSION_ID/memory
 curl -X DELETE http://localhost:8081/sessions/SESSION_ID
 ```
 
@@ -639,7 +636,7 @@ USE_MODEL=1 uv run python -m eval.baseline --cases eval/cases.jsonl --output eva
 │   │   ├── api/            # FastAPI 路由、健康检查、账号、鉴权、限流、体积边界、在途锁
 │   │   ├── accounts/       # 用户、会话归属、密码与令牌
 │   │   ├── context/        # 节点预算与上下文装配
-│   │   ├── memory/         # 会话记忆卡、滚动摘要、导出视图
+│   │   ├── memory/         # 会话记忆卡、滚动摘要
 │   │   ├── knowledge/      # 知识条目、来源、pgvector 索引与中文药典/检验参考库
 │   │   ├── skills/         # 技能注册表与路由
 │   │   ├── tools/          # ToolSpec 契约、目录、MCP 客户端、外部示例服务、熔断
