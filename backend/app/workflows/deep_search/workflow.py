@@ -65,7 +65,7 @@ def run_deep_search(state: ConsultationState) -> dict:
         if docs is None:
             docs = extract_attachments(list(state.attachments))
         att_ctx = format_attachment_context([
-            doc for doc in docs if doc.content_category != "general"
+            doc for doc in docs if doc.content_category == "medical"
         ])
         if att_ctx:
             query = f"{raw_query}\n\n{att_ctx}".strip()

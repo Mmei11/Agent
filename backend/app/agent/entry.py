@@ -12,7 +12,11 @@ from backend.app.files.store import attachment_error
 from backend.app.observability import current_trace
 from backend.app.safety.input_rail import inspect
 from backend.app.storage.events import safe_append_event
-from backend.app.workflows.attachments import has_medical_question, use_document_answer
+from backend.app.workflows.attachments import (
+    AttachmentPlan,
+    plan_attachment_turn,
+    select_attachment_evidence,
+)
 
 VALID_MODES = {"health_qa", "deep_search", "report", "drug"}
 
@@ -43,14 +47,14 @@ def entry_route(state: ConsultationState) -> dict:
     result = _route(state)
     mode = result["entry_mode"]
     result["attachment_documents"] = None
+    result["attachment_plan"] = None
     current_files = list(state.attachments or [])
     previous = state.task_result or {}
     text = state.latest_user_message.strip()
     continuing_document = (
         not current_files
         and previous.get("task") == mode
-        and previous.get("attachment_reading")
-        and not has_medical_question(text)
+        and (previous.get("attachment_reading") or mode == "report")
     )
     prior_files = list(previous.get("attachments") or []) if continuing_document else []
     files = current_files or prior_files
@@ -62,12 +66,40 @@ def entry_route(state: ConsultationState) -> dict:
         else:
             docs = extract_attachments(files)
             result["attachment_documents"] = docs
-            if continuing_document or use_document_answer(mode, text, docs):
-                question = verdict.redacted_text or "请阅读这些附件"
+            question = verdict.redacted_text or "请阅读这些附件"
+            if mode != "health_qa" and result.get("conversation"):
+                result["latest_user_message"] = question
+                result["conversation"][0]["text"] = question
+            if verdict.is_jailbreak:
+                plan = AttachmentPlan(
+                    action="clarify", answer="请告诉我希望从附件中了解哪部分内容。"
+                )
+            else:
+                plan = plan_attachment_turn(state, mode, question, docs)
+            if plan and plan.action == "use_attachment":
+                selected = select_attachment_evidence(mode, docs, plan)
+                if any(doc.content_category != "unknown" for doc in selected):
+                    result.update(
+                        attachment_documents=selected,
+                        latest_user_message=question,
+                    )
+                    if mode != "health_qa":
+                        result["attachments"] = files
+                else:
+                    plan = AttachmentPlan(
+                        action="clarify",
+                        answer="我还没能从附件确认这一步需要的信息。请指出想看的一行内容，或告诉我你想核对的具体项目。",
+                    )
+            if plan and plan.action == "ignore_attachment":
+                result["attachment_documents"] = []
+            elif (plan and plan.action in {"answer", "clarify"}) or (
+                plan is None and (continuing_document or any(doc.readable for doc in docs))
+            ):
                 result.update(
                     latest_user_message=question,
                     task_status="reading_attachment",
                     task_result={},
+                    attachment_plan=plan,
                     attachments=files,
                     conversation=[{
                         "role": "user", "text": question, "mode": mode,

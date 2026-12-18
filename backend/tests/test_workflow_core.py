@@ -385,6 +385,7 @@ def test_health_qa_and_deep_search_extract_attachments(monkeypatch):
         kind="pdf",
         text="空腹血糖 7.8 mmol/L，HbA1c 7.1%。",
         confidence=0.92,
+        category="medical",
     )
     monkeypatch.setattr(
         "backend.app.files.extractor.extract_attachments",

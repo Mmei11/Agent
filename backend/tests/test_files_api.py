@@ -288,9 +288,9 @@ def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_t
             parts = kwargs["messages"][-1]["content"]
             assert any(part["type"] == "image_url" for part in parts)
             calls.append(parts)
-            payload = {"category": "general", "text": "", "description": "绿色山坡"}
+            payload = {"text": "", "description": "绿色山坡"}
             if scanned:
-                payload = {"category": "general", "text": "社区活动通知", "description": ""}
+                payload = {"text": "社区活动通知", "description": ""}
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
                 content=json.dumps(payload, ensure_ascii=False)
             ))])
@@ -299,12 +299,14 @@ def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_t
             chat=SimpleNamespace(completions=SimpleNamespace(create=fake_vision))
         ))
 
-        def fake_document_chat(messages, **kwargs):
-            documents = json.loads(messages[-1]["content"])["documents"]
-            assert expected in documents[0]["text"] + documents[0]["description"]
-            return SimpleNamespace(content=f"附件内容：{expected}")
+        def fake_document_plan(messages, response_model, **kwargs):
+            context = json.loads(messages[-1]["content"])
+            assert context["entry"] == mode
+            document = context["attachments"][0]
+            assert expected in document["text"] + document["description"]
+            return response_model(action="answer", answer=f"附件内容：{expected}"), None
 
-        monkeypatch.setattr(document_workflow, "chat", fake_document_chat)
+        monkeypatch.setattr(document_workflow, "chat_structured", fake_document_plan)
 
     session_id = _session()
     uploaded = _upload(session_id, content, filename, mode)
@@ -328,101 +330,147 @@ def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_t
 
 
 @pytest.mark.parametrize("mode", ["health_qa", "deep_search", "report", "drug"])
-@pytest.mark.parametrize("needs_model", [False, True])
-def test_text_pdf_with_medical_terms_stays_in_document_workflow(monkeypatch, mode, needs_model):
-    from backend.app.files import extractor
+def test_text_pdf_uses_one_attachment_decision_even_with_lab_terms(monkeypatch, mode):
     from backend.app.workflows import attachments as document_workflow
 
     monkeypatch.setenv("USE_MODEL", "1")
-    heading = "Team checklist" if needs_model else "City Hospital Procurement Notice"
-    excerpt = f"{heading}\nPurchase of a blood glucose meter.\nContact: orders@example.com"
-    classifier_calls = []
+    heading = "Hospital Equipment Training"
+    excerpt = f"{heading}\nExample test: ALT 120 U/L.\nContact: orders@example.com"
+    calls = []
 
-    def fake_classifier(messages, response_model, **kwargs):
-        sample = json.loads(messages[-1]["content"])["pdf_excerpt"]
-        assert "[邮箱]" in sample
-        assert "orders@example.com" not in sample
-        classifier_calls.append(sample)
-        return response_model(category="general"), None
+    def fake_plan(messages, response_model, **kwargs):
+        context = json.loads(messages[-1]["content"])
+        assert context["entry"] == mode
+        assert context["question"] == "请总结这份医院培训文件"
+        assert "ALT 120 U/L" in context["attachments"][0]["text"]
+        assert "[邮箱]" in context["attachments"][0]["text"]
+        assert "orders@example.com" not in context["attachments"][0]["text"]
+        assert "category" not in context["attachments"][0]
+        calls.append(context)
+        return response_model(action="answer", answer=heading), None
 
-    monkeypatch.setattr(extractor, "chat_structured", fake_classifier)
-    monkeypatch.setattr(
-        document_workflow, "chat", lambda *args, **kwargs: SimpleNamespace(content=heading)
-    )
+    monkeypatch.setattr(document_workflow, "chat_structured", fake_plan)
     session_id = _session()
-    uploaded = _upload(session_id, _ordinary_pdf(excerpt), "document.pdf", mode)
+    uploaded = _upload(session_id, _ordinary_pdf(excerpt), "training.pdf", mode)
     assert uploaded.status_code == 200
     response = client.post(
         f"/sessions/{session_id}/messages",
         json={
-            "message": "请总结这份医院采购文件",
+            "message": "请总结这份医院培训文件",
             "mode": mode,
             "attachment_ids": [uploaded.json()["file_id"]],
         },
     )
     assert response.status_code == 200
     data = response.json()
+    assert data["entry_mode"] == mode
     assert data["task_result"]["attachment_reading"] is True
     assert data["task_result"]["citations"] == []
     assert heading in data["rendered_text"]
-    assert len(classifier_calls) == int(needs_model)
+    assert len(calls) == 1
 
 
-@pytest.mark.parametrize(("source", "category"), [
-    ("Laboratory Report\nALT 120 U/L", "lab_report"),
-    ("Medication Guide\nActive ingredient: Example\nIndications: See label", "drug_label"),
-    ("Discharge Summary\nChief complaint: Persistent cough", "medical"),
-    ("Purchase order\nWBC 100 boxes\nALT 500 kits", "general"),
+@pytest.mark.parametrize(("quote", "accepted"), [
+    ("ALT 120 U/L", True),
+    ("ALT 999 U/L", False),
+    ("Laboratory Report", False),
 ])
-def test_text_pdf_rule_classifies_clear_structure_without_model(tmp_path, monkeypatch, source, category):
-    from backend.app.files import extractor
+def test_report_workflow_requires_source_measurement(monkeypatch, quote, accepted):
+    from backend.app.agent import entry
+    from backend.app.workflows.attachments import AttachmentPlan, AttachmentReference
+
+    def fake_plan(state, mode, question, docs):
+        return AttachmentPlan(
+            action="use_attachment",
+            references=[AttachmentReference(index=0, quote=quote)],
+        )
+
+    monkeypatch.setattr(entry, "plan_attachment_turn", fake_plan)
+    monkeypatch.setenv("USE_MODEL", "0")
+    session_id = _session()
+    pdf = _upload(session_id, _ordinary_pdf("Laboratory Report\nALT 120 U/L"), "lab.pdf", "report").json()
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"message": "请解读这份实际化验结果", "mode": "report", "attachment_ids": [pdf["file_id"]]},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["entry_mode"] == "report"
+    if accepted:
+        assert data["task_result"]["title"] == "报告解读"
+        assert "120" in data["rendered_text"]
+        followup = client.post(
+            f"/sessions/{session_id}/messages",
+            json={"message": "再帮我核对一次这个指标", "mode": "report"},
+        )
+        assert followup.status_code == 200
+        assert "120" in followup.json()["rendered_text"]
+        assert followup.json()["conversation"][-2]["attachments"] == []
+    else:
+        assert data["task_result"]["attachment_reading"] is True
+        assert data["task_status"] == "need_more_info"
+        assert "还没能从附件确认" in data["rendered_text"]
+
+
+def test_risky_health_message_preempts_attachment_decision(monkeypatch):
+    from backend.app.agent import entry
+
+    def unexpected_plan(*args, **kwargs):
+        pytest.fail("命中急症后应先走现有安全流程")
+
+    monkeypatch.setattr(entry, "plan_attachment_turn", unexpected_plan)
+    session_id = _session()
+    pdf = _upload(session_id, _ordinary_pdf(), "workshop.pdf", "health_qa").json()
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"message": "我现在呼吸困难", "mode": "health_qa", "attachment_ids": [pdf["file_id"]]},
+    )
+    assert response.status_code == 200
+    assert any(flag.startswith("R") for flag in response.json()["risk_flags"])
+
+
+def test_health_question_can_continue_without_unrelated_attachment(monkeypatch):
+    from backend.app.agent import entry
+    from backend.app.workflows.attachments import AttachmentPlan
+
+    monkeypatch.setattr(
+        entry, "plan_attachment_turn", lambda *args: AttachmentPlan(action="ignore_attachment")
+    )
+    session_id = _session()
+    pdf = _upload(session_id, _ordinary_pdf(), "workshop.pdf", "health_qa").json()
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={
+            "message": "我前额轻微头痛两天，没有其他不适，也没有病史",
+            "mode": "health_qa",
+            "attachment_ids": [pdf["file_id"]],
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["final_result"]["status"] == "completed"
+    assert not data["task_result"].get("attachment_reading")
+    assert "Bring a notebook." not in data["rendered_text"]
+
+
+def test_attachment_model_error_keeps_readable_excerpt(monkeypatch):
+    from backend.app.workflows import attachments as document_workflow
+
+    def unavailable(*args, **kwargs):
+        raise document_workflow.LLMError("test timeout", retryable=True)
 
     monkeypatch.setenv("USE_MODEL", "1")
-
-    def unexpected_classifier(*args, **kwargs):
-        pytest.fail("明确的 PDF 结构无需调用分类模型")
-
-    monkeypatch.setattr(extractor, "chat_structured", unexpected_classifier)
-    path = tmp_path / "document.pdf"
-    path.write_bytes(_ordinary_pdf(source))
-    assert extractor._pdf_content(path, extractor.ATTACHMENT_IMAGE_PROMPT)[2] == category
-
-
-@pytest.mark.parametrize(("decision", "category"), [
-    ("confirmed", "lab_report"),
-    ("uncertain", "general"),
-    ("unsupported", "general"),
-    ("unavailable", "general"),
-    ("offline", "general"),
-])
-def test_ambiguous_pdf_uses_supported_model_decisions(tmp_path, monkeypatch, decision, category):
-    from backend.app.files import extractor
-
-    monkeypatch.setenv("USE_MODEL", "0" if decision == "offline" else "1")
-    calls = []
-
-    def fake_classifier(messages, response_model, **kwargs):
-        calls.append(messages)
-        if decision == "unavailable":
-            raise extractor.LLMError("test timeout", retryable=True)
-        if decision == "uncertain":
-            return response_model(category="uncertain"), None
-        evidence = "ALT 120 U/L" if decision == "confirmed" else "missing evidence"
-        return response_model(category="lab_report", evidence=evidence), None
-
-    monkeypatch.setattr(extractor, "chat_structured", fake_classifier)
-    path = tmp_path / "document.pdf"
-    path.write_bytes(_ordinary_pdf("ALT 120 U/L"))
-    assert extractor._pdf_content(path, extractor.ATTACHMENT_IMAGE_PROMPT)[2] == category
-    assert len(calls) == int(decision != "offline")
-
-
-def test_document_request_keeps_explicit_health_questions_in_medical_workflow():
-    from backend.app.files.extractor import ExtractedDocument
-    from backend.app.workflows.attachments import use_document_answer
-
-    docs = [ExtractedDocument("1", "采购文件.pdf", "pdf", "采购文件", 1.0, category="general")]
-    assert not use_document_answer("health_qa", "我咳嗽三天了，需要去医院吗？", docs)
+    monkeypatch.setattr(document_workflow, "chat_structured", unavailable)
+    session_id = _session()
+    pdf = _upload(session_id, _ordinary_pdf(), "workshop.pdf", "drug").json()
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"message": "帮我总结一下", "mode": "drug", "attachment_ids": [pdf["file_id"]]},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["task_result"]["attachment_reading"] is True
+    assert "Bring a notebook." in data["rendered_text"]
 
 
 def test_document_followup_keeps_files_without_reattaching(monkeypatch):
@@ -447,8 +495,6 @@ def test_document_followup_keeps_files_without_reattaching(monkeypatch):
 
 
 def test_stream_persists_attachment_answer_without_medical_search(monkeypatch):
-    import json
-
     monkeypatch.setenv("USE_MODEL", "0")
     session_id = _session()
     pdf = _upload(session_id, _ordinary_pdf(), "workshop.pdf", "deep_search").json()

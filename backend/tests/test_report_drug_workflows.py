@@ -23,6 +23,7 @@ def test_report_workflow_detects_critical_and_abnormal_values(monkeypatch):
                 kind="pdf",
                 text="血钾: 6.8 mmol/L\n谷丙转氨酶: 120 U/L",
                 confidence=0.92,
+                category="lab_report",
             )
         ],
     )
@@ -76,6 +77,7 @@ def test_drug_workflow_requires_confirmation_before_showing_label(monkeypatch):
                 kind="image",
                 text="药品名称：布洛芬缓释胶囊\n规格：0.3g",
                 confidence=0.9,
+                category="drug_label",
             )
         ],
     )

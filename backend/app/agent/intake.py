@@ -143,14 +143,14 @@ def intake(state: ConsultationState) -> dict:
         )
     raw_display_message = verdict.redacted_text
     message = raw_display_message
-    if state.attachments:
+    if state.attachments or state.attachment_documents:
         from backend.app.files.extractor import extract_attachments, format_attachment_context
 
         docs = state.attachment_documents
         if docs is None:
             docs = extract_attachments(list(state.attachments))
         att_ctx = format_attachment_context([
-            doc for doc in docs if doc.content_category != "general"
+            doc for doc in docs if doc.content_category == "medical"
         ])
         if att_ctx:
             message = f"{message}\n\n{att_ctx}".strip()
