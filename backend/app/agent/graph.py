@@ -540,6 +540,7 @@ def output(state: ConsultationState) -> dict:
                 conversation=state.conversation,
                 asked_questions=state.asked_questions,
                 pending_question=state.pending_question,
+                history_summary=str((state.session_memory or {}).get("summary") or ""),
                 turn_id=state.turn_id,
             )
 

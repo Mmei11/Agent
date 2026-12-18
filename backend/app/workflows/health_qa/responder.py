@@ -15,6 +15,7 @@ from backend.app.core.contracts import (
     RespondMessage,
     TurnContext,
 )
+from backend.app.memory.summary import SUMMARY_MAX_CHARS
 from backend.app.skills.schema import SkillManifest
 from backend.app.workflows.health_qa.policy import select_answer_first_question
 
@@ -198,6 +199,7 @@ def build_answer_first_plan(
     conversation: list[dict[str, Any]] | None = None,
     asked_questions: list[str] | None = None,
     pending_question: dict[str, Any] | None = None,
+    history_summary: str = "",
     turn_id: int = 0,
     use_model: bool | None = None,
 ) -> Plan:
@@ -219,6 +221,7 @@ def build_answer_first_plan(
             llm_ctx = {
                 "latest_user_message": user_message,
                 "recent_conversation": _recent_dialogue(conversation),
+                "history_summary": str(history_summary or "").strip()[:SUMMARY_MAX_CHARS],
                 "case_summary": summary,
                 "collected_facts": collected_facts,
                 "skill": skill_name,

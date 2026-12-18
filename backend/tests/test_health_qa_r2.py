@@ -367,3 +367,97 @@ def test_protocol_duration_elderly_and_guidance_fields():
         "两岁宝宝拉肚子",
     )
     assert any(f.flag == "U160" for f in toddler_flags)
+
+
+def test_llm_ctx_includes_history_summary(monkeypatch):
+    from backend.app.clinical.case import ClinicalCase
+    from backend.app.llm.client import LLMResult
+    from backend.app.skills.registry import load_skill
+    from backend.app.workflows.health_qa import responder_llm
+    from backend.app.workflows.health_qa.responder import build_answer_first_plan
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    captured: dict = {}
+
+    def fake_generate(ctx):
+        captured.update(ctx)
+        return (
+            responder_llm.HealthQAAnswerPlan(
+                assessment="针对你描述的情况先做观察。",
+                possible_causes=["常见诱因包括作息波动（仅供参考，不能替代医生诊断）。"],
+                advice=[
+                    responder_llm.AdviceItem(condition="如果症状加重", content="请立即前往急诊。"),
+                    responder_llm.AdviceItem(condition="如果目前平稳", content="注意休息并观察变化。"),
+                ],
+                warning="",
+                need_question=False,
+                question=None,
+                follow_up_prompts=["接下来怎么护理？", "什么时候需要就医？"],
+                disposition="routine",
+            ),
+            LLMResult(
+                content="{}",
+                model="qwen-plus",
+                input_tokens=100,
+                output_tokens=80,
+                latency_ms=300,
+                cost_estimate=0.001,
+            ),
+        )
+
+    monkeypatch.setattr(responder_llm, "generate_answer_plan_with_meta", fake_generate)
+
+    def call(**overrides):
+        captured.clear()
+        kwargs = dict(
+            skill_name="headache",
+            manifest=load_skill("headache").manifest,
+            case=ClinicalCase(chief_complaint="头痛"),
+            collected_facts={"主要症状": ["头痛"]},
+            missing_fields=[],
+            tool_results={},
+            department_intent=False,
+            user_message="头还是有点痛",
+            turn_id=2,
+        )
+        kwargs.update(overrides)
+        return build_answer_first_plan(**kwargs)
+
+    call(history_summary="更早对话摘要：头痛三天，无发热")
+    assert captured["history_summary"] == "更早对话摘要：头痛三天，无发热"
+
+    call()
+    assert captured["history_summary"] == ""
+
+    call(history_summary="摘" * 400)
+    assert len(captured["history_summary"]) == 300
+
+
+def test_output_passes_session_memory_summary_to_plan(monkeypatch):
+    from backend.app.agent import graph as graph_module
+    from backend.app.agent.state import ConsultationState
+    from backend.app.core.contracts import Plan
+
+    monkeypatch.delenv("USE_MODEL", raising=False)
+    captured: dict = {}
+
+    def fake_plan(**kwargs):
+        captured.update(kwargs)
+        return Plan(
+            action="respond",
+            meta={
+                "final_result": {"status": "completed", "limitations": ""},
+                "follow_up_prompts": [],
+            },
+        )
+
+    monkeypatch.setattr(graph_module, "build_answer_first_plan", fake_plan)
+    state = ConsultationState(
+        latest_user_message="头还是有点痛",
+        collected_facts={"主要症状": ["头痛"]},
+        missing_fields=[],
+        session_memory={"summary": "更早对话摘要：头痛三天"},
+    )
+    graph_module.output(state)
+
+    assert captured["history_summary"] == "更早对话摘要：头痛三天"

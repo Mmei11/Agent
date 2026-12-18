@@ -20,9 +20,9 @@ from backend.app.prompts import load_prompt
 from backend.app.safety.validators import DIAGNOSIS_PATTERNS, treatment_violation
 
 PROMPT_NAME = "health_qa.respond"
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 STREAM_PROMPT_NAME = "health_qa.respond_stream"
-STREAM_PROMPT_VERSION = "v3"
+STREAM_PROMPT_VERSION = "v4"
 
 _META_RE = re.compile(r"<!--\s*META:(.*?)\s*-->", re.DOTALL)
 # 模型偶尔只写收尾的 **（如“花粉刺激**：”），补齐成对的加粗标记。
