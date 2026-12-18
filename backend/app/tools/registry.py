@@ -65,7 +65,13 @@ TOOL_REGISTRY = {
 # Phase 4：契约化注册表统一走 catalog；上面那份留给旧测试。
 
 
-def call_tool(name: str, params: dict) -> ToolResult:
+def call_tool(
+    name: str,
+    params: dict,
+    *,
+    timeout_s: float | None = None,
+    max_attempts: int | None = None,
+) -> ToolResult:
     """按目录调用工具，内部工具和外部 MCP 工具走同一条路。
 
     未注册的名字也返回结构化失败，不抛异常。
@@ -77,7 +83,9 @@ def call_tool(name: str, params: dict) -> ToolResult:
     spec = DEFAULT_CATALOG.get(name)
     if spec is None:
         return DEFAULT_CATALOG.call(name, params)
-    return call_with_reliability(spec, params)
+    return call_with_reliability(
+        spec, params, timeout_s=timeout_s, max_attempts=max_attempts
+    )
 
 
 def stub_call_tool(name: str, params: dict) -> ToolResult:

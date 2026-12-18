@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import os
 import threading
 import time
@@ -61,6 +62,8 @@ def call_with_reliability(
     params: dict,
     *,
     sleep: Callable[[float], None] = time.sleep,
+    timeout_s: float | None = None,
+    max_attempts: int | None = None,
 ) -> ToolResult:
     breaker = _breaker(spec.name)
     if not breaker.allow():
@@ -71,7 +74,15 @@ def call_with_reliability(
             error_kind="unavailable",
         )
 
-    attempts = max(1, _env_int("TOOL_MAX_ATTEMPTS", 2))
+    if timeout_s is not None and timeout_s > 0:
+        spec = replace(spec, timeout_s=min(spec.timeout_s, timeout_s))
+
+    attempts = max(
+        1,
+        max_attempts
+        if max_attempts is not None
+        else _env_int("TOOL_MAX_ATTEMPTS", 2),
+    )
     backoff_s = _env_int("TOOL_RETRY_BACKOFF_MS", 100) / 1000
     last: ToolResult | None = None
 

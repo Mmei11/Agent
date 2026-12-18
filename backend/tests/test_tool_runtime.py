@@ -115,3 +115,32 @@ def test_backoff_between_attempts(monkeypatch):
     )
 
     assert sleeps == [0.1]
+
+
+def test_timeout_and_attempt_override_bound_slow_tool():
+    import time
+
+    calls = {"n": 0}
+
+    def handler(params):
+        calls["n"] += 1
+        time.sleep(0.3)
+        return {"ok": True}
+
+    spec = ToolSpec(
+        name="slow_demo",
+        description="demo",
+        params_model=_Params,
+        handler=handler,
+        timeout_s=5.0,
+    )
+    started = time.monotonic()
+    result = call_with_reliability(
+        spec, {"query": "头痛"}, timeout_s=0.05, max_attempts=1
+    )
+    elapsed = time.monotonic() - started
+
+    assert not result.ok
+    assert result.error_kind == "timeout"
+    assert calls["n"] == 1
+    assert elapsed < 0.25

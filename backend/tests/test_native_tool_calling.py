@@ -406,9 +406,15 @@ def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
         or {"status": "completed", "text": "已汇总外部 MCP 资料。", "blocks": [], "citations": []},
     )
     seen_kwargs: dict = {}
+    seen_call: dict = {}
+
+    def fake_call_tool(name, params, **kwargs):
+        seen_call.update(name=name, params=params, **kwargs)
+        return ToolResult(ok=True, name=name, data={"text": "ok"})
 
     def fake_loop(ctx, msgs, **kw):
         seen_kwargs.update(kw)
+        kw["caller"]("ext_mcp_demo_lookup", {"query": "呼吸科"})
         return ToolLoopResult(
             text="无需补充",
             rounds=2,
@@ -422,6 +428,7 @@ def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
             ],
         )
 
+    monkeypatch.setattr(ds_workflow, "call_tool", fake_call_tool)
     monkeypatch.setattr("backend.app.core.tool_loop.run_tool_loop", fake_loop)
 
     state = ConsultationState(
@@ -435,13 +442,19 @@ def test_deep_search_auto_discovers_external_mcp_tool(monkeypatch):
     assert len(captured_evidences) == 1
     assert captured_evidences[0].source == "external_mcp"
     assert "北京协和医院今日呼吸内科有号源" in captured_evidences[0].snippet
-    from backend.app.context.budget import DEEP_SEARCH_TOOL_RESULT_CHARS
+    from backend.app.context.budget import (
+        DEEP_SEARCH_EXTERNAL_TOOL_TIMEOUT_S,
+        DEEP_SEARCH_TOOL_RESULT_CHARS,
+    )
 
     assert seen_kwargs["max_tokens"] == 256
     assert seen_kwargs["finalize_on_max_rounds"] is False
     assert seen_kwargs["tool_result_chars"] == DEEP_SEARCH_TOOL_RESULT_CHARS
     assert seen_kwargs["spec"].tools == {"ext_mcp_demo_lookup"}
     assert seen_kwargs["external_names"] == {"ext_mcp_demo_lookup"}
+    assert seen_call["name"] == "ext_mcp_demo_lookup"
+    assert seen_call["max_attempts"] == 1
+    assert 0 < seen_call["timeout_s"] <= DEEP_SEARCH_EXTERNAL_TOOL_TIMEOUT_S
 
 
 def test_deep_search_external_mcp_evidence_is_capped(monkeypatch):

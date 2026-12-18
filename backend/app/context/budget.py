@@ -26,3 +26,7 @@ EVIDENCE_SNIPPET_CHARS = 1600
 DEEP_SEARCH_TOOL_RESULT_CHARS = 1600
 # 每轮外部 MCP 补充证据最多回传多少条给主流程（与前端展示上限一致）
 EXTERNAL_MCP_EVIDENCE_ITEMS = 12
+# 深度搜索的补充型外部 MCP 只做锦上添花：单次调用限时，整轮补充设总预算，
+# 避免 Wikipedia 等第三方限流重试把主流程拖慢数十秒。
+DEEP_SEARCH_EXTERNAL_TOOL_TIMEOUT_S = 4.0
+DEEP_SEARCH_EXTERNAL_LOOP_BUDGET_S = 6.0

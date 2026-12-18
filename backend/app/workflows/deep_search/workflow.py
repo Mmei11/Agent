@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import time
+
 from backend.app.agent.state import ConsultationState
 from backend.app.context.budget import (
+    DEEP_SEARCH_EXTERNAL_LOOP_BUDGET_S,
+    DEEP_SEARCH_EXTERNAL_TOOL_TIMEOUT_S,
     DEEP_SEARCH_TOOL_RESULT_CHARS,
     EVIDENCE_SNIPPET_CHARS,
     EXTERNAL_MCP_EVIDENCE_ITEMS,
@@ -14,6 +18,8 @@ from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
 from backend.app.core.respond import respond
 from backend.app.llm.client import emit_thinking_event, fast_model
 from backend.app.observability import current_trace
+from backend.app.tools.contract import ToolResult
+from backend.app.tools.registry import call_tool
 from backend.app.workflows.deep_search.executor import execute_search
 from backend.app.workflows.deep_search.hooks import deep_search_post_output_hooks
 from backend.app.workflows.deep_search.planner import plan_search
@@ -132,6 +138,24 @@ def run_deep_search(state: ConsultationState) -> dict:
             user_message=raw_query,
             state=state,
         )
+        supplement_deadline = time.monotonic() + DEEP_SEARCH_EXTERNAL_LOOP_BUDGET_S
+
+        def _bounded_supplemental_caller(tool_name: str, params: dict) -> ToolResult:
+            remaining = supplement_deadline - time.monotonic()
+            if remaining <= 0.2:
+                return ToolResult(
+                    ok=False,
+                    name=tool_name,
+                    error="外部补充检索超出时间预算",
+                    error_kind="timeout",
+                )
+            return call_tool(
+                tool_name,
+                params,
+                timeout_s=min(DEEP_SEARCH_EXTERNAL_TOOL_TIMEOUT_S, remaining),
+                max_attempts=1,
+            )
+
         try:
             loop_out = run_tool_loop(
                 ext_ctx,
@@ -155,6 +179,7 @@ def run_deep_search(state: ConsultationState) -> dict:
                 temperature=0.0,
                 tool_result_chars=DEEP_SEARCH_TOOL_RESULT_CHARS,
                 finalize_on_max_rounds=False,
+                caller=_bounded_supplemental_caller,
             )
             tool_results = dict(search_output.get("tool_results") or {})
             added_evidence = 0

@@ -346,7 +346,7 @@ def execute_search(plan: SearchPlan) -> dict:
     if not plan.sources:
         return {"tool_results": tool_results, "evidences": evidences, "failed_sources": failed_sources}
 
-    pool = ThreadPoolExecutor(max_workers=min(4, len(plan.sources)))
+    pool = ThreadPoolExecutor(max_workers=min(8, len(plan.sources)))
     futures = {pool.submit(_run_single_source, source, plan): source for source in plan.sources}
     try:
         from concurrent.futures import as_completed
