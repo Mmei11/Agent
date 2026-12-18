@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export const THINKING_NODE_META = {
   entry_route: "识别问诊模式",
@@ -159,6 +159,18 @@ export default function ThinkingTimeline({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [showAllDocs, setShowAllDocs] = useState(false);
+  const [liveElapsedMs, setLiveElapsedMs] = useState(0);
+  const liveStartedAt = useRef(0);
+
+  useEffect(() => {
+    if (!isLive || mode === "deep_search") return undefined;
+    liveStartedAt.current = Date.now();
+    setLiveElapsedMs(0);
+    const timer = window.setInterval(() => {
+      setLiveElapsedMs(Date.now() - liveStartedAt.current);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [isLive, mode]);
 
   const computedTotal =
     totalMs ||
@@ -276,62 +288,92 @@ export default function ThinkingTimeline({
     );
   }
 
-  // 其他模式（health_qa 等）：按需展开处理过程
+  // 其余入口（健康问答 / 报告解读 / 药盒识别）：Claude Code 风格思考链。
+  // 收起时只保留一行「✻ 已思考 Xs ›」，展开后显示灰色等宽步骤日志。
   if (!steps || steps.length === 0) {
-    return isLive ? (
-      <div className="thinking is-live">
-        <span className="thinking-shimmer">正在整理信息…</span>
-      </div>
-    ) : null;
+    if (!isLive) return null;
   }
 
-  const runningStep = [...steps].reverse().find((s) => s.status === "running");
-
-  if (isLive) {
-    const liveLabel = runningStep
-      ? THINKING_NODE_META[runningStep.node] || runningStep.label
-      : "";
-    return (
-      <div className="thinking is-live">
-        <span className="thinking-shimmer">
-          {liveLabel ? `${liveLabel}…` : "正在整理信息…"}
-        </span>
-      </div>
-    );
-  }
+  const liveDuration = formatDuration(liveElapsedMs);
+  const settledLabel = durationLabel ? `已思考 ${durationLabel}` : "已思考";
+  const visibleSteps = steps || [];
 
   return (
-    <div className="thinking is-settled">
+    <div
+      className={
+        "cc-thought " +
+        (isLive ? "is-live " : "is-settled ") +
+        (expanded ? "is-open" : "")
+      }
+    >
       <button
         type="button"
-        className="thinking-toggle"
+        className="cc-thought-toggle"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
+        title={expanded ? "收起思考过程" : "展开思考过程"}
       >
-        <span>{durationLabel ? `处理过程 · ${durationLabel}` : "处理过程"}</span>
-        <span className={`thinking-caret ${expanded ? "open" : ""}`}>›</span>
+        <span className="cc-thought-star" aria-hidden="true">
+          ✻
+        </span>
+        <span className={"cc-thought-label" + (isLive ? " is-live" : "")}>
+          {isLive ? "Thinking" : settledLabel}
+        </span>
+        {isLive && liveDuration && (
+          <span className="cc-thought-live-time">{liveDuration}</span>
+        )}
+        <span className="cc-thought-chevron" aria-hidden="true">
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M6 3.5 10.5 8 6 12.5" />
+          </svg>
+        </span>
       </button>
 
-      {expanded && (
-        <div className="thinking-body">
-          {steps.map((step, idx) => {
-            const label = String(
-              THINKING_NODE_META[step.node] || step.label || step.node || "",
-            );
-            const detail = formatSummary(step.summary);
-            const stepDur = formatDuration(step.durationMs);
-            return (
-              <div key={`${step.node}-${idx}`} className="thinking-line">
-                <span>
-                  {label}
-                  {detail ? `（${detail}）` : ""}
-                </span>
-                {stepDur && <span className="thinking-dur">{stepDur}</span>}
-              </div>
-            );
-          })}
+      <div className="cc-thought-drawer" aria-hidden={!expanded}>
+        <div className="cc-thought-drawer-inner">
+          <div className="cc-thought-body">
+            {visibleSteps.map((step, idx) => {
+              const label = String(
+                THINKING_NODE_META[step.node] ||
+                  step.label ||
+                  step.node ||
+                  "",
+              );
+              const detail = formatSummary(step.summary);
+              const stepDur = formatDuration(step.durationMs);
+              return (
+                <div
+                  key={`${step.node}-${idx}`}
+                  className="cc-thought-line"
+                  data-status={step.status || "done"}
+                >
+                  <span className="cc-thought-mark" aria-hidden="true">
+                    ›
+                  </span>
+                  <span className="cc-thought-step">
+                    {label}
+                    {detail && (
+                      <span className="cc-thought-detail"> · {detail}</span>
+                    )}
+                  </span>
+                  {stepDur && (
+                    <span className="cc-thought-dur">{stepDur}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }
