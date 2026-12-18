@@ -129,7 +129,7 @@ export function InviteScreen({ onAuthed }) {
             <span>到一份有依据的回答。</span>
           </h1>
           <p>
-            用虚构案例体验多轮问答、深度搜索、报告解读与药盒识别。你可以回看检索来源，也可以从同一轮对话创建分支。
+            用虚构案例体验多轮问答、深度搜索、报告解读与药盒识别。你可以回看检索来源，也可以在历史会话中继续提问。
           </p>
         </div>
         <div className="notice auth-notice">

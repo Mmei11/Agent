@@ -110,3 +110,15 @@ def test_drug_workflow_requires_confirmation_before_showing_label(monkeypatch):
     assert out2["task_status"] == "completed"
     assert "布洛芬缓释胶囊" in out2["task_result"]["summary"]
     assert "适应症" in out2["task_result"]["summary"]
+
+
+def test_report_format_preserves_zero_and_avoids_duplicate_unit():
+    from backend.app.workflows.report.analyzer import ReportIndicator, evaluate_indicators
+
+    for raw, value, expected in [
+        ("", 0.0, "0.0 mmol/L"), ("0", 0.0, "0 mmol/L"),
+        ("0 mmol/L", 0.0, "0 mmol/L"), ("", None, "未提供数值"),
+    ]:
+        indicator = ReportIndicator(name="血钾", raw_value=raw, value=value, unit="mmol/L")
+        result = evaluate_indicators([indicator])
+        assert result["evaluated"][0]["value_display"] == expected

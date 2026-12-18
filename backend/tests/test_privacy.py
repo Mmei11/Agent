@@ -173,3 +173,41 @@ def test_session_export_and_feedback_are_isolated_across_event_expiry():
     assert not store.list_for_session(sid)
     assert not events.list_events(sid)
     assert not routes.get_app().get_state({"configurable": {"thread_id": sid}}).values
+
+
+@pytest.mark.parametrize("method", ["session", "account", "retention"])
+def test_legacy_thread_cleanup_and_stale_client(method):
+    from backend.app.privacy import retention
+
+    register()
+    sid = client.post("/sessions", json={"initial_message": "测试会话"}).json()["session_id"]
+    url = f"/sessions/{sid}"
+    legacy = {"branch_id": "br-old", "message": "不得写入主线"}
+    for route in ("messages", "stream"):
+        assert client.post(f"{url}/{route}", json=legacy).status_code == 409
+    assert client.post(url + "/feedback", json={**legacy, "rating": "helpful"}).status_code == 409
+    assert legacy["message"] not in client.get(url).text
+    assert client.post(url + "/messages", json={"message": "主线", "branch_id": "main"}).is_success
+
+    db = os.environ["CONSULTATION_DB_PATH"]
+    with sqlite3.connect(db) as conn:
+        for table in ("checkpoints", "writes"):
+            columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+            assert columns[0] == "thread_id"
+            for key in (sid + ":br-old", sid + "-other:br-old"):
+                conn.execute(
+                    f"INSERT INTO {table} SELECT ?, {','.join(columns[1:])} "
+                    f"FROM {table} WHERE thread_id = ? LIMIT 1", (key, sid)
+                )
+        conn.execute("UPDATE user_sessions SET last_active_at = '2000-01-01'")
+    if method == "session":
+        assert client.delete(url).is_success
+    elif method == "account":
+        assert client.post("/auth/delete", json={"password": "pass1234"}).is_success
+    else:
+        assert sid in retention.purge(days=30, dry_run=False)
+    with sqlite3.connect(db) as conn:
+        for table in ("checkpoints", "writes"):
+            assert conn.execute(f"SELECT DISTINCT thread_id FROM {table}").fetchall() == [
+                (sid + "-other:br-old",)
+            ]

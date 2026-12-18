@@ -39,3 +39,19 @@ def create_saver(db_path: str | None = None) -> SqliteSaver:
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA synchronous=NORMAL")
     return SqliteSaver(conn)
+
+
+def delete_session_threads(saver: SqliteSaver, session_id: str) -> None:
+    """同时清理旧版 session_id:branch_id，即使分支索引已经被删除。"""
+    if not session_id or ":" in session_id:
+        raise ValueError("无效的会话 ID")
+    # 二进制排序下，冒号与分号相邻。范围查询可走 thread_id 索引，
+    # 也不会把 '_'、'%' 解释成通配符。
+    keys = (session_id, session_id + ":", session_id + ";")
+    with saver.cursor(transaction=False) as cur, saver.conn:
+        for table in ("checkpoints", "writes"):
+            cur.execute(
+                f"DELETE FROM {table} WHERE thread_id = ? "
+                "OR (thread_id >= ? AND thread_id < ?)",
+                keys,
+            )

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 from backend.app.agent.state import ConsultationState
 from backend.app.context.budget import (
@@ -16,7 +18,7 @@ from backend.app.core.contracts import Plan, RespondMessage, TurnContext, Workfl
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
 from backend.app.core.respond import respond
-from backend.app.llm.client import emit_thinking_event, fast_model
+from backend.app.llm.client import chat_with_tools, emit_thinking_event, fast_model, get_client
 from backend.app.observability import current_trace
 from backend.app.tools.contract import ToolResult
 from backend.app.tools.registry import call_tool
@@ -49,6 +51,30 @@ _STANDARD_SOURCE_TOOL_PREFIXES = (
 _NON_SUPPLEMENTAL_EXTERNAL_TOOLS = frozenset(
     {"convert_time", "get_current_time", "get_time_ago"}
 )
+
+
+# HTTP 的读超时按单次 I/O 计，不能替代整轮墙钟预算。限制后台并发并丢弃迟到结果。
+_SUPPLEMENT_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="search-supplement")
+
+
+def _run_supplement(deadline: float, loop, *args, **kwargs):
+    def bounded_llm(messages, **options):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("外部补充检索已超时")
+        return chat_with_tools(
+            messages, **options, timeout=remaining,
+            client=get_client().with_options(max_retries=0),
+        )
+
+    future = _SUPPLEMENT_POOL.submit(
+        copy_context().run, loop, *args, llm_caller=bounded_llm, **kwargs
+    )
+    try:
+        return future.result(timeout=max(0, deadline - time.monotonic()))
+    except TimeoutError:
+        future.cancel()
+        raise
 
 
 def _supplemental_external_tools(catalog) -> set[str]:
@@ -86,6 +112,7 @@ DEFAULT_WORKFLOW_REGISTRY.register(DEEP_SEARCH_WORKFLOW)
 
 def run_deep_search(state: ConsultationState) -> dict:
     """执行 plan -> multi-source search -> synthesize -> post_output hooks 全流程。"""
+    started = time.monotonic()
     scope = current_trace()
     trace_id = scope.trace_id if scope else ""
     raw_query = (state.latest_user_message or "").strip()
@@ -120,6 +147,7 @@ def run_deep_search(state: ConsultationState) -> dict:
     from backend.app.core.feature_flags import native_tool_loop_enabled
     from backend.app.tools.catalog import DEFAULT_CATALOG
 
+    supplement_status = "disabled"
     external_names = _supplemental_external_tools(DEFAULT_CATALOG)
     if (
         external_names
@@ -156,7 +184,8 @@ def run_deep_search(state: ConsultationState) -> dict:
             )
 
         try:
-            loop_out = run_tool_loop(
+            loop_out = _run_supplement(
+                supplement_deadline, run_tool_loop,
                 ext_ctx,
                 [
                     {
@@ -203,8 +232,11 @@ def run_deep_search(state: ConsultationState) -> dict:
                 "evidences": all_evidences,
                 "tool_results": tool_results,
             }
+            supplement_status = "completed"
+        except TimeoutError:
+            supplement_status = "timeout"
         except Exception:
-            pass
+            supplement_status = "unavailable"
     emit_thinking_event(
         {
             "stage": "retrieved",
@@ -221,7 +253,12 @@ def run_deep_search(state: ConsultationState) -> dict:
         }
     )
 
+    emit_thinking_event({"stage": "synthesizing"})
     brief = synthesize_brief(query, plan, search_output)
+    brief["search_stats"] = {
+        **(brief.get("search_stats") or {}),
+        "duration_ms": round((time.monotonic() - started) * 1000),
+    }
 
     probe_state = state.model_copy(
         update={"tool_results": dict(search_output.get("tool_results") or {})}
@@ -285,6 +322,7 @@ def run_deep_search(state: ConsultationState) -> dict:
         "trace": [
             {
                 "node": "deep_search",
+                "supplement_status": supplement_status,
                 "ok": not outcome.blocked and bool(brief["citations"]),
                 "english_query": plan.english_query,
                 "sources": list(plan.sources),

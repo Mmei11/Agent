@@ -324,3 +324,93 @@ def test_synthesize_brief_allows_ten_candidates_and_richer_prompt(monkeypatch):
     assert "长" * 400 in user_prompt
     assert captured["kwargs"]["max_tokens"] == 1600
     assert captured["kwargs"]["prompt_version"] == "v4"
+
+
+def test_pubmed_keeps_sections_with_parent_article():
+    from backend.app.workflows.deep_search.executor import _extract_pubmed_evidences
+
+    for title in ("1. Trial A", "#### Trial A"):
+        items = _extract_pubmed_evidences(
+            title + "\n**PMID:** 12345678\n### Abstract\nprobe\n### Methods\nabc"
+        )
+        assert len(items) == 1
+        assert items[0].identifiers == ["PMID:12345678"]
+        assert "probe" in items[0].snippet and "abc" in items[0].snippet
+
+
+def test_supplement_deadline_covers_model_and_tools(monkeypatch):
+    import time
+    from threading import Event
+    from unittest.mock import Mock
+    from backend.app.workflows.deep_search import workflow
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("NATIVE_TOOL_LOOP_ENABLED", "1")
+    monkeypatch.setattr(workflow, "DEEP_SEARCH_EXTERNAL_LOOP_BUDGET_S", 0.35)
+    monkeypatch.setattr(workflow, "_supplemental_external_tools", lambda catalog: {"extra"})
+    monkeypatch.setattr(workflow, "plan_search", lambda q: SimpleNamespace(
+        english_query="test", chinese_query="测试", sources=[]))
+    main = {"evidences": [], "tool_results": {"primary": {"ok": True}}}
+    monkeypatch.setattr(workflow, "execute_search", lambda plan: main)
+    monkeypatch.setattr(workflow, "synthesize_brief", lambda q, plan, result: {
+        "status": "completed", "text": "主检索完成", "blocks": [], "citations": [],
+    })
+    client = Mock()
+    monkeypatch.setattr(workflow, "get_client", lambda: client)
+    events = []
+    monkeypatch.setattr(workflow, "emit_thinking_event", lambda data: events.append(data["stage"]))
+    for slow in ("model", "tool"):
+        release = Event()
+        started = Event()
+        timeouts = []
+
+        def wait(**kw):
+            timeouts.append(kw.get("timeout", kw.get("timeout_s")))
+            started.set()
+            release.wait(2)
+            return None
+
+        def loop(*args, **kw):
+            if slow == "model":
+                kw["llm_caller"]([])
+            else:
+                kw["caller"]("extra", {})
+
+        monkeypatch.setattr("backend.app.core.tool_loop.run_tool_loop", loop)
+        monkeypatch.setattr(workflow, "chat_with_tools", lambda *a, **kw: wait(**kw))
+        monkeypatch.setattr(workflow, "call_tool", lambda *a, **kw: wait(**kw))
+        before = time.monotonic()
+        try:
+            result = workflow.run_deep_search(ConsultationState(latest_user_message="测试"))
+            assert time.monotonic() - before < 1
+            assert result["tool_results"] == main["tool_results"]
+            assert result["trace"][0]["supplement_status"] == "timeout"
+            assert 250 <= result["task_result"]["search_stats"]["duration_ms"] < 1000
+            assert events[-3:] == ["searching", "retrieved", "synthesizing"]
+            assert started.is_set() and 0 < timeouts[0] <= 0.35
+            if slow == "model":
+                client.with_options.assert_called_once_with(max_retries=0)
+        finally:
+            release.set()
+
+
+def test_no_second_llm_round_after_deadline(monkeypatch):
+    import pytest
+    from unittest.mock import Mock
+    from backend.app.workflows.deep_search import workflow
+
+    clock = [0.0]
+    monkeypatch.setattr(workflow, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(workflow, "get_client", Mock())
+    model = Mock()
+    monkeypatch.setattr(workflow, "chat_with_tools", model)
+
+    def loop(*, llm_caller):
+        llm_caller([])
+        clock[0] = 7.0
+        llm_caller([])
+
+    with pytest.raises(TimeoutError):
+        workflow._run_supplement(6.0, loop)
+    assert model.call_count == 1
+    assert model.call_args.kwargs["timeout"] == 6

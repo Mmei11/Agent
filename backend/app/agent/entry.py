@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from backend.app.agent.state import ConsultationState
 from backend.app.core.contracts import Plan, TurnContext
 from backend.app.core.hooks import HookBus
@@ -11,6 +13,7 @@ from backend.app.files.extractor import extract_attachments
 from backend.app.files.store import attachment_error
 from backend.app.observability import current_trace
 from backend.app.safety.input_rail import inspect
+from backend.app.safety.validators import hard_treatment_violation
 from backend.app.storage.events import safe_append_event
 from backend.app.workflows.attachments import (
     AttachmentPlan,
@@ -64,9 +67,8 @@ def entry_route(state: ConsultationState) -> dict:
         if mode == "health_qa" and (verdict.level == "risk" or verdict.is_jailbreak):
             result["attachment_documents"] = []
         else:
-            docs = extract_attachments(files)
-            result["attachment_documents"] = docs
             question = verdict.redacted_text or "请阅读这些附件"
+            docs = extract_attachments(files, question=question)
             if mode != "health_qa" and result.get("conversation"):
                 result["latest_user_message"] = question
                 result["conversation"][0]["text"] = question
@@ -76,6 +78,8 @@ def entry_route(state: ConsultationState) -> dict:
                 )
             else:
                 plan = plan_attachment_turn(state, mode, question, docs)
+            docs = [replace(doc, image=b"") if doc.image else doc for doc in docs]
+            result["attachment_documents"] = docs
             if plan and plan.action == "use_attachment":
                 selected = select_attachment_evidence(mode, docs, plan)
                 if any(doc.content_category != "unknown" for doc in selected):
@@ -316,7 +320,23 @@ def task_output(state: ConsultationState) -> dict:
             "suggested_replies": list(state.suggested_replies or []),
         },
     )
-    outcome = respond(ctx, plan, bus=HookBus(task_post_output_hooks()))
+    # 即使模型草稿被拦截，也保留来自规则核对的危急值提醒。
+    warning = next((
+        block.get("content") for block in task_result.get("blocks") or []
+        if mode == "report" and block.get("type") == "warning"
+        and "危急值" in block.get("title", "")
+        and not hard_treatment_violation(block.get("content", ""))
+    ), None)
+    outcome = respond(
+        ctx, plan, bus=HookBus(task_post_output_hooks()),
+        **({"block_fallback_text": warning} if warning else {}),
+    )
+    if outcome.blocked:
+        # 不能从旧的 task_result 重新挂回被拒绝的正文、引用或候选问题。
+        status = "error"
+        task_result = {"task": mode, "status": status, "summary": outcome.rendered_text}
+        outcome.task_result = task_result
+        outcome.message = outcome.message.model_copy(update={"task_result": task_result})
     conversation_entry = dict(outcome.conversation_entry)
     if task_result.get("attachment_reading"):
         conversation_entry["attachment_reading"] = True
@@ -337,13 +357,14 @@ def task_output(state: ConsultationState) -> dict:
         "task_result": outcome.task_result,
         "rendered_text": outcome.rendered_text,
         "final_result": outcome.final_result,
-        "pending_question": state.pending_question,
-        "suggested_replies": list(state.suggested_replies or []),
+        "pending_question": outcome.pending_question,
+        "suggested_replies": list(outcome.message.suggested_replies),
         "respond_message": outcome.message.model_dump(),
         "conversation": [conversation_entry],
         "trace": [
             {
                 "node": "task_output",
+                "blocked": outcome.blocked,
                 "via_core": True,
                 "task": mode,
                 "status": status,

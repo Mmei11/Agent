@@ -7,18 +7,19 @@ import json
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
 
-from backend.app.files.store import get_record
+from backend.app.files.store import MAX_IMAGES, FileRecord, cached_reading, get_record
 from backend.app.llm.client import get_client
 from backend.app.observability.redact import redact_text
 
 MAX_PDF_TEXT_PAGES = 24
 MAX_PDF_SCAN_PAGES = 3
 MAX_EXTRACTED_CHARS = 12000
+DOCUMENT_CONTEXT_CHARS = 4000
 _MAX_IMAGE_EDGE = 1800
 _MAX_IMAGE_PIXELS = 24_000_000
 _PDF_RENDER_LOCK = Lock()
@@ -44,6 +45,8 @@ class ExtractedDocument:
     category: str = "unknown"
     description: str = ""
     note: str = ""
+    # 只在 entry_route 内传递，进图前移除。
+    image: bytes = field(default=b"", repr=False, compare=False)
 
     @property
     def readable(self) -> bool:
@@ -124,16 +127,66 @@ def _vision_content(images: list[bytes], prompt: str) -> tuple[str, str]:
             text.strip() if isinstance(text, str) else "",
             description.strip() if isinstance(description, str) else "",
         )
+    if cleaned.startswith(("{", "[")):
+        return "", ""
     if cleaned.rstrip("。！") in {"无法识别", "无法辨认", "无文字", ""}:
         return "", ""
     return cleaned, ""
 
 
-def _pdf_content(path: Path, prompt: str) -> tuple[str, str, str, str]:
+def _read_vision(record: FileRecord | None, page: int, prompt: str, images) -> tuple[str, str]:
+    def load() -> tuple[str, str]:
+        text, description = _vision_content(images(), prompt)
+        return redact_text(text[:MAX_EXTRACTED_CHARS]), redact_text(description[:1000])
+
+    if record is None:
+        return load()
+    variant = (page, prompt, os.getenv("DASHSCOPE_VL_MODEL", "qwen3.8-flash"))
+    return cached_reading(record, variant, load)
+
+
+def _requested_pages(question: str) -> set[int]:
+    numbers = {str(i): i for i in range(1, MAX_PDF_TEXT_PAGES + 1)}
+    digits = "〇一二三四五六七八九"
+    for i in range(1, MAX_PDF_TEXT_PAGES + 1):
+        tens, units = divmod(i, 10)
+        name = (("" if tens == 1 else digits[tens]) + "十" if tens else "")
+        numbers[name + (digits[units] if units else "")] = i
+    matches = re.findall(r"第\s*([0-9一二三四五六七八九十]+)\s*页", question)
+    return {numbers[value] - 1 for value in matches if value in numbers}
+
+
+def _page_window(pages: dict[int, str], requested: set[int]) -> tuple[str, bool]:
+    """先给每页留空间，再把较短页面节省的预算分给其余页面。"""
+    if not pages:
+        return "", False
+    labels = {i: f"【第{i+1}页】\n" for i in pages}
+    budget = DOCUMENT_CONTEXT_CHARS - sum(map(len, labels.values())) - 2 * (len(pages) - 1)
+    sizes = {i: 0 for i in pages}
+    priority = requested.intersection(pages)
+    if priority:
+        share = budget * 3 // 4 // len(priority)
+        for i in priority:
+            sizes[i] = min(len(pages[i]), share)
+            budget -= sizes[i]
+    remaining = sorted(pages, key=lambda i: len(pages[i]) - sizes[i])
+    for offset, i in enumerate(remaining):
+        extra = min(len(pages[i]) - sizes[i], budget // (len(pages) - offset))
+        sizes[i] += extra
+        budget -= extra
+    text = "\n\n".join(labels[i] + pages[i][:sizes[i]] for i in sorted(pages))
+    return text, any(sizes[i] < len(pages[i]) for i in pages)
+
+
+def _pdf_content(
+    path: Path, prompt: str, *, question: str = "", record: FileRecord | None = None,
+) -> tuple[str, str, str, str]:
     from pypdf import PdfReader
 
-    text_pages: dict[int, str] = {}
+    pages: dict[int, str] = {}
+    descriptions: dict[int, str] = {}
     scanned: list[int] = []
+    requested = _requested_pages(question)
     try:
         with path.open("rb") as pdf:
             reader = PdfReader(pdf)
@@ -142,54 +195,55 @@ def _pdf_content(path: Path, prompt: str) -> tuple[str, str, str, str]:
             page_count = len(reader.pages)
             for i, page in enumerate(reader.pages[:MAX_PDF_TEXT_PAGES]):
                 try:
-                    text = (page.extract_text() or "").strip()[:MAX_EXTRACTED_CHARS]
+                    text = (page.extract_text() or "").strip()
                 except Exception:
                     text = ""
                 if text:
-                    text_pages[i] = text
-                    if sum(map(len, text_pages.values())) >= MAX_EXTRACTED_CHARS:
-                        break
+                    pages[i] = redact_text(text[:MAX_EXTRACTED_CHARS])
                 else:
                     scanned.append(i)
-            pages_read = i + 1 if page_count else 0
     except Exception:
         return "", "", "PDF 无法打开，请检查文件是否损坏。", ""
 
     notes = []
-    if pages_read < page_count:
-        notes.append(f"本次仅读取前 {pages_read} 页")
-    text = "\n\n".join(text_pages.values())
-    description = ""
+    if page_count > MAX_PDF_TEXT_PAGES:
+        notes.append(f"本次仅读取前 {MAX_PDF_TEXT_PAGES} 页")
     if scanned and os.getenv("USE_MODEL", "0") == "1":
-        selected = scanned[:MAX_PDF_SCAN_PAGES]
-        try:
-            images = _render_pdf_pages(path, selected)
-            scan_text, description = _vision_content(
-                images, prompt + " 多张图片是同一 PDF 的不同页，请按图序读取，保留页间分隔。"
-            )
-        except Exception:
-            scan_text, description = "", ""
-        if scan_text or description:
-            scan_pages = "、".join(str(index + 1) for index in selected)
-            if scan_text:
-                text = "\n\n".join(filter(None, (text, f"扫描页（第 {scan_pages} 页）\n{scan_text}")))
-            if len(scanned) > len(selected):
-                notes.append(f"扫描页仅识读了第 {scan_pages} 页")
-        else:
-            notes.append("扫描页暂未读到可用内容")
-    elif scanned and text:
+        selected = sorted(scanned, key=lambda i: i not in requested)[:MAX_PDF_SCAN_PAGES]
+        for index in selected:
+            try:
+                text, description = _read_vision(
+                    record, index, prompt, lambda: _render_pdf_pages(path, [index])
+                )
+            except Exception:
+                text = description = ""
+            # 画面概述不能作为报告和药盒的逐字引文。
+            if text:
+                pages[index] = text
+            if description:
+                descriptions[index] = description
+            if not text and not description:
+                notes.append(f"第 {index+1} 页未识读成功")
+        if len(scanned) > len(selected):
+            notes.append("扫描页仅处理第 " + "、".join(str(i+1) for i in sorted(selected)) + " 页")
+    elif scanned:
         notes.append("仅提取了带文字层的页面")
 
+    text, truncated = _page_window(pages, requested)
+    if truncated:
+        notes.append("较长页面仅节选部分文字，可指定页码追问")
+    description = "\n".join(
+        f"第{i+1}页：{descriptions[i][:300]}" for i in sorted(descriptions)
+    )
     if text or description:
         return text, description, "", "；".join(notes)
+    error = "PDF 暂未读到可用内容，请检查是否为空白或上传清晰版本。"
     if scanned and os.getenv("USE_MODEL", "0") != "1":
         error = "PDF 未找到文字层，当前未启用扫描识别。"
-    else:
-        error = "PDF 暂未读到可用内容，请检查是否为空白或上传清晰版本。"
     return "", "", error, ""
 
 
-def _extract_single(att: dict, image_prompt: str) -> ExtractedDocument:
+def _extract_single(att: dict, image_prompt: str, question: str) -> ExtractedDocument:
     file_id = str(att.get("file_id") or "")
     filename = redact_text(str(att.get("filename") or "文件"))
     kind = str(att.get("kind") or "image")
@@ -202,10 +256,11 @@ def _extract_single(att: dict, image_prompt: str) -> ExtractedDocument:
     if not path.is_file():
         return ExtractedDocument(file_id, filename, kind, "", 0.0, "上传文件已不存在。")
 
+    image = b""
     error = note = description = ""
     text = ""
     if kind == "pdf":
-        text, description, error, note = _pdf_content(path, image_prompt)
+        text, description, error, note = _pdf_content(path, image_prompt, question=question, record=record)
     elif os.getenv("USE_MODEL", "0") != "1":
         error = "当前未启用视觉识读，请粘贴图片文字或描述画面。"
     else:
@@ -215,7 +270,7 @@ def _extract_single(att: dict, image_prompt: str) -> ExtractedDocument:
             error = "图片无法打开或尺寸过大，请上传清晰的 JPG 或 PNG。"
         else:
             try:
-                text, description = _vision_content([image], image_prompt)
+                text, description = _read_vision(record, -1, image_prompt, lambda: [image])
             except Exception:
                 error = "视觉识读服务暂不可用，请重试或粘贴图片文字。"
             else:
@@ -233,28 +288,22 @@ def _extract_single(att: dict, image_prompt: str) -> ExtractedDocument:
         error=error,
         description=redact_text(description[:1000]),
         note=note,
+        image=image,
     )
 
 
 def image_parts_for_documents(
-    documents: list[ExtractedDocument], *, limit: int = 4
+    documents: list[ExtractedDocument], *, limit: int = MAX_IMAGES
 ) -> list[dict]:
     """读取原始图片作为视觉问答输入，避免只依赖 OCR 文本与简述丢失语义。"""
     parts: list[dict] = []
-    for doc in documents:
-        if doc.kind != "image" or not doc.file_id or len(parts) >= limit:
+    count = 0
+    for index, doc in enumerate(documents):
+        if doc.kind != "image" or not doc.image or count >= limit:
             continue
-        record = get_record(doc.file_id)
-        if record is None:
-            continue
-        path = Path(record.path)
-        if not path.is_file():
-            continue
-        try:
-            image = _image_from_file(path)
-        except Exception:
-            continue
-        encoded = base64.b64encode(image).decode("ascii")
+        count += 1
+        encoded = base64.b64encode(doc.image).decode("ascii")
+        parts.append({"type": "text", "text": f"附件 index={index} 的原图"})
         parts.append(
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}}
         )
@@ -262,13 +311,13 @@ def image_parts_for_documents(
 
 
 def extract_attachments(
-    attachments: list[dict], *, image_prompt: str = ATTACHMENT_IMAGE_PROMPT
+    attachments: list[dict], *, image_prompt: str = ATTACHMENT_IMAGE_PROMPT, question: str = ""
 ) -> list[ExtractedDocument]:
     """保持上传顺序，各文件独立读取。"""
     if len(attachments) <= 1 or os.getenv("SERIAL_ATTACHMENTS") == "1":
-        return [_extract_single(att, image_prompt) for att in attachments]
+        return [_extract_single(att, image_prompt, question) for att in attachments]
     with ThreadPoolExecutor(max_workers=min(3, len(attachments))) as pool:
-        return list(pool.map(lambda att: _extract_single(att, image_prompt), attachments))
+        return list(pool.map(lambda att: _extract_single(att, image_prompt, question), attachments))
 
 
 def format_attachment_context(

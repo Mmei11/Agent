@@ -647,3 +647,124 @@ def test_stream_persists_attachment_answer_without_medical_search(monkeypatch):
     restored = client.get(f"/sessions/{session_id}").json()
     assert restored["conversation"][-1]["attachment_reading"] is True
     assert restored["rendered_text"] == data["rendered_text"]
+
+
+@pytest.mark.parametrize("mode", ["health_qa", "report", "drug", "deep_search"])
+@pytest.mark.parametrize("raw", [
+    '{"action":"use_attachment","answer":"未核实原文","references":[]}',
+    '{"action":"use_attachment","references":1}',
+    '{"action":"answer","answer":"未核实原文',
+    '{"action":"use_attachment","references":[{"index":99,"quote":"示例"}]}',
+])
+def test_invalid_vision_output_clarifies_in_all_modes(monkeypatch, mode, raw):
+    from backend.app.agent import entry
+    from backend.app.files.extractor import ExtractedDocument
+    from backend.app.workflows import attachments
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    doc = ExtractedDocument("test", "a.jpg", "image", "示例", 0.8, image=b"demo")
+    monkeypatch.setattr(entry, "extract_attachments", lambda *a, **kw: [doc])
+    reply = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=raw))])
+    monkeypatch.setattr(attachments, "get_client", lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply))
+    ))
+    result = build_graph().invoke({
+        "entry_mode": mode, "latest_user_message": "请帮我核对",
+        "attachments": [{"kind": "image", "file_id": "test"}],
+    })
+    assert result["task_status"] == "need_more_info"
+    assert result["task_result"]["attachment_reading"]
+    assert "未核实原文" not in str(result["conversation"])
+    assert "action" not in result["rendered_text"]
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_five_original_images_ocr_cache_and_deletion(monkeypatch, empty):
+    from backend.app.files import extractor
+    from backend.app.workflows import attachments
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    sid = _session()
+    ids = [_upload(sid, PNG, f"{i}.png", "report").json()["file_id"] for i in range(5)]
+    encoded, ocr, plans = [], [], []
+
+    def encode(path):
+        encoded.append(path)
+        return path.stem.encode()
+
+    def recognize(images, prompt):
+        ocr.extend(images)
+        return ("", "") if empty else ("识读成功", "")
+
+    def create(**kwargs):
+        parts = kwargs["messages"][-1]["content"][1:]
+        plans.append(parts)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+            content='{"action":"answer","answer":"已看到第五张图片"}'
+        ))])
+
+    monkeypatch.setattr(extractor, "_image_from_file", encode)
+    monkeypatch.setattr(extractor, "_vision_content", recognize)
+    monkeypatch.setattr(attachments, "get_client", lambda: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    ))
+    for files in [ids, []]:
+        response = client.post(f"/sessions/{sid}/messages", json={
+            "message": "描述第五张图片", "mode": "report", "attachment_ids": files,
+        })
+        assert "已看到第五张图片" in response.json()["rendered_text"]
+        assert "data:image" not in response.text
+    assert len(encoded) == 10
+    assert len(ocr) == (10 if empty else 5)
+    assert len(plans) == 2
+    for parts in plans:
+        assert len([part for part in parts if part["type"] == "image_url"]) == 5
+        assert "index=4" in parts[-2]["text"]
+    file_store.delete_record(ids[-1])
+    assert not any(key[0] == ids[-1] for key in file_store._READINGS)
+    assert not extractor.extract_attachments([{"file_id": ids[-1]}])[0].readable
+
+
+def test_mixed_pdf_page_order_coverage_and_requested_page(tmp_path, monkeypatch):
+    from pypdf import PdfReader, PdfWriter
+    from backend.app.files import extractor
+    from backend.app.workflows import attachments
+
+    writer = PdfWriter()
+    for part in [None, "A", None, "B", None]:
+        if part is None:
+            writer.add_blank_page(width=200, height=200)
+        else:
+            writer.add_page(PdfReader(io.BytesIO(_ordinary_pdf(part * 4300))).pages[0])
+    path = tmp_path / "mixed.pdf"
+    writer.write(str(path))
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setattr(extractor, "_render_pdf_pages", lambda path, indexes: indexes)
+    monkeypatch.setattr(extractor, "_vision_content", lambda indexes, prompt: (f"scan{indexes[0]}", ""))
+    text, _, error, note = extractor._pdf_content(path, "", question="请看第四页")
+    assert not error and note and len(text) <= extractor.DOCUMENT_CONTEXT_CHARS
+    assert text.index("scan0") < text.index("AAA") < text.index("scan2") < text.index("BBB") < text.index("scan4")
+    assert text.count("B") >= 2900
+    doc = extractor.ExtractedDocument("pdf", "mixed.pdf", "pdf", text, .9)
+    plan = attachments.AttachmentPlan(action="use_attachment", references=[{"index": 0, "quote": "scan4"}])
+    assert attachments.select_attachment_evidence("deep_search", [doc], plan)[0].text == "scan4"
+
+
+def test_requested_scan_page_has_priority_within_limit(monkeypatch, tmp_path):
+    from pypdf import PdfWriter
+    from backend.app.files import extractor
+
+    writer = PdfWriter()
+    for _ in range(5):
+        writer.add_blank_page(width=200, height=200)
+    path = tmp_path / "scans.pdf"
+    writer.write(str(path))
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setattr(extractor, "_render_pdf_pages", lambda path, indexes: indexes)
+    monkeypatch.setattr(extractor, "_vision_content", lambda indexes, prompt: (
+        f"scan{indexes[0]}", "画面描述不作为原文"
+    ))
+    text, description, _, note = extractor._pdf_content(path, "", question="请看第5页")
+    assert text.count("scan") == 3 and "scan4" in text and "scan3" not in text
+    assert "画面描述" in description and "画面描述" not in text
+    assert "1、2、5" in note

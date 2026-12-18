@@ -210,7 +210,7 @@ def test_attachment_answer_softens_instead_of_replacing():
         ],
         attachment_plan=AttachmentPlan(
             action="answer",
-            answer="片子上可见局部阴影，可能是炎症表现，建议服用抗生素治疗。",
+            answer="片子上可见局部阴影，可能是炎症表现。关于抗生素请咨询医生。",
         ),
     )
     out = run_document_answer(state)
@@ -219,3 +219,51 @@ def test_attachment_answer_softens_instead_of_replacing():
     assert "可能是炎症表现" in summary
     assert "以上内容仅供健康参考" in summary
     assert "暂时无法生成可靠的解读" not in summary
+
+
+def test_split_dosage_not_emitted_or_replayed():
+    from backend.app.agent.entry import task_output
+    from backend.app.agent.state import ConsultationState
+    from backend.app.safety.validators import checked_stream
+
+    chunks = []
+    emit = checked_stream(chunks.append)
+    emit("已读取资料。每次**2")
+    emit("片**。")
+    assert chunks == ["已读取资料。"]
+    for mode in ("report", "drug", "deep_search", "health_qa"):
+        output = task_output(ConsultationState(
+            entry_mode=mode, task_status="completed",
+            task_result={"task": mode, "summary": "每次2片。", "attachment_reading": True,
+                         "blocks": [{"type": "text", "content": "每次2片。"}]},
+        ))
+        assert output["trace"][0]["blocked"]
+        assert "每次2片" not in str(output)
+
+
+def test_task_output_keeps_verified_alert_when_replacing_bad_report():
+    from backend.app.agent.entry import task_output
+    from backend.app.agent.state import ConsultationState
+
+    alert = "报告危急值提醒，请立即就医。"
+    result = task_output(ConsultationState(
+        entry_mode="report", task_status="completed",
+        task_result={"task": "report", "summary": "测试草稿，每次2片。",
+                     "blocks": [{"type": "warning", "title": "危急值提醒", "content": alert}]},
+    ))
+    assert result["rendered_text"] == result["conversation"][0]["text"] == alert
+    assert "每次2片" not in str(result)
+
+
+def test_attachment_unsafe_draft_replaced_before_task_output():
+    from backend.app.agent.state import ConsultationState
+    from backend.app.files.extractor import ExtractedDocument
+    from backend.app.workflows.attachments import AttachmentPlan, run_document_answer
+
+    result = run_document_answer(ConsultationState(
+        entry_mode="drug",
+        attachment_documents=[ExtractedDocument("f", "a.jpg", "image", "测试", .8)],
+        attachment_plan=AttachmentPlan(action="answer", answer="建议服用抗生素治疗。"),
+    ))
+    assert result["trace"][0]["blocked"]
+    assert "建议服用抗生素" not in str(result)

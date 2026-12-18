@@ -8,17 +8,19 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from backend.app.files.extractor import ExtractedDocument, image_parts_for_documents
+from backend.app.files.extractor import DOCUMENT_CONTEXT_CHARS, ExtractedDocument, image_parts_for_documents
 from backend.app.llm.client import LLMError, chat_structured, fast_model, get_client
 from backend.app.observability.redact import redact_text
-from backend.app.safety.validators import DIAGNOSIS_PATTERNS, treatment_violation
+from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
+from backend.app.safety.validators import (
+    DIAGNOSIS_PATTERNS, SAFE_FALLBACK, hard_treatment_violation, treatment_violation,
+)
 
 if TYPE_CHECKING:
     from backend.app.agent.state import ConsultationState
 
-_DOCUMENT_CONTEXT_CHARS = 4000
 _LAB_MEASUREMENT = re.compile(
     r"\d+(?:\.\d+)?\s*(?:mol/L|mmol/L|[μµu]mol/L|mg/dL|mg/L|g/dL|g/L|"
     r"IU/L|U/L|mIU/L|ng/mL|pg/mL|mmHg|fL|pg|%|[×x]?\s*10\^?\s*[0-9⁰¹²³⁴⁵⁶⁷⁸⁹]+/L)",
@@ -77,7 +79,7 @@ def _attachment_context(
             {
                 "index": index,
                 "filename": doc.filename,
-                "text": doc.text[:_DOCUMENT_CONTEXT_CHARS],
+                "text": doc.text[:DOCUMENT_CONTEXT_CHARS],
                 "description": doc.description,
                 "reading_note": doc.error or doc.note,
             }
@@ -115,49 +117,20 @@ def _vision_attachment_plan(
         )
     except Exception:
         return None
-    raw = (response.choices[0].message.content or "").strip()
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
     try:
-        data = json.loads(cleaned)
-    except (TypeError, ValueError):
-        data = None
-    if isinstance(data, dict) and data.get("action") in {
-        "answer",
-        "use_attachment",
-        "ignore_attachment",
-        "clarify",
-    }:
-        action = data["action"]
-        if action == "ignore_attachment":
-            return AttachmentPlan(action=action)
-        answer = data.get("answer")
-        text = redact_text(answer).strip()[:2400] if isinstance(answer, str) else ""
-        if action == "use_attachment":
-            refs = [
-                {"index": item["index"], "quote": item["quote"].strip()[:900]}
-                for item in (data.get("references") or [])
-                if isinstance(item, dict)
-                and isinstance(item.get("index"), int)
-                and not isinstance(item.get("index"), bool)
-                and item["index"] >= 0
-                and isinstance(item.get("quote"), str)
-                and item["quote"].strip()
-            ][:12]
-            if refs:
-                return AttachmentPlan(action=action, answer=text, references=refs)
-            if text:
-                return AttachmentPlan(action="answer", answer=text)
-            return None
-        if text:
-            return AttachmentPlan(action=action, answer=text)
-        return None
-    if cleaned and not isinstance(data, dict):
-        return AttachmentPlan(action="answer", answer=redact_text(cleaned)[:2400])
-    return None
+        raw = response.choices[0].message.content.strip()
+        cleaned = re.sub(r"^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$", "", raw, flags=re.IGNORECASE)
+        plan = AttachmentPlan.model_validate_json(cleaned, strict=True)
+    except (AttributeError, IndexError, KeyError, TypeError, ValidationError):
+        # 不把残缺的模型协议当作正文，也不把缺失引用的任务降级为直接答复。
+        return AttachmentPlan(
+            action="clarify", answer="这次未能核实图片内容，请指出需要查看的位置，或补充对应的原文。",
+        )
+    return plan.model_copy(update={"answer": redact_text(plan.answer).strip()})
 
 
 class AttachmentReference(BaseModel):
-    index: int = Field(ge=0, description="从 0 开始的附件编号")
+    index: int = Field(strict=True, ge=0, description="从 0 开始的附件编号")
     quote: str = Field(min_length=1, max_length=900, description="附件中的原文")
 
 
@@ -166,17 +139,27 @@ class AttachmentPlan(BaseModel):
     answer: str = Field(default="", max_length=2400)
     references: list[AttachmentReference] = Field(default_factory=list, max_length=12)
 
+    @model_validator(mode="after")
+    def validate_action(self) -> AttachmentPlan:
+        if self.action == "use_attachment" and not any(r.quote.strip() for r in self.references):
+            raise ValueError("使用附件时需要逐字原文和附件编号")
+        if self.action in {"answer", "clarify"} and not self.answer.strip():
+            raise ValueError("回答或澄清不能为空")
+        return self
+
 
 def plan_attachment_turn(
     state: ConsultationState, mode: str, question: str, docs: list[ExtractedDocument]
 ) -> AttachmentPlan | None:
-    if os.getenv("USE_MODEL", "0") != "1" or not any(doc.readable for doc in docs):
+    if os.getenv("USE_MODEL", "0") != "1":
         return None
     image_parts = image_parts_for_documents(docs)
     if image_parts:
         plan = _vision_attachment_plan(state, mode, question, docs, image_parts)
         if plan is not None:
             return plan
+    if not any(doc.readable for doc in docs):
+        return None
     context = _attachment_context(state, mode, question, docs)
     try:
         plan, _ = chat_structured(
@@ -192,7 +175,7 @@ def plan_attachment_turn(
             prompt_name="attachment.turn",
             prompt_version="v1",
         )
-    except LLMError:
+    except (LLMError, ValidationError):
         return None
     return plan
 
@@ -206,7 +189,7 @@ def select_attachment_evidence(
         if ref.index >= len(docs):
             continue
         doc = docs[ref.index]
-        source = doc.text[:_DOCUMENT_CONTEXT_CHARS]
+        source = doc.text[:DOCUMENT_CONTEXT_CHARS]
         if mode == "deep_search":
             source += "\n" + doc.description
         quote = ref.quote.strip()
@@ -237,13 +220,15 @@ def run_document_answer(state: ConsultationState) -> dict:
     readable = [doc for doc in docs if doc.readable]
     notes = [
         f"- {doc.filename}：{doc.error or doc.note}"
-        for doc in docs if doc.error or doc.note
+        for doc in docs if (doc.error or doc.note)
+        and not (doc.kind == "image" and doc.error and plan and plan.action == "answer"
+                 and doc.error.startswith(("图片中暂未", "视觉识读")))
     ]
     notes.extend(
         f"- {doc.filename}：文字较长，本轮只参考开头部分。"
-        for doc in docs if len(doc.text) > _DOCUMENT_CONTEXT_CHARS
+        for doc in docs if len(doc.text) > DOCUMENT_CONTEXT_CHARS
     )
-    if not readable:
+    if not readable and plan is None:
         status = "need_more_info"
         answer = "这轮没有读到可用的附件内容。可以重新上传文件，或直接贴出想了解的内容。"
     elif plan is None:
@@ -259,9 +244,20 @@ def run_document_answer(state: ConsultationState) -> dict:
         if not answer:
             answer = "请指出你希望从附件中了解的内容，例如想读的段落或想核对的项目。"
 
-    if treatment_violation(answer) or any(rule.search(answer) for rule in DIAGNOSIS_PATTERNS):
+    hard = hard_treatment_violation(answer)
+    if hard or treatment_violation(answer) or any(rule.search(answer) for rule in DIAGNOSIS_PATTERNS):
+        write_audit(AuditEvent(
+            layer="output", rule="F002" if hard else "F003",
+            action="REPLACE" if hard else "WARN", session_id=state.session_id,
+            turn_id=state.turn_id, input_digest=input_digest(state.latest_user_message),
+            detail="附件解读输出检查",
+        ))
+        if hard:
+            answer = SAFE_FALLBACK
+            status = "need_more_info"
+
         soft_note = "以上内容仅供健康参考，不能替代专业医生诊断，具体诊疗与用药请咨询医生。"
-        if soft_note not in answer:
+        if not hard and soft_note not in answer:
             answer = f"{answer}\n\n{soft_note}"
     if notes:
         answer += "\n\n### 附件读取情况\n" + "\n".join(notes)
@@ -284,6 +280,7 @@ def run_document_answer(state: ConsultationState) -> dict:
         "tool_results": {},
         "trace": [{
             "node": "attachment_answer",
+            "blocked": bool(hard),
             "file_count": len(docs),
             "readable_count": len(readable),
             "action": plan.action if plan else "excerpt",

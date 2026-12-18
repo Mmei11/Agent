@@ -162,8 +162,8 @@ def test_answer_replaces_unsafe_model_output(monkeypatch):
 
     result = answer_module.answer_followup(make_state())
 
-    # 作品集版：模型回答保留，只记录护栏违规并追加免责声明。
-    assert "布洛芬" in result["rendered_text"]
+    assert "布洛芬" not in str(result["conversation"])
+    assert "200mg" not in result["rendered_text"]
     assert "本系统不提供确诊" in result["rendered_text"]
     assert result["trace"][0]["output_passed"] is False
     assert result["trace"][0]["output_violations"]
@@ -175,7 +175,7 @@ def test_answer_keeps_guardrail_violation_with_soft_trace(monkeypatch):
 
     def unsafe(state):
         return (
-            SimpleNamespace(answer="可以服用布洛芬来缓解。", grounded=True),
+            SimpleNamespace(answer="关于布洛芬的注意事项，请向医生咨询。", grounded=True),
             fake_usage(),
         )
 
@@ -410,3 +410,23 @@ def test_followup_after_risk_routes_to_answer_not_repeated_output(tmp_path, monk
         assert seen_calls[-1]["active_flags"] == []
         assert any(t.get("node") == "answer" for t in second["trace"])
 
+
+
+def test_emergency_followup_audit_matches_delivered_action(monkeypatch):
+    events = []
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setattr(answer_module, "write_audit", events.append)
+    monkeypatch.setattr("backend.app.core.tool_loop.maybe_run_external_mcp_loop", lambda *a, **kw: None)
+    state = make_state().model_copy(update={
+        "active_risk_flags": ["R001"], "final_result": {"status": "risk_route", "next_step": "立即就医"},
+        "latest_user_message": "那接下来呢",
+    })
+    for text, action in [("虚构药品，每次**2片**。", "REPLACE"), ("关于用药，请咨询医生。", "WARN")]:
+        events.clear()
+        monkeypatch.setattr(answer_module, "generate_with_meta", lambda state: (
+            SimpleNamespace(answer=text, grounded=False), fake_usage()
+        ))
+        result = answer_module.answer_followup(state)
+        assert [event.action for event in events] == [action]
+        assert (text in result["rendered_text"]) == (action == "WARN")
+        assert result["rendered_text"] == result["conversation"][-1]["text"]

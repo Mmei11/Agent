@@ -262,7 +262,7 @@ def test_respond_custom_renderer_and_post_output_block_clears_question():
     assert outcome.message.suggested_replies == []
 
 
-def test_health_qa_safety_hooks_block_diagnosis():
+def test_health_qa_safety_hooks_block_dosage():
     state = ConsultationState(
         session_id="s-safe",
         turn_id=1,
@@ -282,11 +282,9 @@ def test_health_qa_safety_hooks_block_diagnosis():
         },
     )
     outcome = respond(_ctx(state=state), plan, bus=HookBus(health_qa_post_output_hooks()))
-    # 作品集版：保留正文并追加免责提示，不再替换成错误兜底。
-    assert outcome.final_result["status"] == "completed"
-    assert "你确诊为偏头痛" in outcome.rendered_text
-    assert "以上内容仅供健康参考" in outcome.rendered_text
-    assert "本系统不提供确诊" in outcome.rendered_text
+    assert outcome.blocked
+    assert outcome.final_result["status"] == "error"
+    assert "400mg" not in str(outcome.message.model_dump())
 
 
 def test_output_and_task_output_use_core_and_persist_the_rendered_answer():

@@ -34,8 +34,8 @@ const TOOL_LABELS = {
 const DEEP_SEARCH_STEPS = [
   { step: 0, title: "问题分析" },
   { step: 1, title: "文库搜索" },
-  { step: 2, title: "思路规划" },
-  { step: 3, title: "开始思考" },
+  { step: 2, title: "整理资料" },
+  { step: 3, title: "综合回答" },
 ];
 
 function AtomIcon({ spinning = false }) {
@@ -262,7 +262,7 @@ function shortDocSource(doc) {
 /**
  * 思考过程展示组件：
  * - `mode === "deep_search"`：复刻蚂蚁阿福深度搜索思维链：
- *   - 顶部白色总检索卡片：文献检索中… / 总计检索 N 篇专业文献，引用 M 篇，实时显示四步进度；
+ *   - 顶部白色总检索卡片：文献检索中… / 总计检索 N 条资料，引用 M 篇，实时显示四步进度；
  *   - 下方思考折叠条：思考中... / 已深度思考（用时 X 秒），展开显示检索关键词、文献阅读过程与参考列表；
  *   - 完成后默认收起，点击总检索卡片打开引用资料抽屉。
  * - 其他模式：Claude Code 风格思考链，完成后可以展开查看步骤和耗时。
@@ -280,25 +280,7 @@ export default function ThinkingTimeline({
   const [expanded, setExpanded] = useState(false);
   const [showAllDocs, setShowAllDocs] = useState(false);
   const [showAllQueries, setShowAllQueries] = useState(false);
-  const [stepIndex, setStepIndex] = useState(0);
   const [liveElapsedMs, setLiveElapsedMs] = useState(0);
-  const liveStage = liveThinking?.stage || "";
-
-  useEffect(() => {
-    if (!isLive || mode !== "deep_search") {
-      setStepIndex(0);
-      return undefined;
-    }
-    if (liveStage === "retrieved" || (liveThinking?.retrieved_items || []).length > 0) {
-      setStepIndex(3);
-      return undefined;
-    }
-    setStepIndex(0);
-    const timer = window.setInterval(() => {
-      setStepIndex((prev) => (prev < DEEP_SEARCH_STEPS.length - 1 ? prev + 1 : prev));
-    }, 750);
-    return () => window.clearInterval(timer);
-  }, [isLive, mode, liveStage, liveThinking?.retrieved_items]);
 
   useEffect(() => {
     if (!isLive || mode === "deep_search") return undefined;
@@ -344,33 +326,36 @@ export default function ThinkingTimeline({
     if (!hasData) return null;
 
     const planning = isLive && !liveThinking;
-    const searchDone = !isLive || stage === "retrieved" || retrievedItems.length > 0;
+    const stepIndex = planning ? 0 : ({ searching: 1, retrieved: 2, synthesizing: 3 }[stage] ?? 0);
+    const searchDone = !isLive || stepIndex >= 2;
     const searchLoading = isLive && !searchDone;
 
     let headerText;
     if (isLive) {
       if (planning) headerText = "正在生成研究计划…";
-      else if (stage === "retrieved" && shownRetrieved > 0) {
-        headerText = `总计检索 ${shownRetrieved} 篇专业文献`;
-      } else headerText = "文献检索中…";
+      else if (searchDone && shownRetrieved > 0) {
+        headerText = `总计检索 ${shownRetrieved} 条资料`;
+      } else headerText = searchDone ? "正在综合回答…" : "文献检索中…";
     } else if (shownRetrieved > 0 || cited > 0) {
-      headerText = `总计检索 ${shownRetrieved} 篇专业文献，引用 ${cited} 篇`;
+      headerText = `总计检索 ${shownRetrieved} 条资料，引用 ${cited} 条`;
     } else {
-      headerText = "暂无文献";
+      headerText = "暂无检索资料";
     }
 
-    const showHeaderArrow = shownRetrieved > 0 && isLive && stage === "retrieved";
-    const settledSeconds = Math.round(computedTotal / 1000) || 0;
-    const settleLabel = `已深度思考（用时${settledSeconds}秒）`;
+    const showHeaderArrow = shownRetrieved > 0 && isLive && searchDone;
+    const elapsed = searchStats?.duration_ms || computedTotal;
+    const settleLabel = elapsed > 0
+      ? `已深度思考（用时${elapsed < 1000 ? "不到1" : Math.round(elapsed / 1000)}秒）`
+      : "已深度思考";
 
     const firstTitle = String(retrievedItems[0]?.title || "").trim();
     const rawPurpose = String(queries[0] || "").trim();
     const purpose =
       rawPurpose.length > 28 ? `${rawPurpose.slice(0, 28)}…` : rawPurpose;
     const readingDoneText = firstTitle
-      ? `从"${firstTitle}"等${retrievedItems.length}篇文献中 获取关于"${purpose || "当前问题"}"的专业信息`
+      ? `从"${firstTitle}"等${retrievedItems.length}条资料中 获取关于"${purpose || "当前问题"}"的专业信息`
       : retrievedItems.length > 0
-        ? `已从 ${retrievedItems.length} 篇专业文献中提取相关信息`
+        ? `已从 ${retrievedItems.length} 条资料中提取相关信息`
         : "";
 
     const searchLineText = planning

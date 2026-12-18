@@ -46,6 +46,7 @@ from backend.app.observability import current_trace, span
 from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
 from backend.app.safety.output_rail import check as check_output
 from backend.app.safety.rule_engine import final_check
+from backend.app.safety.validators import hard_treatment_violation
 from backend.app.prompts import load_prompt
 
 # 观测用的 prompt 标识：改 prompt 时同步升版本，才能按版本对比指标。
@@ -203,12 +204,12 @@ def blocked_answer(result: dict) -> str:
     )
 
 
-def _audit_replaced(state: ConsultationState, rule: str, detail: str) -> None:
+def _audit_output(state: ConsultationState, rule: str, detail: str, action: str) -> None:
     write_audit(
         AuditEvent(
             layer="output",
             rule=rule,
-            action="REPLACE",
+            action=action,
             session_id=state.session_id,
             turn_id=state.turn_id,
             input_digest=input_digest(state.latest_user_message),
@@ -220,6 +221,8 @@ def _audit_replaced(state: ConsultationState, rule: str, detail: str) -> None:
 def _drug_intro_safe(intro: str, label) -> bool:
     """模型开场白只能是说明书内容的转述，不能变成处方或推荐。"""
     text = intro.strip()
+    if hard_treatment_violation(text):
+        return False
     if not 10 <= len(text) <= 200:
         return False
     if any(pattern.search(text) for pattern in DRUG_UNSAFE_INTRO_PATTERNS):
@@ -331,7 +334,7 @@ def _date_answer(state: ConsultationState) -> dict:
 
 
 def _router_answer(state: ConsultationState, routed, usage: LLMResult) -> dict:
-    if general_answer_is_safe(routed.answer):
+    if general_answer_is_safe(routed.answer) and not hard_treatment_violation(routed.answer):
         return _general_result(state, routed.answer.strip(), "router", usage)
     return _general_result(state, GENERAL_FALLBACK, "fallback", usage)
 
@@ -481,32 +484,45 @@ def answer_followup(state: ConsultationState) -> dict:
         text = _safe_differential_rewrite(result)
         grounded = True
         differential_replaced = True
-        _audit_replaced(state, "F002", "鉴别诊断式列举")
+        _audit_output(state, "F002", "鉴别诊断式列举", "REPLACE")
 
-    # 与 output 节点相同的两道检查：作品集版只记录违规，不再整段替换模型回答。
+    # 软提示和硬拦截分开记账。
     boundary = final_check(text)
     boundary_rule = boundary.get("rule")
     output_passed = True
     output_violations: list[str] = []
     if boundary["level"] != "safe":
-        _audit_replaced(state, boundary_rule or "F001", boundary["reason"])
         output_passed = False
         output_violations.append(str(boundary["reason"]))
     if not service_unavailable:
         text = _with_context(
             text, result, grounded, memory_reference=memory_reference
         )
+    hard = hard_treatment_violation(text)
     with span("safety.output", kind="safety") as record:
         verdict = check_output(
             text,
             uses_knowledge=grounded and bool(result.get("source_note")),
         )
-        record.attributes["output.passed"] = verdict.passed
+        record.attributes["output.passed"] = output_passed and verdict.passed and not hard
         record.attributes["output.violations"] = len(verdict.violations)
     if not verdict.passed:
-        _audit_replaced(state, "F003", "; ".join(verdict.violations))
         output_passed = False
         output_violations.extend(verdict.violations)
+
+    if hard:
+        boundary_rule = "F002"
+        output_passed = False
+        output_violations.append("具体用药建议")
+        grounded = False
+        text = blocked_answer(result)
+        if hard_treatment_violation(text):
+            text = SAFE_FALLBACK
+    if not output_passed:
+        _audit_output(
+            state, boundary_rule or "F003",
+            "; ".join(output_violations), "REPLACE" if hard else "WARN",
+        )
 
     scope = current_trace()
     return {

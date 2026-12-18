@@ -6,6 +6,7 @@ import os
 import re
 
 from backend.app.files.extractor import ExtractedDocument
+from backend.app.safety.validators import checked_stream
 from backend.app.llm.client import LLMError, chat_stream, fast_model, get_stream_emitter
 from backend.app.tools.registry import call_tool
 
@@ -155,7 +156,7 @@ def build_confirmed_label_result(candidate: dict) -> dict:
                     {"role": "user", "content": rule_summary},
                 ],
                 model=fast_model(),
-                on_delta=get_stream_emitter(),
+                on_delta=checked_stream(get_stream_emitter()),
                 max_tokens=600,
                 temperature=0.2,
                 timeout=30.0,

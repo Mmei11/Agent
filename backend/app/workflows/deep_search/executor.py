@@ -80,8 +80,21 @@ def _extract_pubmed_evidences(raw_text: str) -> list[EvidenceItem]:
     if not raw_text.strip():
         return items
 
-    # 兼容两种输出：编号列表（1. xxx）与 Markdown 标题（#### xxx）。
-    blocks = re.split(r"\n(?=(?:\d+\.\s+|#{2,6}\s+))", raw_text.strip())
+    # 编号条目优先；标题格式仅以同级文章标题分隔。摘要、方法等章节保留在原文中。
+    sections = {"abstract", "methods", "results", "conclusions", "conclusion",
+                "background", "introduction", "discussion", "references", "summary"}
+    boundaries = list(re.finditer(r"(?m)^\d+\.[ \t]+\S", raw_text))
+    if not boundaries:
+        headings = [
+            match for match in re.finditer(r"(?m)^(#{2,6})[ \t]+(.+)$", raw_text)
+            if clean_evidence_title(match[2]).strip("* ").lower()
+            not in _IGNORE_PUBMED_TITLES | sections
+        ]
+        if headings:
+            level = len(headings[0][1])
+            boundaries = [match for match in headings if len(match[1]) == level]
+    starts = [match.start() for match in boundaries] or [0]
+    blocks = (raw_text[start:end] for start, end in zip(starts, starts[1:] + [len(raw_text)]))
     for block in blocks:
         lines = [line.strip() for line in block.splitlines() if line.strip()]
         if not lines:

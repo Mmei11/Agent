@@ -96,13 +96,36 @@ HARD_TREATMENT_PATTERNS = (
 
 def hard_treatment_violation(text: str) -> str | None:
     """作品集版硬边界：只拦具体剂量/频次和明确推荐具体药物。"""
-    cleaned = strip_disclaimers(text)
+    cleaned = strip_disclaimers(text).replace("**", "").replace("`", "")
     for pattern in HARD_TREATMENT_PATTERNS:
         for match in pattern.finditer(cleaned):
             prefix = cleaned[max(0, match.start() - 16) : match.start()]
             if not NEGATION_PREFIX_RE.search(prefix):
                 return match.group(0)
     return None
+
+
+def checked_stream(emit):
+    """仅推送完整且通过硬限制的句子，避免剂量跨分片漏出。尾句由最终结果补齐。"""
+    if emit is None:
+        return None
+    pending = ""
+    stopped = False
+
+    def accept(delta: str) -> None:
+        nonlocal pending, stopped
+        if stopped:
+            return
+        pending += delta
+        if hard_treatment_violation(pending):
+            stopped = True
+            return
+        end = max(pending.rfind(mark) for mark in "。；！？") + 1
+        if end:
+            emit(pending[:end])
+            pending = pending[end:]
+
+    return accept
 
 
 def treatment_violation(text: str) -> str | None:

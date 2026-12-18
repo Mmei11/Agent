@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 
+from backend.app.safety.validators import checked_stream
 from backend.app.llm.client import LLMError, chat_stream, fast_model, get_stream_emitter
 from backend.app.workflows.deep_search.executor import EvidenceItem
 from backend.app.workflows.deep_search.planner import SearchPlan
@@ -189,7 +190,7 @@ def synthesize_brief(
                 {"role": "user", "content": user_prompt},
             ],
             model=fast_model(),
-            on_delta=emitter,
+            on_delta=checked_stream(emitter),
             max_tokens=1600,
             temperature=0.45,
             timeout=45.0,

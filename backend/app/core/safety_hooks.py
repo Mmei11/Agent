@@ -10,8 +10,39 @@ from backend.app.observability import span
 from backend.app.safety.audit import AuditEvent, input_digest, write as write_audit
 from backend.app.safety.output_rail import check as check_output
 from backend.app.safety.rule_engine import final_check
+from backend.app.safety.validators import hard_treatment_violation
 
 SOFT_BOUNDARY_NOTE = "以上内容仅供健康参考，具体诊疗与用药请咨询医生。"
+
+
+def _treatment_handler(event: HookEvent) -> HookResult:
+    message = event.payload
+    if not isinstance(message, RespondMessage):
+        return HookResult(action="pass")
+    fields = [message.text, *message.follow_up_prompts, *message.suggested_replies]
+    if message.question:
+        fields.extend([message.question.text, message.question.why, *message.question.options])
+    for block in message.blocks:
+        fields.extend([block.content, block.title, block.condition, *block.items])
+    if not any(hard_treatment_violation(str(value)) for value in fields if value):
+        return HookResult(action="pass")
+    ctx = event.context
+    write_audit(AuditEvent(
+        layer="output", rule="F002", action="REPLACE",
+        session_id=ctx.session_id, turn_id=ctx.turn_id,
+        input_digest=input_digest(ctx.user_message), detail="具体用药建议",
+    ))
+    return HookResult(
+        action="block", reason="具体用药建议", rule="F002",
+        trace={"output_passed": False, "output_violations": ["具体用药建议"]},
+    )
+
+
+def treatment_hook() -> Hook:
+    return Hook(
+        name="treatment", stage="post_output", handler=_treatment_handler,
+        priority=5, failure_policy="fail_close",
+    )
 
 
 def _final_check_handler(event: HookEvent) -> HookResult:
@@ -162,7 +193,7 @@ def critic_hook() -> Hook:
 
 def health_qa_post_output_hooks(*, include_critic: bool = False) -> list[Hook]:
     """构建 health_qa 的 post_output 安全链。"""
-    hooks = [final_check_hook(), output_rail_hook()]
+    hooks = [treatment_hook(), final_check_hook(), output_rail_hook()]
     if include_critic:
         hooks.append(critic_hook())
     return hooks
@@ -170,7 +201,7 @@ def health_qa_post_output_hooks(*, include_critic: bool = False) -> list[Hook]:
 
 def task_post_output_hooks() -> list[Hook]:
     """非健康问答（deep_search / report / drug）默认安全链。"""
-    return []
+    return [treatment_hook()]
 
 
 def workflow_tool_allowlist_hook(allowed_tools: frozenset[str] | set[str]) -> Hook:

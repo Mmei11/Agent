@@ -8,6 +8,7 @@ import re
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.files.extractor import ExtractedDocument
+from backend.app.safety.validators import checked_stream
 from backend.app.llm.client import (
     LLMError,
     chat_stream,
@@ -99,11 +100,13 @@ def extract_report_indicators(raw_text: str) -> ExtractedReport:
         return fallback
 
 
-def _format_value_display(raw_value: str, unit: str) -> str:
-    raw = (raw_value or "").strip()
+def _format_value_display(ind: ReportIndicator, unit: str) -> str:
+    raw = ind.raw_value.strip()
+    if not raw and ind.value is not None:
+        raw = str(ind.value)
     unit = (unit or "").strip()
     if not raw:
-        return unit
+        return "未提供数值"
     if not unit or unit.lower() in raw.lower():
         return raw
     return f"{raw} {unit}"
@@ -130,7 +133,7 @@ def evaluate_indicators(indicators: list[ReportIndicator]) -> dict:
                 "name": ind.name,
                 "matched_name": f"{hit['name']}（{hit['code']}）",
                 "value_display": _format_value_display(
-                    str(ind.raw_value or ind.value or ""),
+                    ind,
                     str(ind.unit or hit.get("unit", "")),
                 ),
                 "reference_range": hit.get("reference_range", ""),
@@ -156,7 +159,7 @@ def evaluate_indicators(indicators: list[ReportIndicator]) -> dict:
                     "name": ind.name,
                     "matched_name": ind.name,
                     "value_display": _format_value_display(
-                        str(ind.raw_value or ind.value or ""), str(ind.unit)
+                        ind, str(ind.unit)
                     ),
                     "reference_range": "本地参考库暂未收录（请以化验单印刷参考区间为准）",
                     "status": "unmatched",
@@ -270,7 +273,7 @@ def build_report_explanation(
                     {"role": "user", "content": f"用户补充说明：{user_message or '无'}\n\n核对结果：\n{context_lines}"},
                 ],
                 model=fast_model(),
-                on_delta=get_stream_emitter(),
+                on_delta=checked_stream(get_stream_emitter()),
                 max_tokens=700,
                 temperature=0.2,
                 timeout=30.0,

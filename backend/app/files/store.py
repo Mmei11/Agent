@@ -9,6 +9,9 @@ from __future__ import annotations
 import os
 import sqlite3
 import uuid
+from collections import OrderedDict
+from collections.abc import Callable
+from threading import Lock
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -54,6 +57,35 @@ class FileRecord:
             "purpose": self.purpose,
             "expires_at": self.expires_at,
         }
+
+
+# 仅在内存中复用已脱敏的识读文字。键含所有者、文件、模型及识读参数，不缓存图片。
+_READINGS: OrderedDict[tuple, tuple[str, str]] = OrderedDict()
+_READING_LOCK = Lock()
+
+
+def cached_reading(
+    record: FileRecord, variant: tuple, load: Callable[[], tuple[str, str]]
+) -> tuple[str, str]:
+    key = (record.id, record.owner_key, record.expires_at, variant)
+    with _READING_LOCK:
+        if key in _READINGS:
+            _READINGS.move_to_end(key)
+            return _READINGS[key]
+    reading = load()
+    if any(reading) and get_record(record.id) == record:
+        with _READING_LOCK:
+            _READINGS[key] = reading
+            if len(_READINGS) > 128:
+                _READINGS.popitem(last=False)
+    return reading
+
+
+def _forget_readings(file_ids: set[str]) -> None:
+    with _READING_LOCK:
+        for key in list(_READINGS):
+            if key[0] in file_ids:
+                del _READINGS[key]
 
 
 class UploadError(ValueError):
@@ -232,6 +264,7 @@ def delete_record(file_id: str) -> None:
         conn.commit()
     finally:
         conn.close()
+    _forget_readings({file_id})
     if row is not None:
         Path(row["path"]).unlink(missing_ok=True)
 
@@ -242,11 +275,12 @@ def delete_for_owner(owner_key: str) -> None:
         return
     conn = _connect()
     try:
-        rows = conn.execute("SELECT path FROM uploads WHERE owner_key = ?", (owner_key,)).fetchall()
+        rows = conn.execute("SELECT id, path FROM uploads WHERE owner_key = ?", (owner_key,)).fetchall()
         conn.execute("DELETE FROM uploads WHERE owner_key = ?", (owner_key,))
         conn.commit()
     finally:
         conn.close()
+    _forget_readings({row["id"] for row in rows})
     for row in rows:
         Path(row["path"]).unlink(missing_ok=True)
 
@@ -262,6 +296,7 @@ def cleanup_expired() -> int:
             conn.execute("DELETE FROM uploads WHERE id = ?", (row["id"],))
             Path(row["path"]).unlink(missing_ok=True)
         conn.commit()
+        _forget_readings({row["id"] for row in rows})
         return len(rows)
     finally:
         conn.close()
@@ -275,6 +310,8 @@ def reset_store() -> None:
         conn.commit()
     finally:
         conn.close()
+    with _READING_LOCK:
+        _READINGS.clear()
     for path in upload_dir().glob("*"):
         if path.is_file():
             path.unlink(missing_ok=True)

@@ -55,7 +55,7 @@ from backend.app.observability.instrument import summarize_node_result  # 节点
 from backend.app.observability.redact import redact_text  # 反馈原因脱敏
 from backend.app.observability.request_trace import RequestTraceMiddleware  # 请求级 trace
 from backend.app.storage import events as event_store  # R4：append-only 会话事件日志
-from backend.app.storage.saver import DEFAULT_DB_PATH, create_saver  # SQLite saver
+from backend.app.storage.saver import DEFAULT_DB_PATH, create_saver, delete_session_threads  # SQLite saver
 
 logger = logging.getLogger(__name__)
 
@@ -230,12 +230,18 @@ class CreateSessionRequest(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list)
 
 
+def _require_main(session_id: str, branch_id: str | None = None) -> None:
+    if ":" in session_id or branch_id not in (None, "", "main"):
+        raise HTTPException(status_code=409, detail="分支功能已移除，请刷新页面后在主会话中继续。")
+
+
 class SendMessageRequest(BaseModel):
     """发送消息的请求体。
 
     前端发 POST /sessions/{id}/messages 时，body 是 {"message": "前两天开始的"}。
     report/drug 模式下 message 可以为空，但必须带附件。
     """
+    branch_id: str | None = Field(default=None, exclude=True)
     message: str = ""
     mode: Literal["health_qa", "deep_search", "report", "drug"] = "health_qa"
     attachment_ids: list[str] = Field(default_factory=list)
@@ -254,6 +260,7 @@ class FileUploadResponse(BaseModel):
 class FeedbackRequest(BaseModel):
     """反馈请求：评分 + 可选原因。"""
 
+    branch_id: str | None = Field(default=None, exclude=True)
     rating: Literal["helpful", "unhelpful"]
     reason: str = Field(default="", max_length=200)
 
@@ -498,6 +505,7 @@ async def send_message(
 
     session_id 从 URL 路径取，如 POST /sessions/a3f2b1c4/messages。
     """
+    _require_main(session_id, req.branch_id)
     message = req.message.strip()  # 取消息内容，去首尾空格
     owner_key = _owner_key(user, session_id)
     attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
@@ -556,6 +564,7 @@ async def stream_message(
     与 /messages 的区别只在传输方式：图仍然完整跑完并落 checkpoint，
     客户端断开也不会留下半截状态。
     """
+    _require_main(session_id, req.branch_id)
     message = req.message.strip()
     owner_key = _owner_key(user, session_id)
     attachments = _resolve_attachments(req.attachment_ids, owner_key, req.mode)
@@ -725,6 +734,7 @@ def _on_background_done(task: asyncio.Task) -> None:
 
 
 def _session_config(session_id: str) -> dict:
+    _require_main(session_id)
     return {"configurable": {"thread_id": session_id}}
 
 
@@ -751,11 +761,12 @@ def _prepare_turn_sync(session_id: str):
     response_model=SessionResponse,
     dependencies=[Depends(rate_limit)],
 )
-async def get_session(session_id: str):
+async def get_session(session_id: str, branch_id: str | None = None):
     """查看会话当前状态，不处理新消息。
 
     前端可以用这个接口刷新页面后恢复会话显示。
     """
+    _require_main(session_id, branch_id)
     values = await _run_sync(_read_state_sync, session_id)
     return _to_response(session_id, values)
 
@@ -769,8 +780,9 @@ def _read_state_sync(session_id: str) -> dict:
     "/sessions/{session_id}/events",
     dependencies=[Depends(rate_limit)],
 )
-async def get_session_events(session_id: str):
+async def get_session_events(session_id: str, branch_id: str | None = None):
     """查看会话的 append-only 事件链（每个会话一条 main 事件日志）。"""
+    _require_main(session_id, branch_id)
     return await _run_sync(_get_session_events_sync, session_id)
 
 
@@ -793,8 +805,9 @@ def _read_values(graph, config: dict) -> dict:
 
 
 @app.delete("/sessions/{session_id}", dependencies=[Depends(rate_limit)])
-async def delete_session(session_id: str):
+async def delete_session(session_id: str, branch_id: str | None = None):
     """删除这个会话的 SQLite 检查点。"""
+    _require_main(session_id, branch_id)
     # 有轮次在跑时不允许删除，避免把正在写的 checkpoint 抽走。
     with inflight.session_guard(session_id):
         await _run_sync(_delete_session_sync, session_id)
@@ -804,7 +817,7 @@ async def delete_session(session_id: str):
 
 
 def _delete_session_sync(session_id: str) -> None:
-    _current_saver().delete_thread(session_id)
+    delete_session_threads(_current_saver(), session_id)
     event_store.delete_session_events(session_id)
     feedback_store.delete_for_sessions([session_id])
 
@@ -812,6 +825,7 @@ def _delete_session_sync(session_id: str) -> None:
 @app.post("/sessions/{session_id}/feedback", dependencies=[Depends(rate_limit)])
 async def submit_feedback(session_id: str, req: FeedbackRequest):
     """提交本轮反馈；同一会话同一轮重复提交会覆盖。"""
+    _require_main(session_id, req.branch_id)
     return await _run_sync(
         _save_feedback_sync, session_id, req.rating, req.reason
     )
