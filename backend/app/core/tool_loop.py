@@ -17,6 +17,7 @@ import os
 import re
 from typing import Any, Callable
 
+from backend.app.context.budget import TOOL_RESULT_CHARS
 from backend.app.core.contracts import TurnContext, WorkflowSpec
 from backend.app.core.feature_flags import native_tool_loop_enabled
 from backend.app.core.hooks import HookBus
@@ -26,7 +27,6 @@ from backend.app.tools.catalog import DEFAULT_CATALOG, ToolCatalog
 from backend.app.tools.contract import ToolResult
 
 DEFAULT_MAX_TOOL_ROUNDS = 4
-_TOOL_CONTENT_MAX_CHARS = 2400
 _DISCLAIMER_TAIL_RE = re.compile(
     r"(?:\n+---\s*)?\n*(?:>\s*)?\*{0,2}免责声明[:：]?\*{0,2}\s*以上信息仅供参考[^\n]*(?:\n(?:>\s*)?[^\n]+)*\s*$",
     re.MULTILINE,
@@ -81,8 +81,8 @@ def _format_outcome_for_model(outcome: ToolExecOutcome) -> str:
             "error_kind": outcome.error_kind,
         }
     text = json.dumps(payload, ensure_ascii=False, default=str)
-    if len(text) > _TOOL_CONTENT_MAX_CHARS:
-        return text[: _TOOL_CONTENT_MAX_CHARS - 1] + "…"
+    if len(text) > TOOL_RESULT_CHARS:
+        return text[: TOOL_RESULT_CHARS - 1] + "…"
     return text
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.app.agent.state import ConsultationState
+from backend.app.context.budget import EVIDENCE_SNIPPET_CHARS
 from backend.app.core.contracts import Plan, RespondMessage, TurnContext, WorkflowSpec
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
@@ -127,7 +128,7 @@ def run_deep_search(state: ConsultationState) -> dict:
                 if not outcome.ok or not outcome.data:
                     continue
                 tool_results[outcome.tool_name] = outcome.data
-                snippet = str(outcome.data.get("text") or outcome.data)[:500]
+                snippet = str(outcome.data.get("text") or outcome.data)[:EVIDENCE_SNIPPET_CHARS]
                 all_evidences.append(
                     EvidenceItem(
                         source="external_mcp",

@@ -506,3 +506,19 @@ def test_mcp_build_tool_specs_supports_wildcard():
     specs = build_tool_specs(fake_session, cfg)
     assert [spec.name for spec in specs] == ["fetch", "extra_lookup"]
     assert all(spec.scope == "external" for spec in specs)
+
+
+def test_tool_result_message_truncated_to_unified_budget():
+    from backend.app.context.budget import TOOL_RESULT_CHARS
+    from backend.app.core.tool_executor import ToolExecOutcome
+    from backend.app.core.tool_loop import _format_outcome_for_model
+
+    outcome = ToolExecOutcome(
+        ok=True,
+        tool_name="long_tool",
+        scope="external",
+        data={"text": "长" * 2000},
+    )
+    text = _format_outcome_for_model(outcome)
+    assert len(text) == TOOL_RESULT_CHARS
+    assert text.endswith("…")
