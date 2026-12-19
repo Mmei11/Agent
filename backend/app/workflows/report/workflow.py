@@ -7,7 +7,7 @@ from backend.app.core.contracts import Plan, RespondMessage, TurnContext, Workfl
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
 from backend.app.core.respond import respond
-from backend.app.files.extractor import ATTACHMENT_IMAGE_PROMPT, extract_attachments
+from backend.app.files.extractor import extract_attachments
 from backend.app.observability import current_trace
 from backend.app.workflows.report.analyzer import (
     build_report_explanation,
@@ -50,7 +50,7 @@ def run_report(state: ConsultationState) -> dict:
     )
     docs = state.attachment_documents
     if docs is None:
-        docs = extract_attachments(effective_attachments, image_prompt=ATTACHMENT_IMAGE_PROMPT)
+        docs = extract_attachments(effective_attachments)
     report_texts = [doc.text for doc in docs if doc.content_category == "lab_report"]
     combined_text = "\n\n".join(
         part for part in [*report_texts, user_message] if part

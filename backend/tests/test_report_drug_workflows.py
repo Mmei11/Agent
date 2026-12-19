@@ -16,7 +16,7 @@ def test_report_workflow_detects_critical_and_abnormal_values(monkeypatch):
     monkeypatch.setenv("USE_MODEL", "0")
     monkeypatch.setattr(
         "backend.app.workflows.report.workflow.extract_attachments",
-        lambda attachments, image_prompt: [
+        lambda attachments: [
             ExtractedDocument(
                 file_id="f1",
                 filename="lab.pdf",
@@ -44,7 +44,7 @@ def test_report_workflow_returns_need_more_info_when_unreadable(monkeypatch):
     monkeypatch.setenv("USE_MODEL", "0")
     monkeypatch.setattr(
         "backend.app.workflows.report.workflow.extract_attachments",
-        lambda attachments, image_prompt: [
+        lambda attachments: [
             ExtractedDocument(
                 file_id="f2",
                 filename="blur.png",
@@ -70,7 +70,7 @@ def test_drug_workflow_requires_confirmation_before_showing_label(monkeypatch):
     monkeypatch.setenv("USE_MODEL", "0")
     monkeypatch.setattr(
         "backend.app.workflows.drug.workflow.extract_attachments",
-        lambda attachments, image_prompt: [
+        lambda attachments: [
             ExtractedDocument(
                 file_id="d1",
                 filename="box.jpg",
@@ -97,7 +97,7 @@ def test_drug_workflow_requires_confirmation_before_showing_label(monkeypatch):
     # 第 2 轮：用户点击“确认，是这款药”后，展示完整中文说明书核对卡
     monkeypatch.setattr(
         "backend.app.workflows.drug.workflow.extract_attachments",
-        lambda attachments, image_prompt: [],
+        lambda attachments: [],
     )
     turn2_state = ConsultationState(
         session_id="drug-1",

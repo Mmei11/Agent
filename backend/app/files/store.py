@@ -10,7 +10,6 @@ import os
 import sqlite3
 import uuid
 from collections import OrderedDict
-from collections.abc import Callable
 from threading import Lock
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -64,21 +63,30 @@ _READINGS: OrderedDict[tuple, tuple[str, str]] = OrderedDict()
 _READING_LOCK = Lock()
 
 
-def cached_reading(
-    record: FileRecord, variant: tuple, load: Callable[[], tuple[str, str]]
-) -> tuple[str, str]:
-    key = (record.id, record.owner_key, record.expires_at, variant)
+def get_readings(record: FileRecord, model: str, pages: list[int]) -> dict[int, tuple[str, str]]:
+    readings = {}
     with _READING_LOCK:
-        if key in _READINGS:
-            _READINGS.move_to_end(key)
-            return _READINGS[key]
-    reading = load()
-    if any(reading) and get_record(record.id) == record:
-        with _READING_LOCK:
-            _READINGS[key] = reading
-            if len(_READINGS) > 128:
-                _READINGS.popitem(last=False)
-    return reading
+        for page in pages:
+            key = (record.id, record.owner_key, record.expires_at, model, page)
+            if key in _READINGS:
+                _READINGS.move_to_end(key)
+                readings[page] = _READINGS[key]
+    return readings
+
+
+def save_readings(file_id: str, model: str, readings: dict[int, tuple[str, str]]) -> None:
+    """模型返回时重新确认文件仍然存在，缓存只接受校验过的脱敏结果。"""
+    record = get_record(file_id)
+    if record is None:
+        return
+    with _READING_LOCK:
+        for page, reading in readings.items():
+            if any(reading):
+                key = (record.id, record.owner_key, record.expires_at, model, page)
+                _READINGS[key] = reading
+                _READINGS.move_to_end(key)
+        while len(_READINGS) > 128:
+            _READINGS.popitem(last=False)
 
 
 def _forget_readings(file_ids: set[str]) -> None:

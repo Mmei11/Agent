@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 from backend.app.agent.state import ConsultationState
 from backend.app.core.contracts import Plan, TurnContext
 from backend.app.core.hooks import HookBus
@@ -77,14 +75,13 @@ def entry_route(state: ConsultationState) -> dict:
                     action="clarify", answer="请告诉我希望从附件中了解哪部分内容。"
                 )
             else:
-                plan = plan_attachment_turn(state, mode, question, docs)
-            docs = [replace(doc, image=b"") if doc.image else doc for doc in docs]
-            result["attachment_documents"] = docs
+                plan, docs = plan_attachment_turn(state, mode, question, docs)
+            result["attachment_documents"] = [doc.without_sources() for doc in docs]
             if plan and plan.action == "use_attachment":
                 selected = select_attachment_evidence(mode, docs, plan)
                 if any(doc.content_category != "unknown" for doc in selected):
                     result.update(
-                        attachment_documents=selected,
+                        attachment_documents=[doc.without_sources() for doc in selected],
                         latest_user_message=question,
                     )
                     if mode != "health_qa":

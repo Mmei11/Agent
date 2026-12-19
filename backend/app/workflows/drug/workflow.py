@@ -7,7 +7,7 @@ from backend.app.core.contracts import Plan, RespondMessage, TurnContext, Workfl
 from backend.app.core.hooks import HookBus
 from backend.app.core.registry import DEFAULT_WORKFLOW_REGISTRY
 from backend.app.core.respond import respond
-from backend.app.files.extractor import ATTACHMENT_IMAGE_PROMPT, extract_attachments
+from backend.app.files.extractor import extract_attachments
 from backend.app.observability import current_trace
 from backend.app.workflows.drug.hooks import drug_post_output_hooks
 from backend.app.workflows.drug.recognizer import (
@@ -52,7 +52,7 @@ def run_drug(state: ConsultationState) -> dict:
     prev_candidate = "" if state.attachments else str((state.task_result or {}).get("pending_candidate") or "")
     docs = state.attachment_documents
     if docs is None:
-        docs = extract_attachments(list(state.attachments or []), image_prompt=ATTACHMENT_IMAGE_PROMPT)
+        docs = extract_attachments(list(state.attachments or []))
     labels = [doc for doc in docs if doc.content_category == "drug_label"]
     query = extract_drug_query(labels, user_message, prev_candidate=prev_candidate)
     candidate = lookup_nmpa_drug(query)

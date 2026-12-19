@@ -30,6 +30,30 @@ def isolated(tmp_path, monkeypatch):
     routes.reset_app()
 
 
+def _mock_vision(monkeypatch, reply):
+    """替代视觉 SDK 边界，捕获每次真正发送的消息。"""
+    from backend.app.workflows import attachments
+
+    calls = []
+
+    def create(**kwargs):
+        parts = kwargs["messages"][-1]["content"]
+        calls.append(parts)
+        assert kwargs["model"] == "qwen3.8-flash"
+        payload = reply(parts, len(calls))
+        if not isinstance(payload, str):
+            payload = json.dumps(payload, ensure_ascii=False)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=payload))])
+
+    def with_options(*, max_retries):
+        assert max_retries == 0
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    monkeypatch.setattr(attachments, "get_client", lambda: SimpleNamespace(with_options=with_options))
+    monkeypatch.setattr(attachments, "chat_structured", lambda *a, **kw: pytest.fail("重复调用文字模型"))
+    return calls
+
+
 def _session() -> str:
     return client.post("/sessions", json={"initial_message": ""}).json()["session_id"]
 
@@ -264,51 +288,21 @@ def _ordinary_pdf(text: str = "Community workshop: Bring a notebook.") -> bytes:
 def test_image_question_is_answered_from_original_image_in_all_modes(monkeypatch, mode):
     from PIL import Image
 
-    from backend.app.files import extractor
-    from backend.app.workflows import attachments as document_workflow
-
     monkeypatch.setenv("USE_MODEL", "1")
     buf = io.BytesIO()
     with Image.new("RGB", (64, 64), (20, 30, 40)) as image:
         image.save(buf, format="PNG")
     content = buf.getvalue()
-    answer_calls: list[list[dict]] = []
 
-    def fake_create(**kwargs):
-        system = kwargs["messages"][0]["content"]
-        parts = kwargs["messages"][-1]["content"]
-        assert kwargs["model"] == "qwen3.8-flash"
-        if "客观识读附件" in system:
-            payload = {"text": "", "description": "多幅头颈部CT横断面胶片"}
-        else:
-            assert "你可以直接看到" in system
-            assert any(part["type"] == "image_url" for part in parts)
-            answer_calls.append(parts)
-            payload = {
-                "action": "answer",
-                "answer": "这是头颈部CT横断面胶片，可见多层面图像；具体异常需结合报告和医生面诊判断。",
-            }
-        return SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(
-                        content=json.dumps(payload, ensure_ascii=False)
-                    )
-                )
-            ]
-        )
+    def reply(parts, count):
+        assert any(part["type"] == "image_url" for part in parts)
+        return {
+            "readings": [{"index": 0, "page": 0, "description": "多幅头颈部CT横断面胶片"}],
+            "action": "answer",
+            "answer": "这是头颈部CT横断面胶片，可见多层面图像；具体异常需结合报告和医生面诊判断。",
+        }
 
-    fake_client = lambda: SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
-    )
-    monkeypatch.setattr(extractor, "get_client", fake_client)
-    monkeypatch.setattr(document_workflow, "get_client", fake_client)
-    monkeypatch.setattr(
-        document_workflow,
-        "chat_structured",
-        lambda *args, **kwargs: pytest.fail("图片问题应直接走视觉模型回答"),
-    )
-
+    answer_calls = _mock_vision(monkeypatch, reply)
     session_id = _session()
     uploaded = _upload(session_id, content, "ct.png", mode)
     assert uploaded.status_code == 200
@@ -331,48 +325,16 @@ def test_image_question_is_answered_from_original_image_in_all_modes(monkeypatch
 def test_report_image_vision_plan_can_use_workflow_evidence(monkeypatch):
     from PIL import Image
 
-    from backend.app.files import extractor
-    from backend.app.workflows import attachments as document_workflow
-
     monkeypatch.setenv("USE_MODEL", "1")
     buf = io.BytesIO()
     with Image.new("RGB", (64, 64), (240, 240, 240)) as image:
         image.save(buf, format="PNG")
 
-    def fake_create(**kwargs):
-        system = kwargs["messages"][0]["content"]
-        assert kwargs["model"] == "qwen3.8-flash"
-        if "客观识读附件" in system:
-            payload = {"text": "ALT 120 U/L", "description": ""}
-        else:
-            parts = kwargs["messages"][-1]["content"]
-            assert any(part["type"] == "image_url" for part in parts)
-            payload = {
-                "action": "use_attachment",
-                "answer": "",
-                "references": [{"index": 0, "quote": "ALT 120 U/L"}],
-            }
-        return SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(
-                        content=json.dumps(payload, ensure_ascii=False)
-                    )
-                )
-            ]
-        )
-
-    fake_client = lambda: SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create))
-    )
-    monkeypatch.setattr(extractor, "get_client", fake_client)
-    monkeypatch.setattr(document_workflow, "get_client", fake_client)
-    monkeypatch.setattr(
-        document_workflow,
-        "chat_structured",
-        lambda *args, **kwargs: pytest.fail("图片报告应走视觉模型判断"),
-    )
-
+    calls = _mock_vision(monkeypatch, lambda parts, count: {
+        "readings": [{"index": 0, "page": 0, "text": "ALT 120 U/L"}],
+        "action": "use_attachment",
+        "references": [{"index": 0, "page": 0, "quote": "ALT 120 U/L"}],
+    })
     session_id = _session()
     uploaded = _upload(session_id, buf.getvalue(), "lab.png", "report")
     assert uploaded.status_code == 200
@@ -387,6 +349,7 @@ def test_report_image_vision_plan_can_use_workflow_evidence(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data["entry_mode"] == "report"
+    assert len(calls) == 1
     assert "120" in data["rendered_text"]
 
 
@@ -394,9 +357,6 @@ def test_report_image_vision_plan_can_use_workflow_evidence(monkeypatch):
 @pytest.mark.parametrize("file_type", ["text_pdf", "photo", "scan"])
 def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_type):
     from PIL import Image
-
-    from backend.app.files import extractor
-    from backend.app.workflows import attachments as document_workflow
 
     if file_type == "text_pdf":
         monkeypatch.setenv("USE_MODEL", "0")
@@ -412,35 +372,17 @@ def test_common_attachments_can_be_read_from_all_modes(monkeypatch, mode, file_t
         content = buf.getvalue()
         filename = "workshop.pdf" if scanned else "landscape.png"
         expected = "社区活动通知" if scanned else "绿色山坡"
-        calls = []
 
-        def fake_vision(**kwargs):
-            parts = kwargs["messages"][-1]["content"]
+        def reply(parts, count):
+            assert json.loads(parts[0]["text"])["entry"] == mode
             assert any(part["type"] == "image_url" for part in parts)
-            calls.append(parts)
-            payload = {"text": "", "description": "绿色山坡"}
-            if scanned:
-                payload = {"text": "社区活动通知", "description": ""}
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
-                content=json.dumps(payload, ensure_ascii=False)
-            ))])
+            return {
+                "action": "answer", "answer": f"附件内容：{expected}",
+                "readings": [{"index": 0, "page": 1 if scanned else 0,
+                              "text" if scanned else "description": expected}],
+            }
 
-        monkeypatch.setattr(extractor, "get_client", lambda: SimpleNamespace(
-            chat=SimpleNamespace(completions=SimpleNamespace(create=fake_vision))
-        ))
-        # 本用例覆盖旧的中转描述链路；原图直传视觉模型由单独用例覆盖。
-        monkeypatch.setattr(
-            document_workflow, "image_parts_for_documents", lambda docs: []
-        )
-
-        def fake_document_plan(messages, response_model, **kwargs):
-            context = json.loads(messages[-1]["content"])
-            assert context["entry"] == mode
-            document = context["attachments"][0]
-            assert expected in document["text"] + document["description"]
-            return response_model(action="answer", answer=f"附件内容：{expected}"), None
-
-        monkeypatch.setattr(document_workflow, "chat_structured", fake_document_plan)
+        calls = _mock_vision(monkeypatch, reply)
 
     session_id = _session()
     uploaded = _upload(session_id, content, filename, mode)
@@ -517,7 +459,7 @@ def test_report_workflow_requires_source_measurement(monkeypatch, quote, accepte
         return AttachmentPlan(
             action="use_attachment",
             references=[AttachmentReference(index=0, quote=quote)],
-        )
+        ), docs
 
     monkeypatch.setattr(entry, "plan_attachment_turn", fake_plan)
     monkeypatch.setenv("USE_MODEL", "0")
@@ -568,7 +510,7 @@ def test_health_question_can_continue_without_unrelated_attachment(monkeypatch):
     from backend.app.workflows.attachments import AttachmentPlan
 
     monkeypatch.setattr(
-        entry, "plan_attachment_turn", lambda *args: AttachmentPlan(action="ignore_attachment")
+        entry, "plan_attachment_turn", lambda *args: (AttachmentPlan(action="ignore_attachment"), args[-1])
     )
     session_id = _session()
     pdf = _upload(session_id, _ordinary_pdf(), "workshop.pdf", "health_qa").json()
@@ -659,55 +601,218 @@ def test_stream_persists_attachment_answer_without_medical_search(monkeypatch):
 def test_invalid_vision_output_clarifies_in_all_modes(monkeypatch, mode, raw):
     from backend.app.agent import entry
     from backend.app.files.extractor import ExtractedDocument
-    from backend.app.workflows import attachments
 
     monkeypatch.setenv("USE_MODEL", "1")
-    doc = ExtractedDocument("test", "a.jpg", "image", "示例", 0.8, image=b"demo")
+    doc = ExtractedDocument("test", "a.jpg", "image", "", 0, visuals={0: b"demo"})
     monkeypatch.setattr(entry, "extract_attachments", lambda *a, **kw: [doc])
-    reply = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=raw))])
-    monkeypatch.setattr(attachments, "get_client", lambda: SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply))
-    ))
+    calls = _mock_vision(monkeypatch, lambda parts, count: raw)
     result = build_graph().invoke({
         "entry_mode": mode, "latest_user_message": "请帮我核对",
         "attachments": [{"kind": "image", "file_id": "test"}],
     })
     assert result["task_status"] == "need_more_info"
     assert result["task_result"]["attachment_reading"]
+    assert len(calls) == 1
     assert "未核实原文" not in str(result["conversation"])
     assert "action" not in result["rendered_text"]
+
+
+@pytest.mark.parametrize("mode", ["health_qa", "deep_search", "report", "drug"])
+def test_five_photos_and_mixed_pdf_share_one_vision_request(monkeypatch, mode):
+    from pypdf import PdfReader, PdfWriter
+    from backend.app.files import extractor
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setattr(extractor, "_image_from_file", lambda path: b"photo")
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.add_page(PdfReader(io.BytesIO(_ordinary_pdf("Workshop"))).pages[0])
+    for _ in range(2):
+        writer.add_blank_page(width=200, height=200)
+    pdf = io.BytesIO()
+    writer.write(pdf)
+    sid = _session()
+    ids = [_upload(sid, PNG, f"{i}.png", mode).json()["file_id"] for i in range(5)]
+    ids.insert(1, _upload(sid, pdf.getvalue(), "mixed.pdf", mode).json()["file_id"])
+    expected = [(0, 0), (1, 1), (1, 3), (1, 4), (2, 0), (3, 0), (4, 0), (5, 0)]
+    calls = _mock_vision(monkeypatch, lambda parts, count: {
+        "action": "answer", "answer": "活动通知",
+        "readings": [{"index": i, "page": page, "description": "背景"} for i, page in expected],
+    })
+    response = client.post(f"/sessions/{sid}/messages", json={
+        "message": "总结这批附件", "mode": mode, "attachment_ids": ids,
+    })
+    assert response.status_code == 200
+    assert response.json()["task_result"]["attachment_reading"]
+    assert "活动通知" in response.json()["rendered_text"]
+    assert "data:image" not in response.text
+    parts, = calls
+    context = json.loads(parts[0]["text"])
+    assert context["entry"] == mode
+    assert "【第2页】\nWorkshop" in context["attachments"][1]["text"]
+    assert [part["text"] for part in parts[1::2]] == [
+        f"附件 index={i} page={page}" for i, page in expected
+    ]
+    assert sum(p["type"] == "image_url" for p in parts) == 8
+
+
+@pytest.mark.parametrize("mode", ["health_qa", "deep_search", "report", "drug"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_only_doubtful_or_missing_image_is_rechecked(monkeypatch, mode, missing):
+    from backend.app.files import extractor
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setattr(extractor, "_image_from_file", lambda path: path.stem.encode())
+    sid = _session()
+    ids = [_upload(sid, PNG, f"{i}.png", mode).json()["file_id"] for i in range(2)]
+
+    def reply(parts, count):
+        if count == 1:
+            readings = [{"index": 0, "text": "一号厅"}]
+            if not missing:
+                readings.append({"index": 1, "text": "存疑原文", "uncertain": True})
+            return {"action": "answer", "answer": "初稿", "readings": readings}
+        return {"action": "answer", "answer": "一号厅上午开场",
+                "readings": [{"index": 1, "text": "上午开场"}]}
+
+    calls = _mock_vision(monkeypatch, reply)
+    response = client.post(f"/sessions/{sid}/messages", json={
+        "message": "在哪儿，什么时候开始？", "mode": mode, "attachment_ids": ids,
+    })
+    first, second = calls
+    assert len(first) == 5 and len(second) == 3
+    assert second[1:] == first[3:]
+    assert "一号厅" in second[0]["text"]
+    assert "存疑原文" not in str(second)
+    assert "初稿" not in response.text
+    assert "一号厅上午开场" in response.json()["rendered_text"]
+    cached = extractor.extract_attachments([{"file_id": file_id} for file_id in ids])
+    assert [doc.text for doc in cached] == ["一号厅", "上午开场"]
+
+
+@pytest.mark.parametrize("outcome", ["confirmed", "changed", "uncertain", "downgrade", "invalid"])
+def test_report_quote_recheck_requires_consistent_evidence(monkeypatch, outcome):
+    from backend.app.files import extractor
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setattr(extractor, "_image_from_file", lambda path: b"photo")
+    sid = _session()
+    file_id = _upload(sid, PNG, "lab.png", "report").json()["file_id"]
+
+    def reply(parts, count):
+        if count == 2 and outcome == "invalid":
+            return "{"
+        quote = "ALT 12 U/L" if count == 2 and outcome == "changed" else "ALT 120 U/L"
+        reading = {"index": 0, "text": "ALT ? U/L" if count == 1 else quote,
+                   "uncertain": count == 2 and outcome == "uncertain"}
+        if count == 2 and outcome == "downgrade":
+            return {"readings": [reading], "action": "answer", "answer": quote}
+        return {"readings": [reading], "action": "use_attachment",
+                "references": [{"index": 0, "page": 0, "quote": quote}]}
+
+    calls = _mock_vision(monkeypatch, reply)
+    result = client.post(f"/sessions/{sid}/messages", json={
+        "message": "看看这份化验单", "mode": "report", "attachment_ids": [file_id],
+    }).json()
+    assert len(calls) == 2
+    assert "ALT" not in calls[1][0]["text"]
+    if outcome == "confirmed":
+        assert "120" in result["rendered_text"]
+        assert not result["task_result"].get("attachment_reading")
+    else:
+        assert result["task_status"] == "need_more_info"
+        assert result["task_result"]["attachment_reading"]
+        assert "ALT" not in result["rendered_text"]
+        assert not any(key[0] == file_id for key in file_store._READINGS)
+
+
+def test_drug_label_still_requires_confirmation_without_rereading(monkeypatch):
+    from backend.app.files import extractor
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setattr(extractor, "_image_from_file", lambda path: b"box")
+    sid = _session()
+    file_id = _upload(sid, PNG, "box.png", "drug").json()["file_id"]
+    calls = _mock_vision(monkeypatch, lambda parts, count: {
+        "action": "use_attachment",
+        "readings": [{"index": 0, "text": "通用名：布洛芬缓释胶囊"}],
+        "references": [{"index": 0, "page": 0, "quote": "布洛芬缓释胶囊"}],
+    })
+    first = client.post(f"/sessions/{sid}/messages", json={
+        "mode": "drug", "message": "帮我核对药盒", "attachment_ids": [file_id],
+    }).json()
+    assert first["task_status"] == "need_more_info"
+    assert "确认，是这款药" in first["suggested_replies"]
+    second = client.post(f"/sessions/{sid}/messages", json={
+        "mode": "drug", "message": "确认，是这款药",
+    }).json()
+    assert second["task_status"] == "completed"
+    assert "布洛芬缓释胶囊" in second["rendered_text"]
+    assert len(calls) == 1
+
+
+def test_recheck_scan_keeps_other_pages_and_redacts_cached_text(monkeypatch):
+    from pypdf import PdfWriter
+    from backend.app.files import extractor
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    pdf = io.BytesIO()
+    writer = PdfWriter()
+    for _ in range(3):
+        writer.add_blank_page(width=200, height=200)
+    writer.write(pdf)
+    sid = _session()
+    file_id = _upload(sid, pdf.getvalue(), "scans.pdf", "health_qa").json()["file_id"]
+
+    def reply(parts, count):
+        if count == 1:
+            return {"action": "answer", "answer": "待核对", "readings": [
+                {"index": 0, "page": 1, "text": "电话 13800000000"},
+                {"index": 0, "page": 2, "uncertain": True},
+                {"index": 0, "page": 3, "text": "目录"},
+            ]}
+        return {"action": "answer", "answer": "地址已确认", "readings": [
+            {"index": 0, "page": 2, "text": "展览馆"},
+        ]}
+
+    calls = _mock_vision(monkeypatch, reply)
+    response = client.post(f"/sessions/{sid}/messages", json={
+        "message": "第二页写了什么地址？", "mode": "health_qa", "attachment_ids": [file_id],
+    })
+    assert "地址已确认" in response.json()["rendered_text"]
+    first, second = calls
+    assert second[1:] == first[3:5]
+    assert "page=2" in second[1]["text"]
+    assert "13800000000" not in str(second)
+    doc, = extractor.extract_attachments([{"file_id": file_id}])
+    assert doc.text == "【第1页】\n电话 [手机号]\n\n【第2页】\n展览馆\n\n【第3页】\n目录"
 
 
 @pytest.mark.parametrize("empty", [True, False])
 def test_five_original_images_ocr_cache_and_deletion(monkeypatch, empty):
     from backend.app.files import extractor
-    from backend.app.workflows import attachments
 
     monkeypatch.setenv("USE_MODEL", "1")
     sid = _session()
     ids = [_upload(sid, PNG, f"{i}.png", "report").json()["file_id"] for i in range(5)]
-    encoded, ocr, plans = [], [], []
+    encoded = []
 
     def encode(path):
         encoded.append(path)
         return path.stem.encode()
 
-    def recognize(images, prompt):
-        ocr.extend(images)
-        return ("", "") if empty else ("识读成功", "")
-
-    def create(**kwargs):
-        parts = kwargs["messages"][-1]["content"][1:]
-        plans.append(parts)
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
-            content='{"action":"answer","answer":"已看到第五张图片"}'
-        ))])
+    def reply(parts, count):
+        return {
+            "action": "answer", "answer": "已看到第五张图片",
+            "readings": [
+                {"index": i, "page": 0, "text": "" if empty else "识读成功",
+                 "description": "示例照片" if empty else ""}
+                for i in range(5)
+            ] if count == 1 else [],
+        }
 
     monkeypatch.setattr(extractor, "_image_from_file", encode)
-    monkeypatch.setattr(extractor, "_vision_content", recognize)
-    monkeypatch.setattr(attachments, "get_client", lambda: SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
-    ))
+    plans = _mock_vision(monkeypatch, reply)
     for files in [ids, []]:
         response = client.post(f"/sessions/{sid}/messages", json={
             "message": "描述第五张图片", "mode": "report", "attachment_ids": files,
@@ -715,8 +820,10 @@ def test_five_original_images_ocr_cache_and_deletion(monkeypatch, empty):
         assert "已看到第五张图片" in response.json()["rendered_text"]
         assert "data:image" not in response.text
     assert len(encoded) == 10
-    assert len(ocr) == (10 if empty else 5)
     assert len(plans) == 2
+    assert "cached" not in plans[0][1]["text"]
+    assert "cached" in plans[1][1]["text"]
+    assert ("示例照片" if empty else "识读成功") in plans[1][0]["text"]
     for parts in plans:
         assert len([part for part in parts if part["type"] == "image_url"]) == 5
         assert "index=4" in parts[-2]["text"]
@@ -740,12 +847,14 @@ def test_mixed_pdf_page_order_coverage_and_requested_page(tmp_path, monkeypatch)
     writer.write(str(path))
     monkeypatch.setenv("USE_MODEL", "1")
     monkeypatch.setattr(extractor, "_render_pdf_pages", lambda path, indexes: indexes)
-    monkeypatch.setattr(extractor, "_vision_content", lambda indexes, prompt: (f"scan{indexes[0]}", ""))
-    text, _, error, note = extractor._pdf_content(path, "", question="请看第四页")
+    doc = extractor.ExtractedDocument("pdf", "mixed.pdf", "pdf", "", 0)
+    doc = extractor._prepare_pdf(doc, path, "请看第四页")
+    assert list(doc.visuals) == [1, 3, 5]
+    doc = extractor.with_readings(doc, {p: (f"scan{i}", "") for p, i in doc.visuals.items()}, "请看第四页")
+    text, error, note = doc.text, doc.error, doc.note
     assert not error and note and len(text) <= extractor.DOCUMENT_CONTEXT_CHARS
     assert text.index("scan0") < text.index("AAA") < text.index("scan2") < text.index("BBB") < text.index("scan4")
     assert text.count("B") >= 2900
-    doc = extractor.ExtractedDocument("pdf", "mixed.pdf", "pdf", text, .9)
     plan = attachments.AttachmentPlan(action="use_attachment", references=[{"index": 0, "quote": "scan4"}])
     assert attachments.select_attachment_evidence("deep_search", [doc], plan)[0].text == "scan4"
 
@@ -761,10 +870,12 @@ def test_requested_scan_page_has_priority_within_limit(monkeypatch, tmp_path):
     writer.write(str(path))
     monkeypatch.setenv("USE_MODEL", "1")
     monkeypatch.setattr(extractor, "_render_pdf_pages", lambda path, indexes: indexes)
-    monkeypatch.setattr(extractor, "_vision_content", lambda indexes, prompt: (
-        f"scan{indexes[0]}", "画面描述不作为原文"
-    ))
-    text, description, _, note = extractor._pdf_content(path, "", question="请看第5页")
+    doc = extractor.ExtractedDocument("pdf", "scans.pdf", "pdf", "", 0)
+    doc = extractor._prepare_pdf(doc, path, "请看第5页")
+    doc = extractor.with_readings(
+        doc, {p: (f"scan{i}", "画面描述不作为原文") for p, i in doc.visuals.items()}, "请看第5页"
+    )
+    text, description, note = doc.text, doc.description, doc.note
     assert text.count("scan") == 3 and "scan4" in text and "scan3" not in text
     assert "画面描述" in description and "画面描述" not in text
     assert "1、2、5" in note
