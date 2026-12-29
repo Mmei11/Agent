@@ -15,7 +15,7 @@ from backend.app.observability import span
 from backend.app.prompts import load_prompt
 
 PROMPT_NAME = "router.reply"
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 
 SYSTEM_PROMPT = load_prompt(PROMPT_NAME, PROMPT_VERSION)
 

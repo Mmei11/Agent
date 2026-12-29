@@ -51,7 +51,7 @@ from backend.app.prompts import load_prompt
 
 # 观测用的 prompt 标识：改 prompt 时同步升版本，才能按版本对比指标。
 PROMPT_NAME = "answer.followup"
-PROMPT_VERSION = "v7"
+PROMPT_VERSION = "v8"
 
 MAX_ANSWER_CHARS = 400
 

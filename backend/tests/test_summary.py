@@ -186,3 +186,37 @@ def test_intake_rollup_preserves_pinned_state(monkeypatch):
     assert result["final_result"] == final_result
     assert result["pending_question"] == pending
     assert result["turn_kind"] == "followup"
+
+
+def test_rollup_catches_up_in_contiguous_bounded_batches():
+    turns = make_turns(78)
+    turns[1].update(text="开头" + "很长" * 500 + "结尾", attachments=["private"])
+    calls = []
+
+    def summarize(previous, items):
+        calls.append((previous, items))
+        return f"第{len(calls)}批"
+
+    memory = {}
+    for index in (24, 48, 72):
+        memory = rollup_memory(memory, turns, summarizer=summarize)
+        assert memory["summary_upto_index"] == index
+    assert [prev for prev, _ in calls] == ["", "第1批", "第2批"]
+    items = [item for _, batch in calls for item in batch]
+    assert len(items[1]["text"]) == 500 and items[1]["text"].endswith("结尾")
+    assert "attachments" not in items[1]
+    assert items[2:] == turns[2:72]
+    assert len(turns[1]["text"]) > 500
+
+
+def test_rollup_retries_truncated_fallback_without_skipping_messages():
+    turns = make_turns(20)
+    turns[0]["text"] = "长" * 400
+    memory = rollup_memory({}, turns, summarizer=lambda *_: " ")
+    assert memory["summary_source"] == "fallback"
+    assert memory["summary_upto_index"] == 0
+    assert rollup_memory(memory, turns, summarizer=lambda *_: "") == memory
+    calls = []
+    updated = rollup_memory(memory, turns, summarizer=lambda _, t: calls.append(t) or "成功")
+    assert calls == [turns[:14]]
+    assert updated["summary_upto_index"] == 14

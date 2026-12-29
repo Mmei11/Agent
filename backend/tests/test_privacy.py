@@ -189,6 +189,9 @@ def test_legacy_thread_cleanup_and_stale_client(method):
     assert legacy["message"] not in client.get(url).text
     assert client.post(url + "/messages", json={"message": "主线", "branch_id": "main"}).is_success
 
+    # 正常轮次只保存退出快照，显式模拟旧版中间节点留下的待写记录。
+    config = routes.get_app().get_state({"configurable": {"thread_id": sid}}).config
+    routes._current_saver().put_writes(config, [("legacy", "pending")], "legacy-task")
     db = os.environ["CONSULTATION_DB_PATH"]
     with sqlite3.connect(db) as conn:
         for table in ("checkpoints", "writes"):

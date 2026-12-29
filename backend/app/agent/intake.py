@@ -3,6 +3,7 @@
 import os
 import re
 
+from backend.app.agent.memory_ref import is_memory_reference
 from backend.app.agent.state import ConsultationState
 from backend.app.clinical.case import (
     ClinicalCase,
@@ -94,20 +95,123 @@ def _merge_background_absence_fact(
     evidence.setdefault("已知背景", []).append(phrase)
 
 
+# 否定只作用于紧邻的描述及其并列项，不能跨转折或分句扩散。
+_DENIAL = re.compile(
+    r"(?:没有|没|否认|无|未|不是|并非|不)"
+    r"(?:出现|伴有|伴随|伴|见|感觉|觉得|算|太|很|那么|这么|特别|非常|怎么|是|任何|明显的?|严重的?|剧烈的?)*$"
+)
+_DOUBLE_NEGATIVE = re.compile(r"(?:不是|并非|不能说)(?:没有|没|无|不|不太|不算)$")
+_ENUMERATION = re.compile(r"(?:、|和|或者?|及|以及|也没|也没有)")
+_SIGNED_FIELDS = ("主要症状", "伴随表现", "已知背景", "程度")
+_TRENDS = ("加重", "缓解", "更明显", "更疼")
+_TERMS = {kw for field in _SIGNED_FIELDS for kw in FIELD_KEYWORDS[field]} | set(_TRENDS)
+_MENTION = re.compile("|".join(map(re.escape, sorted(_TERMS, key=len, reverse=True))))
+
+
+def _concept(word: str) -> str:
+    word = word.removeprefix("没有")
+    return "发热" if word == "发烧" else word
+
+
+def _signed_facts(message: str) -> dict:
+    facts = {}
+    mentions = {}
+    trends = {}
+    text = re.sub(r"[ \t]", "", message)
+    last_end = 0
+    denied = False
+    for match in _MENTION.finditer(text):
+        word = match.group()
+        before = text[max(0, match.start() - 20):match.start()]
+        after = text[match.end():match.end() + 6]
+        # “严重吗”“严不严重”“有没有发热”都不构成肯定陈述。
+        if (
+            after.startswith(("吗", "么"))
+            or before.endswith(("有没有", "是否", "严不", "会不会", "会不会很", "不确定是不是"))
+            or after.startswith("不" + word)
+            or before.endswith(word + "不")
+        ):
+            continue
+        neg = _DENIAL.search(before)
+        double = _DOUBLE_NEGATIVE.search(before)
+        negative = not double and bool(
+            neg or (denied and _ENUMERATION.fullmatch(text[last_end:match.start()]))
+        )
+        if word in _TRENDS:
+            trends[word] = (neg.group() if neg and negative else "") + word
+            continue
+        if word in FIELD_KEYWORDS["程度"]:
+            if word == "轻" and (before.endswith(("减", "年")) or after.startswith("松")):
+                continue
+            if negative and after.removeprefix("的").startswith(
+                ("不适", "症状", "不舒服", *FIELD_KEYWORDS["主要症状"], *FIELD_KEYWORDS["伴随表现"])
+            ):
+                continue
+            facts["程度"] = [(neg.group() if neg and negative else "") + word]
+            continue
+        if word == "既往" and (negative or after.startswith(("无", "没有", "否认"))):
+            continue
+        last_end, denied = match.end(), negative
+        # “没有剧烈腹痛”不能简写成“没有腹痛”。
+        qualifier = re.search(r"(?:明显|严重|剧烈)的?$", before) if negative else None
+        description = (qualifier.group() if qualifier else "") + word
+        mentions[description if qualifier else _concept(word)] = (word, description, denied)
+
+    if trends:
+        facts["加重缓解因素"] = list(trends.values())
+    for word, description, negative in mentions.values():
+        if negative:
+            field = "已知背景" if word in FIELD_KEYWORDS["已知背景"] else "伴随表现"
+            facts.setdefault(field, []).append("没有" + description)
+        else:
+            for field in _SIGNED_FIELDS:
+                if word in FIELD_KEYWORDS[field]:
+                    facts.setdefault(field, []).append(word)
+    return facts
+
 
 def extract_facts(message: str) -> dict:
-    """从用户消息中提取已知字段。未匹配到的字段不写入。
-
-    用关键词匹配：消息里包含某字段的关键词，就记入该字段。
-    每个字段的值是列表，保留匹配到的原词，方便多轮追加。
-    """
-    facts = {}
+    """先解析有极性的描述，其他字段沿用关键词规则。"""
+    facts = _signed_facts(message)
     for field, keywords in FIELD_KEYWORDS.items():
-        matched = [kw for kw in keywords if kw in message]
+        if field in _SIGNED_FIELDS:
+            continue
+        matched = [kw for kw in keywords if kw not in _TRENDS and kw in message]
         if matched:
-            facts[field] = matched
+            facts.setdefault(field, []).extend(matched)
     _merge_absence_fact(facts, {}, message)
     return facts
+
+
+def _merge_facts(previous: dict, updates: dict) -> dict:
+    """同一症状、病史以新描述为准。程度在 ClinicalCase 中是单值。"""
+    collected = {k: list(v) for k, v in previous.items()}
+    for fields in (("主要症状", "伴随表现"), ("已知背景",)):
+        changed = {_concept(v) for field in fields for v in updates.get(field, [])}
+        for field in fields:
+            if field not in collected:
+                continue
+            kept = [
+                v for v in collected[field]
+                if _concept(v) not in changed or v in updates.get(field, [])
+            ]
+            if kept:
+                collected[field] = kept
+            else:
+                del collected[field]
+    changed_trends = tuple(
+        word for word in _TRENDS
+        if any(v.endswith(word) for v in updates.get("加重缓解因素", []))
+    )
+    if changed_trends:
+        collected["加重缓解因素"] = [
+            v for v in collected.get("加重缓解因素", []) if not v.endswith(changed_trends)
+        ]
+    if "程度" in updates:
+        collected.pop("程度", None)
+    for field, values in updates.items():
+        collected[field] = list(dict.fromkeys(collected.get(field, []) + values))
+    return collected
 
 
 def compute_missing(collected: dict, required_fields: list | None = None) -> list:
@@ -120,8 +224,14 @@ def extract_facts_auto(message: str, meta: dict | None = None) -> tuple[dict, di
     """R2 规则抽取：只解析本轮原话，返还（字段值, 证据）。"""
     if meta is not None:
         meta["extractor"] = "rule_r2"
+    # 纯回忆问题中出现的旧症状不构成本轮陈述。带新分句的补充仍走抽取。
+    if (
+        is_memory_reference(message)
+        and message.endswith(("?", "？", "吗", "呢"))
+        and not re.search(r"[,，。；;\n]|现在|但是|其实", message)
+    ):
+        return {}, {}
     facts = extract_facts(message)
-    _merge_absence_fact(facts, {}, message)
     _merge_background_absence_fact(facts, {}, message)
     return facts, {}
 
@@ -175,14 +285,7 @@ def intake(state: ConsultationState) -> dict:
         for value in values
     )
 
-    collected = {k: list(v) for k, v in state.collected_facts.items()}
-    for field, values in new_facts.items():
-        if field in collected:
-            for v in values:
-                if v not in collected[field]:
-                    collected[field].append(v)
-        else:
-            collected[field] = list(values)
+    collected = _merge_facts(state.collected_facts, new_facts)
 
     evidence = {k: list(v) for k, v in state.fact_evidence.items()}
     for field, fragments in new_evidence.items():
@@ -221,9 +324,11 @@ def intake(state: ConsultationState) -> dict:
     # 关键词兜底会把上一轮的“三个月”压成“个月”；本轮原文又没提年龄时，
     # 用上一轮已经归一化好的病例字段补回来。
     if state.case:
+        # 只补回数值。已被本轮更正清空的主诉、伴随表现等不能从旧病例复活。
         merged = case.model_dump()
-        for key, value in state.case.items():
-            if merged.get(key) in (None, "", [], {}) and value not in (None, "", [], {}):
+        for key in ("age_months", "temperature_c", "duration_days"):
+            value = state.case.get(key)
+            if merged[key] is None and value is not None:
                 merged[key] = value
         case = ClinicalCase.model_validate(merged)
     case_data = case.model_dump()

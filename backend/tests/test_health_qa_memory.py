@@ -179,3 +179,73 @@ def test_health_followup_keeps_summary_and_detail_with_emergency_result():
     assert context["session_memory"]["summary"] == "早前提到出差"
     assert context["session_memory"]["details"][0]["text"] == "我改成下月出差"
     assert context["final_result"] == state.final_result
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_recall_reaches_answer_after_eviction_and_restart(tmp_path, monkeypatch, stream):
+    monkeypatch.setenv("USE_MODEL", "0")
+    monkeypatch.setenv("SEMANTIC_RISK_ENABLED", "0")
+    monkeypatch.setenv("NATIVE_TOOL_LOOP_ENABLED", "0")
+    monkeypatch.setenv("SUMMARY_ENABLED", "1")
+    from backend.app.memory import summary_llm
+    from backend.app.storage.saver import compact_completed_turn
+
+    monkeypatch.setattr(summary_llm, "summarize", lambda *_: "用户有头痛。")
+    db = str(tmp_path / "history.sqlite")
+    config = {"configurable": {"thread_id": "travel"}}
+    first = "我头痛两天了，我下周三要出差"
+    with get_saver(db) as saver:
+        graph = build_graph(checkpointer=saver)
+        for text in [first] + [f"我偏好第{i}天下午去" for i in range(15)]:
+            graph.invoke({"latest_user_message": text, "entry_mode": "health_qa"},
+                         config=config, durability="exit")
+            compact_completed_turn(saver, "travel")
+
+    calls = []
+
+    def capture(messages, *args, **kwargs):
+        calls.append(json.loads(messages[-1]["content"]))
+        answer = "已查到历史记录。"
+        usage = LLMResult(answer, "mock", 0, 0, 0, 0)
+        if "on_delta" in kwargs:
+            kwargs["on_delta"](answer)
+            return usage
+        return responder_llm.HealthQAAnswerPlan(assessment=answer), usage
+
+    monkeypatch.setattr(responder_llm, "chat_structured", capture)
+    monkeypatch.setattr(responder_llm, "chat_stream", capture)
+    monkeypatch.setenv("USE_MODEL", "1")
+    with get_saver(db) as saver, use_stream_emitter((lambda _: None) if stream else None):
+        result = build_graph(checkpointer=saver).invoke(
+            {"latest_user_message": "我之前说什么时候出差？"}, config=config, durability="exit"
+        )
+    context, = calls
+    assert "下周三" not in str(context["recent_conversation"])
+    assert "下周三" not in str(context["session_memory"])
+    assert "下周三" not in str(result["collected_facts"])
+    assert context["session_memory"]["summary"] == "用户有头痛。"
+    assert context["recalled_user_messages"] == [{"message_index": 1, "text": first}]
+
+
+def test_history_recall_limits_scope_budget_and_redacts_before_slicing():
+    from backend.app.context.assembler import assemble_health_history
+
+    users = [{"role": "user", "text": f"出差第{i}天"} for i in range(5)]
+    users.append({"role": "user", "text": "长" * 500 + "出差 13800138000" + "尾" * 500,
+                  "attachments": [{"file_id": "private"}]})
+    history = users + [
+        {"role": "agent", "text": "出差（助手推测）"},
+        {"role": "user", "text": "出差（其他入口）", "mode": "report"},
+        {"role": "user", "text": "我之前说出差了吗？"},
+    ] + [{"role": "user", "text": "其他内容"}] * 12
+    q = "我之前说什么时候出差？"
+    data = assemble_health_history(q, history + [{"role": "user", "text": q}], {})
+    recalled = data["recalled_user_messages"]
+    assert [m["message_index"] for m in recalled] == [4, 5, 6]
+    assert all(len(m["text"]) <= 200 and "出差" in m["text"] for m in recalled)
+    assert "13800138000" not in str(recalled) and "private" not in str(recalled)
+    first = assemble_health_history("我最早说了什么？", history, {})
+    assert first["recalled_user_messages"] == [{"message_index": 1, "text": "出差第0天"}]
+    for message in ("出差要准备什么？", "我之前说的航班是哪天？"):
+        assert "recalled_user_messages" not in assemble_health_history(message, history, {})
+    assert "recalled_user_messages" not in assemble_health_history(q, [], {})

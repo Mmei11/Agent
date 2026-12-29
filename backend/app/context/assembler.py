@@ -15,6 +15,7 @@ from backend.app.context.budget import (
     REFERENCE_RECENT_CHARS,
     REFERENCE_RECENT_ITEMS,
 )
+from backend.app.memory.recall import recall_user_messages
 from backend.app.memory.session_memory import DETAIL_MAX_CHARS, memory_view
 from backend.app.memory.summary import SUMMARY_MAX_CHARS
 
@@ -48,11 +49,16 @@ def assemble_health_history(
     """只构建模型可见的历史切片，不修改 checkpoint 或把历史写入本轮事实。"""
     # intake 已追加本轮原话。带附件时，question 还可能在原话后拼接附件摘录。
     question = question.strip()
-    tail = (conversation or [])[-(ANSWER_RECENT_ITEMS + 1):]
+    history = conversation or []
+    end = len(history)
+    tail = history[-(ANSWER_RECENT_ITEMS + 1):]
+    query = question
     if tail and tail[-1].get("role") == "user":
         last = str(tail[-1].get("text") or "").strip()
         if last == question or question.startswith(last + "\n\n"):
             tail = tail[:-1]
+            end -= 1
+            query = last
 
     recent = trim_conversation(
         [
@@ -84,7 +90,13 @@ def assemble_health_history(
     )
     if not view["recent_topic"] or view["recent_topic"] in seen:
         view.pop("recent_topic")
-    return {"session_memory": view, "recent_conversation": recent}
+    context = {"session_memory": view, "recent_conversation": recent}
+    visible = {item["text"] for item in recent if item["role"] == "user"}
+    visible.update(item["text"] for item in view["details"])
+    recalled = recall_user_messages(query, history, end, visible)
+    if recalled:
+        context["recalled_user_messages"] = recalled
+    return context
 
 
 def assemble_answer_context(state: Any) -> dict:

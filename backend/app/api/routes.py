@@ -55,7 +55,9 @@ from backend.app.observability.instrument import summarize_node_result  # 节点
 from backend.app.observability.redact import redact_text  # 反馈原因脱敏
 from backend.app.observability.request_trace import RequestTraceMiddleware  # 请求级 trace
 from backend.app.storage import events as event_store  # R4：append-only 会话事件日志
-from backend.app.storage.saver import DEFAULT_DB_PATH, create_saver, delete_session_threads  # SQLite saver
+from backend.app.storage.saver import (
+    DEFAULT_DB_PATH, compact_completed_turn, create_saver, delete_session_threads,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -478,7 +480,7 @@ def _create_session_sync(
                     "entry_mode": mode,
                     "attachments": attachments,
                 },
-                config=config,
+                config=config, durability="exit",
             )
     else:
         # 空会话也落盘，确保返回的 ID 随后能 GET 和发送消息。
@@ -486,7 +488,7 @@ def _create_session_sync(
 
     values = _read_values(graph, config)
     if message or attachments:
-        event_store.record_completed_turn(values)
+        _finish_turn(graph, values)
     account_store.record_session(session_id, user_id, _title_from_values(values))
     return values
 
@@ -523,6 +525,11 @@ async def send_message(
     return _to_response(session_id, values)
 
 
+def _finish_turn(graph, values: dict) -> None:
+    event_store.record_completed_turn(values)
+    compact_completed_turn(graph.checkpointer, values["session_id"])
+
+
 def _run_turn_sync(
     session_id: str,
     message: str,
@@ -543,10 +550,10 @@ def _run_turn_sync(
                 "entry_mode": mode,
                 "attachments": attachments or [],
             },
-            config=config,
+            config=config, durability="exit",
         )
 
-    event_store.record_completed_turn(values)
+    _finish_turn(graph, values)
     account_store.touch_session_record(session_id, _title_from_values(values))
     return values
 
@@ -683,7 +690,9 @@ async def _stream_turn(
                     use_stream_emitter(lambda delta: push("chunk", {"delta": delta})),
                     use_thinking_emitter(lambda payload: push("thinking", payload)),
                 ):
-                    for chunk in graph.stream(payload, config=config, stream_mode="debug"):
+                    for chunk in graph.stream(
+                        payload, config=config, stream_mode="debug", durability="exit",
+                    ):
                         kind = chunk.get("type")
                         body = chunk.get("payload") or {}
                         node = body.get("name")
@@ -703,7 +712,7 @@ async def _stream_turn(
                             )
 
                 state = graph.get_state(config)
-                event_store.record_completed_turn(state.values)
+                _finish_turn(graph, state.values)
                 account_store.touch_session_record(
                     session_id, _title_from_values(state.values)
                 )

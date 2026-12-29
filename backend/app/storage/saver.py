@@ -1,10 +1,13 @@
 """Day 13：SqliteSaver 工厂。提供创建和获取 checkpointer 的方法。案例均为虚构。"""
 
+import logging
 import os
 import sqlite3
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = "consultations.sqlite"  # 默认 SQLite 文件路径，已被 .gitignore 忽略
 
@@ -39,6 +42,42 @@ def create_saver(db_path: str | None = None) -> SqliteSaver:
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA synchronous=NORMAL")
     return SqliteSaver(conn)
+
+
+def compact_completed_turn(saver: SqliteSaver, session_id: str) -> None:
+    """仅在主图正常返回、仍持有本会话写锁时调用。保留最近两份自包含快照。
+
+    当前图的持久化通道均为完整值。如将来引入 DeltaChannel，需另行保留它的祖先链。
+    事件、历史消息和其他线程的写入均独立于此处的过期快照。
+    """
+    if not session_id or ":" in session_id:
+        return
+    try:
+        with saver.cursor(transaction=False) as cur, saver.conn:
+            row = cur.execute(
+                "SELECT checkpoint_id FROM checkpoints "
+                "WHERE thread_id=? AND checkpoint_ns='' "
+                "ORDER BY checkpoint_id DESC LIMIT 1 OFFSET 1",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return
+            cutoff = row[0]
+            for table in ("writes", "checkpoints"):
+                cur.execute(
+                    f"DELETE FROM {table} WHERE thread_id=? AND checkpoint_ns='' "
+                    "AND checkpoint_id < ?",
+                    (session_id, cutoff),
+                )
+            cur.execute(
+                "UPDATE checkpoints SET parent_checkpoint_id=NULL "
+                "WHERE thread_id=? AND checkpoint_ns='' AND checkpoint_id=? "
+                "AND parent_checkpoint_id IS NOT NULL",
+                (session_id, cutoff),
+            )
+    except sqlite3.Error:
+        # 旧快照回收失败可在下轮重试，不能让客户端重复提交已经完成的消息。
+        logger.warning("本轮未能回收旧检查点", exc_info=True)
 
 
 def delete_session_threads(saver: SqliteSaver, session_id: str) -> None:

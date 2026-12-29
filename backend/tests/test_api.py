@@ -218,3 +218,52 @@ def test_create_session_binds_request_trace_to_new_session(tmp_path, monkeypatch
     assert roots
     assert roots[-1]["session_id"] == sid
     assert roots[-1]["trace_name"] == "http.request"
+
+
+def test_checkpoint_compaction_keeps_history_and_isolates_sessions():
+    sid = client.post("/sessions", json={"initial_message": "头痛两天"}).json()["session_id"]
+    other = client.post("/sessions", json={"initial_message": "咳嗽"}).json()
+    saver = routes._current_saver()
+    config = {"configurable": {"thread_id": sid}}
+    first = routes.get_app().get_state(config).config
+    # 模拟旧版检查点的附属写入。
+    saver.put_writes(first, [("legacy", "pending")], "old")
+    for path, text in [("messages", "主要在前额"), ("stream", "疼痛不严重"), ("messages", "没有发热")]:
+        assert client.post(f"/sessions/{sid}/{path}", json={"message": text}).is_success
+
+    snapshots = list(saver.list(config))
+    assert len(snapshots) == 2
+    assert snapshots[-1].parent_config is None
+    assert [len(s.checkpoint["channel_values"]["conversation"]) for s in snapshots] == [8, 6]
+    assert not saver.conn.execute("SELECT 1 FROM writes WHERE thread_id=?", (sid,)).fetchone()
+    routes.reset_app()
+    restored = client.get(f"/sessions/{sid}").json()
+    assert restored["conversation"] == snapshots[0].checkpoint["channel_values"]["conversation"]
+    assert restored["collected_facts"]["程度"] == ["不严重"]
+    assert client.get("/sessions/" + other["session_id"]).json()["conversation"] == other["conversation"]
+    events = routes.event_store.list_events(sid)
+    assert [e["turn_id"] for e in events if e["type"] == "user_message"] == [1, 2, 3, 4]
+    assert len(client.post(f"/sessions/{sid}/messages", json={"message": "继续"}).json()["conversation"]) == 10
+
+
+def test_failed_turn_does_not_compact_prior_checkpoints(monkeypatch):
+    sid = client.post("/sessions", json={"initial_message": "头痛两天"}).json()["session_id"]
+    routes._run_turn_sync(sid, "主要在前额")
+    config = {"configurable": {"thread_id": sid}}
+    saver = routes._current_saver()
+    before = list(saver.list(config))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("simulated interruption")
+
+    # 在 intake 之后中断真实图，LangGraph 可能另外写入失败现场。
+    from backend.app.agent import graph
+
+    routes.reset_app()
+    monkeypatch.setattr(graph, "risk_check", fail)
+    with pytest.raises(RuntimeError, match="interruption"):
+        routes._run_turn_sync(sid, "未完成")
+    routes.reset_app()
+    saver = routes._current_saver()
+    for checkpoint in before:
+        assert saver.get(checkpoint.config) == checkpoint.checkpoint

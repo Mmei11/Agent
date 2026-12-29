@@ -1,18 +1,20 @@
 """Phase B：长会话滚动摘要。
 
 只摘要“最近窗口之外”的旧对话，避免把最近几轮又压成摘要。
-模型失败时不推进游标，下一轮重试；没有旧摘要时用抽取式兜底，
-避免摘要完全空白。
+模型失败时保留旧摘要。首次失败用抽取式兜底，摘录不全时不推进游标。
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Callable
 
 from backend.app.context.budget import ANSWER_RECENT_ITEMS
 
 # 最近窗口之外累计多少条才触发一次摘要。
 SUMMARY_TRIGGER_ITEMS = 12
+# 积压时每轮最多补两个常规批次，不向摘要模型发送附件、卡片等旁路数据。
+SUMMARY_BATCH_ITEMS = 2 * SUMMARY_TRIGGER_ITEMS
+SUMMARY_ITEM_CHARS = 500
 # 摘要正文上限，和 SessionSummary.max_length 保持一致。
 SUMMARY_MAX_CHARS = 300
 # 压缩只允许写这些摘要键；事实、风险、结论等固定字段不由此处触碰。
@@ -43,8 +45,8 @@ def should_rollup(
     return end - upto >= SUMMARY_TRIGGER_ITEMS
 
 
-def fallback_summary(turns: list[dict]) -> str:
-    """模型不可用时的抽取式兜底：保留角色和原话，截断到上限。"""
+def _extractive_text(turns: list[dict]) -> str:
+    """模型不可用时的抽取式兜底，保留角色和原话。"""
     parts = []
     for item in turns:
         text = str(item.get("text", "")).strip()
@@ -52,7 +54,11 @@ def fallback_summary(turns: list[dict]) -> str:
             continue
         role = "用户" if item.get("role") == "user" else "助手"
         parts.append(f"{role}：{text}")
-    return "；".join(parts)[:SUMMARY_MAX_CHARS]
+    return "；".join(parts)
+
+
+def fallback_summary(turns: list[dict]) -> str:
+    return _extractive_text(turns)[:SUMMARY_MAX_CHARS]
 
 
 def rollup_memory(
@@ -63,18 +69,22 @@ def rollup_memory(
 ) -> dict:
     """按需把旧对话合并进摘要；不触发时原样返回。"""
     result = dict(memory or {})
-    conversation = list(conversation or [])
+    conversation = conversation or []
 
     if not should_rollup(result, len(conversation)):
         return result
 
-    end = max(0, len(conversation) - ANSWER_RECENT_ITEMS)
     upto = int(result.get("summary_upto_index") or 0)
-    turns = conversation[upto:end]
-    if not turns:
-        return result
+    end = min(len(conversation) - ANSWER_RECENT_ITEMS, upto + SUMMARY_BATCH_ITEMS)
+    turns = []
+    for item in conversation[upto:end]:
+        text = str(item.get("text") or "")
+        if len(text) > SUMMARY_ITEM_CHARS:
+            half = SUMMARY_ITEM_CHARS // 2
+            text = text[:half] + "…" + text[-(half - 1):]
+        turns.append({"role": item.get("role", ""), "text": text})
 
-    previous = str(result.get("summary") or "")
+    previous = str(result.get("summary") or "")[:SUMMARY_MAX_CHARS]
     try:
         if summarizer is None:
             from backend.app.memory.summary_llm import summarize
@@ -82,24 +92,25 @@ def rollup_memory(
             summary = summarize(previous, turns)
         else:
             summary = summarizer(previous, turns)
+        summary = str(summary or "").strip()[:SUMMARY_MAX_CHARS]
+        if not summary:
+            raise ValueError("摘要为空")
     except Exception:
         # 模型失败：有旧摘要就保留、游标不动，下一轮重试。
         # 没有旧摘要时用抽取式兜底，至少不让长会话完全失去上下文。
         if not previous:
-            fallback = fallback_summary(turns)
+            fallback = _extractive_text(turns)
             if fallback:
+                # 摘录被截断时不能把未展示的消息标成已摘要。下轮重试同一段。
+                complete = len(fallback) <= SUMMARY_MAX_CHARS
                 _apply_summary_update(
                     result,
                     {
-                        "summary": fallback,
-                        "summary_upto_index": end,
+                        "summary": fallback[:SUMMARY_MAX_CHARS],
+                        "summary_upto_index": end if complete else upto,
                         "summary_source": "fallback",
                     },
                 )
-        return result
-
-    summary = str(summary or "").strip()[:SUMMARY_MAX_CHARS]
-    if not summary:
         return result
 
     return _apply_summary_update(
