@@ -538,7 +538,7 @@ def output(state: ConsultationState) -> dict:
                 conversation=state.conversation,
                 asked_questions=state.asked_questions,
                 pending_question=state.pending_question,
-                history_summary=str((state.session_memory or {}).get("summary") or ""),
+                session_memory=state.session_memory,
                 turn_id=state.turn_id,
             )
 

@@ -28,7 +28,7 @@ from backend.app.agent.opening import (
     answer_red_flags,
     answer_research,
 )
-from backend.app.agent.router import route as route_reply
+from backend.app.agent.router import route_reply
 from backend.app.agent.session_info import (
     build_answer as build_session_info_answer,
     is_session_info_query,
@@ -51,7 +51,7 @@ from backend.app.prompts import load_prompt
 
 # 观测用的 prompt 标识：改 prompt 时同步升版本，才能按版本对比指标。
 PROMPT_NAME = "answer.followup"
-PROMPT_VERSION = "v6"
+PROMPT_VERSION = "v7"
 
 MAX_ANSWER_CHARS = 400
 
@@ -416,7 +416,7 @@ def answer_followup(state: ConsultationState) -> dict:
     router_usage = None
     if os.getenv("USE_MODEL") == "1" and not memory_reference and not is_emergency_followup:
         try:
-            routed, router_usage = route_reply(state.latest_user_message)
+            routed, router_usage = route_reply(state)
             router_intent = routed.intent
         except LLMError:
             router_intent = "medical"

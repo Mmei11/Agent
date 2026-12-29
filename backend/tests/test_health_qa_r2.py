@@ -424,8 +424,8 @@ def test_llm_ctx_includes_history_summary(monkeypatch):
         return build_answer_first_plan(**kwargs)
 
     pending = {"slot": "red_flags", "text": "有没有发热？", "options": ["有", "没有"]}
-    call(history_summary="更早对话摘要：头痛三天，无发热", pending_question=pending)
-    assert captured["history_summary"] == "更早对话摘要：头痛三天，无发热"
+    call(session_memory={"summary": "更早对话摘要：头痛三天，无发热"}, pending_question=pending)
+    assert captured["session_memory"]["summary"] == "更早对话摘要：头痛三天，无发热"
     assert captured["collected_facts"] == {"主要症状": ["头痛"]}
     assert captured["skill"] == "headache"
     assert captured["existing_pending_question"] == pending
@@ -435,7 +435,7 @@ def test_llm_ctx_includes_history_summary(monkeypatch):
         "collected_facts",
         "asked_questions",
         "case_summary",
-        "history_summary",
+        "session_memory",
         "recent_conversation",
         "department_intent",
         "existing_pending_question",
@@ -443,10 +443,10 @@ def test_llm_ctx_includes_history_summary(monkeypatch):
     ]
 
     call()
-    assert captured["history_summary"] == ""
+    assert captured["session_memory"]["summary"] == ""
 
-    call(history_summary="摘" * 400)
-    assert len(captured["history_summary"]) == 300
+    call(session_memory={"summary": "摘" * 400})
+    assert len(captured["session_memory"]["summary"]) == 300
 
 
 def test_output_passes_session_memory_summary_to_plan(monkeypatch):
@@ -476,7 +476,7 @@ def test_output_passes_session_memory_summary_to_plan(monkeypatch):
     )
     graph_module.output(state)
 
-    assert captured["history_summary"] == "更早对话摘要：头痛三天"
+    assert captured["session_memory"]["summary"] == "更早对话摘要：头痛三天"
 
 
 def test_emergency_context_preserves_final_result_with_summary():

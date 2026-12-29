@@ -8,6 +8,7 @@ from typing import Any
 
 from backend.app.agent.result import ConsultationResult
 from backend.app.clinical.case import ClinicalCase, format_age, format_duration
+from backend.app.context.assembler import assemble_health_history
 from backend.app.core.contracts import (
     ContentBlock,
     PendingQuestion,
@@ -15,7 +16,6 @@ from backend.app.core.contracts import (
     RespondMessage,
     TurnContext,
 )
-from backend.app.memory.summary import SUMMARY_MAX_CHARS
 from backend.app.skills.schema import SkillManifest
 from backend.app.workflows.health_qa.policy import select_answer_first_question
 
@@ -174,16 +174,6 @@ def _already_asked_text(slot: str, text: str, asked_questions: list[str]) -> boo
     return False
 
 
-def _recent_dialogue(conversation: list[dict[str, Any]] | None) -> list[dict[str, str]]:
-    items = []
-    for entry in (conversation or [])[-6:]:
-        role = str(entry.get("role") or "")
-        text = str(entry.get("text") or "").strip()
-        if role and text:
-            items.append({"role": role, "text": text[:300]})
-    return items
-
-
 def build_answer_first_plan(
     *,
     skill_name: str,
@@ -199,7 +189,7 @@ def build_answer_first_plan(
     conversation: list[dict[str, Any]] | None = None,
     asked_questions: list[str] | None = None,
     pending_question: dict[str, Any] | None = None,
-    history_summary: str = "",
+    session_memory: dict[str, Any] | None = None,
     turn_id: int = 0,
     use_model: bool | None = None,
 ) -> Plan:
@@ -229,8 +219,7 @@ def build_answer_first_plan(
                 "collected_facts": collected_facts,
                 "asked_questions": list(asked_questions or []),
                 "case_summary": summary,
-                "history_summary": str(history_summary or "").strip()[:SUMMARY_MAX_CHARS],
-                "recent_conversation": _recent_dialogue(conversation),
+                **assemble_health_history(user_message, conversation, session_memory),
                 "department_intent": department_intent,
                 "existing_pending_question": pending_question,
                 "latest_user_message": user_message,

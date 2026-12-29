@@ -33,7 +33,7 @@ from backend.app.agent.general import (
     red_flag_answer_is_safe,
     translated_external_is_safe,
 )
-from backend.app.agent.router import route as route_reply
+from backend.app.agent.router import route_reply
 from backend.app.agent.state import ConsultationState
 from backend.app.agent.translate import localize_external
 from backend.app.drugs.lookup import load_labels
@@ -1200,7 +1200,7 @@ def route_general(state: ConsultationState) -> dict:
         return {"next_action": "MEDICAL"}
 
     try:
-        routed, usage = route_reply(state.latest_user_message)
+        routed, usage = route_reply(state)
     except LLMError:
         return {"next_action": "MEDICAL"}
 

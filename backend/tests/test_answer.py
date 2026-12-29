@@ -287,10 +287,21 @@ def test_graph_stores_non_fact_detail_in_memory(tmp_path):
         details = result["session_memory"]["details"]
         assert any("出差" in item["text"] for item in details)
 
-        context = answer_module.build_context(ConsultationState(**result))
-        assert any(
-            "出差" in item["text"] for item in context["session_memory"]["details"]
-        )
+        # 装配发生在助手回复之前。
+        before_reply = ConsultationState(**result)
+        assert before_reply.conversation[-1]["role"] == "agent"
+        before_reply.conversation = before_reply.conversation[:-1]
+        context = answer_module.build_context(before_reply)
+        assert context["question"] == "我下周要出差"
+        assert context["session_memory"]["details"] == []
+        assert all(item["text"] != "我下周要出差" for item in context["recent_conversation"])
+
+        # 这句话滑出窗口后，依然可以从同一份检查点中的记忆卡读取。
+        later = ConsultationState(**result)
+        later.latest_user_message = "我之前说了什么安排？"
+        later.conversation.extend([{"role": "user", "text": "补充内容"}] * 6)
+        recalled = answer_module.build_context(later)
+        assert recalled["session_memory"]["details"] == details
 
 
 def test_blocked_answer_is_safe():
