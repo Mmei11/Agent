@@ -11,6 +11,69 @@ _GENERIC = set(
     "急诊 指南 科普 建议 准备 需要 治疗 医生 疾病 风险 可能 严重 如果 可以".split()
 )
 
+# 虚词只用来排除跨词或无效窗口，不能当作主题证据。
+_FUNCTION_CHARS = set(
+    "的了是和与及或等就也都很会能要可应把被为以于而且但并所让使对从到中上下时后前内外间"
+    "有无不但之如若需须该这那其"
+)
+# 各类科普都常见的动词、泛称和通用防护措施，重合不能说明采用了某一条资料。
+_EVIDENCE_STOP = _GENERIC | set(
+    "多为 引起 导致 造成 保持 减少 增加 防止 出现 可能 注意 建议 需要 情况 时间 持续 "
+    "常见 包括 以及 或者 如果 可以 能够 应当 应该 进行 采取 使用 避免 及时 尽快 明显 "
+    "严重 轻微 变化 观察 缓解 加重 治疗 药物 用药 症状 患者 人群 身体 生活 日常 习惯 "
+    "健康 卫生 清洁 环境 室内 空气 流通 通风 换气 勤洗 洗手 消毒 休息 饮水 喝水 温水 "
+    "饮食 清淡 营养 水分 补充 病毒 细菌 感染 传染 传播 物品 食物 水源 预防 防护 措施 "
+    "方法 方式 途径 护理 禁忌 医院 医生".split()
+)
+
+
+def _is_stop_word(term: str) -> bool:
+    return (
+        len(term) == 2
+        and term in _EVIDENCE_STOP
+        and not (set(term) & _FUNCTION_CHARS)
+    )
+
+
+def _specific_bigrams(text: str) -> set[str]:
+    """取正文里可当作主题证据的二字窗口，排除虚词、泛词和跨词碎片。"""
+    result: set[str] = set()
+    for run in re.findall(r"[一-鿿]+", text):
+        for index in range(len(run) - 1):
+            term = run[index : index + 2]
+            if term in _EVIDENCE_STOP or set(term) & _FUNCTION_CHARS:
+                continue
+            # “病毒引起”里的“毒引”只是前后两个泛词拼出的碎片，单独重合不算采用。
+            left = run[index - 1 : index + 1] if index > 0 else ""
+            right = run[index + 1 : index + 3] if index + 3 <= len(run) else ""
+            if _is_stop_word(left) or _is_stop_word(right):
+                continue
+            result.add(term)
+    return result
+
+
+def _shares_grounded_phrase(content: str, answer: str) -> bool:
+    """正文需与资料共享含主题词的连续片段，几个泛词的零散重合不算。"""
+    for term in _specific_bigrams(content):
+        positions = []
+        start = content.find(term)
+        while start != -1:
+            positions.append(start)
+            start = content.find(term, start + 1)
+        start = answer.find(term)
+        while start != -1:
+            for pos in positions:
+                if pos > 0 and start > 0 and content[pos - 1] == answer[start - 1]:
+                    return True
+                if (
+                    pos + 2 < len(content)
+                    and start + 2 < len(answer)
+                    and content[pos + 2] == answer[start + 2]
+                ):
+                    return True
+            start = answer.find(term, start + 1)
+    return False
+
 
 def guideline_candidates(
     hits: list[dict], message: str, facts: dict[str, Any]
@@ -45,20 +108,10 @@ def evidence_context(candidates: dict[str, dict]) -> list[dict]:
 
 def cited_guidelines(candidates: dict[str, dict], ids: list[str], answer: str) -> list[dict]:
     """只展示模型明确采用且正文有对应内容的候选，绝不采纳生成的链接。"""
-    selected = []
-    for key, hit in candidates.items():
-        if key not in ids:
-            continue
-        # 分句取词，避免长文开头用完检索的关键词预算。
-        terms = {
-            term for part in re.split(r"[，。；、]", hit["content"][:320])
-            for term in extract_keywords(part) if term not in _GENERIC
-        }
-        # “物品后”不能拆作“物品”和“品后”两次计数。
-        matches = [term for term in terms if len(term) == 2 and term in answer]
-        if any(b in answer.replace(a, " ") for a in matches for b in matches if a != b):
-            selected.append(hit)
-    return selected
+    return [
+        hit for key, hit in candidates.items()
+        if key in ids and _shares_grounded_phrase(hit["content"][:320], answer)
+    ]
 
 
 _PREVENTION = re.compile(r"传染|防护|预防|防范|避免感染|防止感染|交叉感染")
