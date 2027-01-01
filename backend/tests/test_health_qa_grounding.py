@@ -16,9 +16,12 @@ MESSAGE = "室友眼睛红，怀疑是结膜炎，我怎么预防被传染？"
 
 RASH_ID = "prep-nhc-nhc_common_symptoms_guide-005-b234d606"
 DIARRHEA_ID = "prep-nhc-nhc_common_symptoms_guide-003-34763ea7"
+DIARRHEA_NOTES_ID = "prep-nhc-nhc_common_symptoms_guide-004-edfca373"
 FLU_FIRST_ID = "prep-flu2025-20250310095353434-001-0fbeb456"
 FLU_PREVENTION_ID = "prep-flu2025-20250310095353434-030-214bfa41"
 PEDIATRIC_FEVER_ID = "prep-who-pediatric_fever_guide-002-d7aa2e26"
+ABDOMINAL_PAIN_ID = "prep-cma-cma_specialty_symptoms_guide-003-3b77cbc1"
+CHEST_ID = "prep-cma-cma_specialty_symptoms_guide-001-a823ed9d"
 
 
 def _entry_hit(entry_id):
@@ -196,3 +199,49 @@ def test_generic_phrases_alone_do_not_ground_a_citation():
     hits = [_entry_hit(FLU_FIRST_ID), _entry_hit(FLU_PREVENTION_ID)]
     answer = "多为病毒感染，注意洗手、保持通风，减少接触。"
     assert _cited_ids(message, hits, answer) == []
+
+
+@pytest.mark.parametrize("message, entry_id", [
+    ("得了流感，日常要注意什么？", FLU_PREVENTION_ID),
+    ("拉肚子怎么护理？", DIARRHEA_ID),
+    ("拉稀怎么护理？", DIARRHEA_NOTES_ID),
+    ("孩子发烧39度怎么办？", PEDIATRIC_FEVER_ID),
+    ("身上起疹子很痒怎么办？", RASH_ID),
+    ("肚子疼得厉害怎么办？", ABDOMINAL_PAIN_ID),
+    ("胸口疼怎么办？", CHEST_ID),
+])
+def test_colloquial_topic_aliases_anchor_guideline_candidates(message, entry_id):
+    from backend.app.workflows.health_qa.grounding import guideline_candidates
+
+    hit = _entry_hit(entry_id)
+    assert list(guideline_candidates([hit], message, {}).values()) == [hit]
+
+
+def test_only_the_aliased_topic_is_anchored():
+    from backend.app.workflows.health_qa.grounding import guideline_candidates
+
+    message = "发烧怎么办？"
+    hits = [_entry_hit(RASH_ID), _entry_hit(PEDIATRIC_FEVER_ID)]
+    candidates = guideline_candidates(hits, message, {})
+    assert [hit["id"] for hit in candidates.values()] == [PEDIATRIC_FEVER_ID]
+
+
+def test_colloquial_flu_query_cites_grounded_flu_guideline():
+    message = "得了流感，日常要注意什么？"
+    hits = [_entry_hit(FLU_FIRST_ID), _entry_hit(FLU_PREVENTION_ID), _entry_hit(RASH_ID)]
+    answer = "流感期间要注意休息，接种疫苗是重要预防手段，也要勤洗手、保持通风。"
+    assert _cited_ids(message, hits, answer) == [FLU_PREVENTION_ID]
+
+
+def test_colloquial_diarrhea_query_cites_grounded_diarrhea_guideline():
+    message = "拉肚子怎么护理？"
+    hits = [_entry_hit(DIARRHEA_ID), _entry_hit(FLU_PREVENTION_ID)]
+    answer = "急性腹泻呕吐要注意预防脱水，少量多次喝米汤，避免油腻生冷，勤洗手、保持通风。"
+    assert _cited_ids(message, hits, answer) == [DIARRHEA_ID]
+
+
+def test_cold_with_fever_and_rash_still_does_not_cite_flu_guidelines():
+    message = "感冒后发烧起疹子，怎么护理？"
+    hits = [_entry_hit(FLU_FIRST_ID), _entry_hit(FLU_PREVENTION_ID), _entry_hit(RASH_ID)]
+    answer = "感冒后出现皮疹，多为病毒引起，注意勤洗手、保持室内通风，避免抓挠，防止皮肤破损。"
+    assert _cited_ids(message, hits, answer) == [RASH_ID]

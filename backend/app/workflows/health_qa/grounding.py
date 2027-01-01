@@ -75,6 +75,29 @@ def _shares_grounded_phrase(content: str, answer: str) -> bool:
     return False
 
 
+# 口语病名与条目标题写法不一致时用于候选锚定，不放宽引用校验。
+# “感冒”不映射到“流行性感冒”：普通感冒与流感是不同概念。
+_TOPIC_ALIASES = {
+    "流感": ("流行性感冒",),
+    "拉肚子": ("腹泻",),
+    "拉稀": ("腹泻",),
+    "闹肚子": ("腹泻",),
+    "发烧": ("发热",),
+    "高烧": ("发热",),
+    "疹子": ("皮疹",),
+    "红疹": ("皮疹",),
+    "肚子疼": ("腹痛",),
+    "肚子痛": ("腹痛",),
+    "胸口疼": ("胸痛",),
+    "胸口痛": ("胸痛",),
+    "心慌": ("心悸",),
+    "头疼": ("头痛",),
+    "天旋地转": ("眩晕",),
+    "小便疼": ("尿痛",),
+    "小便痛": ("尿痛",),
+}
+
+
 def guideline_candidates(
     hits: list[dict], message: str, facts: dict[str, Any]
 ) -> dict[str, dict]:
@@ -83,6 +106,9 @@ def guideline_candidates(
     if isinstance(symptoms, str):
         symptoms = [symptoms]
     terms = set(extract_keywords(message)) - _GENERIC
+    for alias, canonical_terms in _TOPIC_ALIASES.items():
+        if alias in message:
+            terms.update(canonical_terms)
     # 简短的补充回答可能只有时长等信息，允许用已知主诉补全。
     if len(message.strip()) <= 8:
         terms.update(term for term in symptoms if isinstance(term, str) and len(term) >= 2)
