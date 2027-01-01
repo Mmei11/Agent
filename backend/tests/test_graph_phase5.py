@@ -165,12 +165,37 @@ def test_invalid_model_advice_is_rejected_before_rendering(monkeypatch):
     assert "敏感错误正文" not in str(result)
 
 
-def test_source_note_is_rendered_and_passes_citation(monkeypatch):
+def test_unused_hit_without_content_has_no_source_note(monkeypatch):
     monkeypatch.setattr(graph_module, "call_tool", _tool_with_source)
-    app = build_graph()
-    result = app.invoke(
+    result = build_graph().invoke(
         {"latest_user_message": "头部不适两天，前额，程度轻，暂无其他不适，无病史"}
     )
+    assert result["tool_results"]["guideline_retrieve"]["hits"]
+    assert not result["final_result"]["source_note"]
+    assert "来源：" not in result["rendered_text"]
+
+
+def test_source_note_is_rendered_and_passes_citation(monkeypatch):
+    from backend.app.agent.state import ConsultationState
+    from backend.app.llm.client import LLMResult
+    from backend.app.workflows.health_qa import responder_llm
+
+    def generate(ctx):
+        assert ctx["guideline_evidence"][0]["id"] == "G1"
+        plan = responder_llm.HealthQAAnswerPlan(
+            assessment="请记录头痛部位和持续时间。", evidence_ids=["G1"]
+        )
+        return plan, LLMResult("{}", "test", 2, 3, 1, None)
+
+    monkeypatch.setenv("USE_MODEL", "1")
+    monkeypatch.setenv("MCP_ENABLED", "0")
+    monkeypatch.setattr(responder_llm, "generate_answer_plan_with_meta", generate)
+    data = _tool_with_source("guideline_retrieve", {}).data
+    data["hits"][0].update(title="头痛就诊", content="记录头痛部位和持续时间。")
+    result = graph_module.output(ConsultationState(
+        turn_id=1, latest_user_message="头痛两天",
+        tool_results={"guideline_retrieve": data},
+    ))
 
     assert result["final_result"]["status"] == "completed"
     assert "来源：项目归纳的分诊原则（未核实）" in result["final_result"]["source_note"]

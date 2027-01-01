@@ -98,6 +98,15 @@ def query_from_facts(collected_facts: dict) -> str:
     return " ".join(parts).strip()
 
 
+def default_tool_query(state: ConsultationState, tool_name: str) -> str:
+    facts = query_from_facts(state.collected_facts)
+    message = state.latest_user_message.strip()
+    # 症状槽位可能丢失本轮问到的病名和预防意图。
+    if tool_name == "guideline_retrieve" and message:
+        return message[:512]
+    return facts or message or "就医咨询"
+
+
 def missing_for_skill(state: ConsultationState, skill_name: str) -> list[str]:
     manifest = skill_for(state, skill_name).manifest
     return compute_missing(state.collected_facts, manifest.required_fields)
@@ -195,11 +204,7 @@ def _build_args(
     candidate = dict(args or {})
     query = str(candidate.get("query") or "").strip()
     if not query:
-        query = (
-            query_from_facts(state.collected_facts)
-            or state.latest_user_message.strip()
-            or "就医咨询"
-        )
+        query = default_tool_query(state, spec.name)
         candidate["query"] = query
 
     try:

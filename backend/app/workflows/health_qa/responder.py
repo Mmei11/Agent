@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 from typing import Any
 
 from backend.app.agent.result import ConsultationResult
@@ -17,10 +16,15 @@ from backend.app.core.contracts import (
     TurnContext,
 )
 from backend.app.skills.schema import SkillManifest
+from backend.app.workflows.health_qa.grounding import (
+    cited_guidelines,
+    evidence_context,
+    guideline_candidates,
+    safe_follow_ups,
+)
 from backend.app.workflows.health_qa.policy import select_answer_first_question
 
 LIMITATIONS_TEXT = "本系统不提供确诊、处方或用药建议，请咨询专业人员。"
-_USER_PERSPECTIVE = re.compile(r"^(?:(?:如果|假如|要是|按|按照|根据|就|像|对|对于|以)\s*)?我")
 
 
 def _case_summary(case: ClinicalCase) -> str:
@@ -89,11 +93,6 @@ def _default_follow_up_prompts(manifest: SkillManifest) -> list[str]:
     if guidance is not None and guidance.follow_up_prompts:
         return list(guidance.follow_up_prompts[:2])
     return ["平时怎么护理缓解？", "什么情况需要去医院？"]
-
-
-def _as_user_question(prompt: str) -> str:
-    # 用用户已描述的情况指代患者，避免把替家人咨询改成自己有症状。
-    return prompt if _USER_PERSPECTIVE.match(prompt) else f"按我描述的情况，{prompt}"
 
 
 def _extract_citations(
@@ -202,6 +201,7 @@ def build_answer_first_plan(
     llm_usage: dict[str, Any] = {}
     llm_mode = os.getenv("USE_MODEL") == "1" if use_model is None else use_model
 
+    guideline_hits = []
     if llm_mode and user_message.strip():
         try:
             from backend.app.workflows.health_qa.responder_llm import (
@@ -224,6 +224,13 @@ def build_answer_first_plan(
                 "existing_pending_question": pending_question,
                 "latest_user_message": user_message,
             }
+            candidates = guideline_candidates(
+                (tool_results.get("guideline_retrieve") or {}).get("hits") or [],
+                user_message,
+                collected_facts,
+            )
+            if candidates:
+                llm_ctx["guideline_evidence"] = evidence_context(candidates)
             llm_plan, usage = generate_answer_plan_with_meta(llm_ctx)
             llm_usage = {
                 "model": usage.model,
@@ -267,6 +274,10 @@ def build_answer_first_plan(
                     chosen_question = None
             else:
                 chosen_question = None
+            guideline_hits = cited_guidelines(
+                candidates, llm_plan.evidence_ids,
+                "\n".join([assessment, *possible_causes, *(item["content"] for item in advice)]),
+            )
         except Exception as exc:
             # 只记录错误类型，禁止把包含输入或凭据的异常正文写进 trace。
             llm_usage = {"fallback": True, "error_type": type(exc).__name__}
@@ -297,15 +308,16 @@ def build_answer_first_plan(
         manifest=manifest,
     )
 
-    guideline_result = tool_results.get("guideline_retrieve") or {}
-    guideline_hits = guideline_result.get("hits") or []
     source_note = ""
     if department_intent and (tool_results.get("department_route") or {}).get("hits"):
         source_note = _format_source_note(tool_results["department_route"]["hits"][0])
     elif guideline_hits:
         source_note = _format_source_note(guideline_hits[0])
 
-    citations = _extract_citations(tool_results, department_intent=department_intent)
+    citations = _extract_citations(
+        {**tool_results, "guideline_retrieve": {"hits": guideline_hits}},
+        department_intent=department_intent,
+    )
     next_step = dept_text if dept_text else (advice[-1]["content"] if advice else assessment)
     final_result = ConsultationResult(
         status="completed",
@@ -327,11 +339,7 @@ def build_answer_first_plan(
         meta={
             "status": "completed",
             "possible_causes": possible_causes,
-            "follow_up_prompts": [
-                _as_user_question(prompt.strip())
-                for prompt in follow_up_prompts
-                if prompt.strip()
-            ],
+            "follow_up_prompts": safe_follow_ups(follow_up_prompts, user_message),
             "citations": citations,
             "department": dept_name,
             "department_text": dept_text,

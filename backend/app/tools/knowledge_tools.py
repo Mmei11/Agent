@@ -3,12 +3,13 @@
 三个工具的区别只在于检索哪个 category，以及"查不到"意味着什么。
 """
 
+from functools import lru_cache
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from backend.app.knowledge.retrieval import retrieve
-from backend.app.knowledge.schema import Source, load_sources
+from backend.app.knowledge.retrieval import Hit, retrieve
+from backend.app.knowledge.schema import Source, load_entries, load_sources
 from backend.app.tools.contract import ToolSpec, clip_summary
 
 # 工具名只在这里写一次，别的模块引用常量，避免字符串写错了才发现
@@ -134,8 +135,32 @@ def red_flag_lookup(params: RedFlagLookupParams) -> dict:
     }
 
 
+@lru_cache(maxsize=1)
+def _topic_guides():
+    """显式标注的科普主题随知识库发布，不依赖向量索引刷新。"""
+    return tuple(
+        entry for entry in load_entries()
+        if entry.category == "visit_prep" and entry.scope_payload.topic_terms
+    )
+
+
 def guideline_retrieve(params: GuidelineRetrieveParams) -> dict:
     """检索通用就医指引。这里没有红旗语义，查不到就是没有可说的。"""
+    matches = [
+        entry for entry in _topic_guides()
+        if any(term and term in params.query for term in entry.scope_payload.topic_terms)
+    ]
+    if matches:
+        sources = load_sources()
+        hits = []
+        for entry in matches[:params.top_k]:
+            hit = Hit(
+                id=entry.id, title=entry.title, content=entry.content, source_id=entry.source_id,
+                department=None, scope_text=entry.scope_text, version=entry.version,
+                similarity=0, keyword_score=1, score=1, matched_by="topic",
+            )
+            hits.append(_hit_payload(hit, sources))
+        return {"no_match": False, "hits": hits}
     hits = _search(params.query, "visit_prep", params.top_k)
     return {"no_match": not hits, "hits": hits}
 

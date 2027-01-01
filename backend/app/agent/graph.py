@@ -11,7 +11,7 @@ from backend.app.agent.decision import (
     gate_decision,  # 置信度不足时收回决定权
     max_followups_for_skill,
     missing_for_skill,
-    query_from_facts,  # 把已收集字段拼成检索问句
+    default_tool_query,
     user_declined_followup,
     validate_decision,  # 校验动作、技能、工具名、参数与预算
     validate_skill_choice,
@@ -333,11 +333,7 @@ def tool(state: ConsultationState) -> dict:
     tool_scope = spec.scope if spec is not None else "internal"
 
     if not str(args.get("query") or "").strip():
-        args["query"] = (
-            query_from_facts(state.collected_facts)
-            or state.latest_user_message.strip()
-            or "就医咨询"
-        )
+        args["query"] = default_tool_query(state, tool_name)
 
     ctx = TurnContext(
         session_id=state.session_id,

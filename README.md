@@ -20,7 +20,7 @@
 | Agent 图与核心 | LangGraph 状态机 + `WorkflowSpec` / `HookBus` / `ToolExecutor` / `run_tool_loop` / `respond` |
 | 状态与事件 | 按会话独立保存 checkpoint，SQLite 追加式事件日志支持会话回放 |
 | 工具与外部 MCP | 内部知识工具与外部 MCP 客户端，外部工具默认关闭 |
-| 技能包与知识库 | 10 个技能包，pgvector 知识库 256 条，另有本地药品说明书与检验参考库 |
+| 技能包与知识库 | 10 个技能包，pgvector 知识库 258 条，另有本地药品说明书与检验参考库 |
 | 自动评测 | 33 条流程案例，20 条技能路由，8 条技能行为，12 条红队，24 条风险探针与 50 条对抗样本。见[本地验证结果](#本地验证结果) |
 | 前端 | React 18 + Vite（四模式切换、居中单栏、Markdown 富文本渲染、图片缩略图预览、历史会话与流式进度） |
 
@@ -134,7 +134,7 @@ docker compose up --build -d
 docker compose exec backend python -m backend.app.knowledge
 ```
 
-索引是幂等的：同一个条目重复执行只会覆盖，不会产生重复行。首次入库会对 256 条知识逐条向量化，需要有效的 embedding 配额。
+索引是幂等的：同一个条目重复执行只会覆盖，不会产生重复行。首次入库会对 258 条知识逐条向量化，需要有效的 embedding 配额。
 
 > 如果暂时不想接真实模型，但想验证完整检索链路，也可以把 `EMBEDDING_PROVIDER` 设为 `mock`。mock 向量是文本哈希生成的确定性伪向量，只能跑通链路，recall 没有意义。
 
@@ -426,7 +426,8 @@ skills/<name>/
 
 ### 6. 知识库与检索
 
-- 知识条目 256 条：科室方向 79、红旗 20、就医准备 157，映射到 10 个公开来源。
+- 知识条目 258 条：科室方向 79、红旗 20、就医准备 159，映射到 12 个公开来源。
+- 就医指引优先匹配人工维护的 `topic_terms`，未命中时使用原有向量和关键词检索。健康问答将相关候选正文送入生成上下文，最多 3 条，每条 320 字符。只有模型标明采用且回复与原文有词语重合的指引才展示。词语核对不能替代临床审核。
 - 15 条 OTC 说明书增加 NMPA 来源，审核状态为 `pharmacist_pending`，仍保持 `verified=false`。
 - 另含 18 条检验参考范围与危急值、4 份指南文档，供 `report` 规则校验与检索引用。
 - 向量路负责语义相近，关键词路负责术语精确命中；两路各自取候选后按 `similarity + λ × keyword_score` 融合。
@@ -704,7 +705,7 @@ USE_MODEL=1 uv run python -m eval.baseline --cases eval/cases.jsonl --output eva
 
 - 风险和含糊识别仍依赖有限规则与关键词，语义风险分诊也只能覆盖有限表达；不构成真实风险评估。
 - 语义风险分诊和 critic 默认关闭；真实流量下的误杀率和 p95 增量还需要持续观察。
-- 256 条知识条目目前是 `source_mapped`，尚未完成临床审核；部分 OTC 说明书仍是 `pharmacist_pending`，不能当作用药依据。
+- 258 条知识条目目前是 `source_mapped`，尚未完成临床审核；部分 OTC 说明书仍是 `pharmacist_pending`，不能当作用药依据。
 - 自动评测使用固定虚构案例。通过结果不能证明医学准确性或真实场景安全性。
 - `KNOWLEDGE_BACKEND=stub` 与 `EMBEDDING_PROVIDER=mock` 只用于跑通流程，不能用于评估检索质量。
 - DashScope 模式的行为、延迟和成本取决于所配置的模型与服务；运行基线或红队会产生外部请求和费用。

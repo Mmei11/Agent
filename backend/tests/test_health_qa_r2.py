@@ -189,6 +189,7 @@ def test_llm_responder_controls_optional_risk_question(monkeypatch):
         "generate_answer_plan_with_meta",
         lambda ctx: (
             responder_llm.HealthQAAnswerPlan(
+                evidence_ids=["G1"],
                 assessment="针对你提到的恶心，需要结合头痛持续 3 天一起观察。",
                 possible_causes=["常见诱因包括紧张性头痛或偏头痛发作伴随自主神经反应（仅供参考，不替代医生诊断）。"],
                 advice=[
@@ -223,6 +224,7 @@ def test_llm_responder_controls_optional_risk_question(monkeypatch):
                 "hits": [
                     {
                         "title": "头痛就诊准备",
+                        "content": "记录头痛持续时间和是否伴有恶心。",
                         "source": {"title": "项目归纳的分诊原则", "verified": True, "review_status": "source_mapped"},
                     }
                 ]

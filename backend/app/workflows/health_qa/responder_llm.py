@@ -20,9 +20,9 @@ from backend.app.prompts import load_prompt
 from backend.app.safety.validators import hard_treatment_violation
 
 PROMPT_NAME = "health_qa.respond"
-PROMPT_VERSION = "v8"
+PROMPT_VERSION = "v9"
 STREAM_PROMPT_NAME = "health_qa.respond_stream"
-STREAM_PROMPT_VERSION = "v8"
+STREAM_PROMPT_VERSION = "v9"
 
 _META_RE = re.compile(r"<!--\s*META:(.*?)\s*-->", re.DOTALL)
 # 模型偶尔只写收尾的 **（如“花粉刺激**：”），补齐成对的加粗标记。
@@ -92,6 +92,7 @@ class HealthQAAnswerPlan(BaseModel):
         default=None,
         description="need_question=true 时给出的最多 1 个风险排查问题",
     )
+    evidence_ids: list[str] = Field(default_factory=list, description="本轮正文采用的资料编号")
     follow_up_prompts: list[str] = Field(
         default_factory=list,
         description="2 条用户可以直接发送的第一人称追问，明确指向当前咨询对象",
@@ -205,6 +206,7 @@ def parse_streamed_answer(raw_text: str) -> HealthQAAnswerPlan:
         for item in (meta.get("follow_up_prompts") or [])
         if str(item).strip()
     ][:2]
+    ids = meta.get("evidence_ids")
     disposition = str(meta.get("disposition") or "routine")
     if disposition not in {"routine", "self_care", "urgent", "unknown"}:
         disposition = "routine"
@@ -217,6 +219,7 @@ def parse_streamed_answer(raw_text: str) -> HealthQAAnswerPlan:
         need_question=bool(question),
         question=question,
         follow_up_prompts=follow_up_prompts,
+        evidence_ids=[i for i in ids if isinstance(i, str)] if isinstance(ids, list) else [],
         disposition=disposition,
     )
 

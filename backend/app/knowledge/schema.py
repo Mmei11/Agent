@@ -53,6 +53,8 @@ class ScopePayload(BaseModel):
 
     # 症状簇：两用。既做关键词检索的匹配词，也做向量库的过滤条件
     symptom_cluster: list[str] = Field(default_factory=list)
+    # 人工指定的精确主题别名，仅供就医指引优先匹配。
+    topic_terms: list[str] = Field(default_factory=list)
     # 风险等级：用来实现"红旗优先"这类过滤；None 表示不区分
     risk_level: Literal["low", "medium", "high"] | None = None
     # 年龄区间：用户年龄未知时不填，该维度就不拼进 WHERE 条件

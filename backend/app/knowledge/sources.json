@@ -118,5 +118,29 @@
     "url": "https://www.bjcancer.org.cn/Html/News/Columns/712/1.html",
     "retrieved_at": "2026-12-05",
     "verified_by": "项目组·公开下载专区核对（用户提供原始文档）"
+  },
+  {
+    "id": "src-cdc-conjunctivitis-causes",
+    "title": "美国 CDC · 结膜炎（红眼病）的病因与传播",
+    "issuer": "美国疾病控制与预防中心（CDC）",
+    "year": 2024,
+    "note": "依据公开科普页面中文归纳，未完成临床审核。",
+    "verified": true,
+    "review_status": "source_mapped",
+    "url": "https://www.cdc.gov/conjunctivitis/causes/index.html",
+    "retrieved_at": "2027-01-01",
+    "verified_by": "Codex 公开页面核对（未临床审核）"
+  },
+  {
+    "id": "src-cdc-conjunctivitis-prevention",
+    "title": "美国 CDC · 结膜炎（红眼病）的接触预防",
+    "issuer": "美国疾病控制与预防中心（CDC）",
+    "year": 2024,
+    "note": "依据公开科普页面中文归纳，未完成临床审核。",
+    "verified": true,
+    "review_status": "source_mapped",
+    "url": "https://www.cdc.gov/conjunctivitis/prevention/index.html",
+    "retrieved_at": "2027-01-01",
+    "verified_by": "Codex 公开页面核对（未临床审核）"
   }
 ]
